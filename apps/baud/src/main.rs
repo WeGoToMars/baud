@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
+mod about_baud;
 mod activity;
 mod agents;
 mod attention;
@@ -27,6 +28,7 @@ mod guest;
 mod hardware;
 mod history;
 mod lease;
+mod link_handler;
 mod logging;
 mod mcp;
 mod media;
@@ -433,6 +435,7 @@ fn app(
             problems,
             capture,
             favorites,
+            links,
             mcp,
         } = profiles();
         let rows = profiles.iter().map(config::Profile::connecting);
@@ -444,6 +447,7 @@ fn app(
         };
         s.ui.capture.settings = capture;
         s.ui.favorites = favorites;
+        s.ui.links.settings = links;
         s.mcp.settings = mcp;
         s
     })
@@ -454,6 +458,7 @@ fn app(
     })
     .on_window(attention::on_window(windows))
     // In the app menu on macOS; Windows has no menu bar here and Linux no native menu.
+    .menu_item(about_baud::menu_item())
     .menu_item(agents::menu_item())
     .menu_item(logging::open_folder_item())
     .on_close_request(close_requested)
@@ -514,10 +519,7 @@ fn main() {
         let bundled = cfg!(target_os = "macos")
             && std::env::current_exe()
                 .is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"));
-        if !bundled
-            && let Err(e) =
-                rune::set_app_icon(include_bytes!("../../../assets/icon.png").as_slice())
-        {
+        if !bundled && let Err(e) = rune::set_app_icon(about_baud::ICON) {
             tracing::warn!("app icon ({e})");
         }
     }
@@ -540,6 +542,7 @@ fn launch_app() -> App<State> {
                 engine.runtime_handle().spawn(close_on_signal(closer));
             }
             s.start(post);
+            link_handler::on_ready(s, windows.clone());
             mcp::on_ready(s, windows);
             console::record::look_for_ffmpeg(s);
             tx.instant();

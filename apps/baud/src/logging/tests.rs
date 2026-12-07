@@ -114,7 +114,7 @@ fn panic_hook_flushes_without_logging_the_payload() {
 }
 
 /// A script picks each item by its title, as the menu would. With no such item the run fails
-/// with an error that names it; so does Agents… if the Agents window's tabs don't show.
+/// with an error that names it; so do Agents… and About baud if their windows don't show.
 #[test]
 #[ignore = "requires a Rune graphics adapter"]
 fn the_app_menu_has_its_items() {
@@ -122,7 +122,9 @@ fn the_app_menu_has_its_items() {
     let script = dir.path().join("script.json");
     let events = r#"[{"t": 0.2, "menu": "Open Log Folder"}, {"t": 0.3, "menu": "Agents…"},
         {"t": 0.4, "type": "move", "key": "agents-tab", "wait_s": 5},
-        {"t": 0.5, "type": "mark", "name": "end"}]"#;
+        {"t": 0.5, "menu": "About baud"},
+        {"t": 0.6, "type": "move", "key": "about-version", "wait_s": 5},
+        {"t": 0.7, "type": "mark", "name": "end"}]"#;
     fs::write(&script, events).unwrap();
     let args = ["--script", script.to_str().unwrap()].map(str::to_owned);
     crate::app(|| None, Default::default)

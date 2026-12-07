@@ -37,6 +37,8 @@ png.workspace = true
 image = { version = "0.25", default-features = false }
 base64.workspace = true
 tempfile = "3"
+# About baud's update check: which release is newer.
+semver = "1.0.28"
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display", "serde"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
@@ -54,6 +56,16 @@ subtle = "2.6"
 # The bearer token: random from the OS (encoded with `base64`, above).
 ring.workspace = true
 tokio-util = "0.7"
+
+# About baud's vmrc:// switch reads and sets macOS's default app for the scheme (NSWorkspace,
+# with the objc2 crates Rune already builds) and Windows' registry (the crate Rune writes with).
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSEnumerator", "NSError", "NSString", "NSURL"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-registry = "0.6"
 
 [dev-dependencies]
 baud-image.workspace = true

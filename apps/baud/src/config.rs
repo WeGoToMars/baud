@@ -70,6 +70,7 @@ use url::Url;
 pub mod arrange;
 pub mod capture;
 pub mod favorites;
+pub mod links;
 pub mod mcp;
 mod write;
 use write::{replace, stage};
@@ -122,6 +123,7 @@ pub struct Loaded {
     /// The `[capture]` settings, their defaults where the file has none.
     pub capture: capture::Settings,
     pub favorites: favorites::Favorites,
+    pub links: links::Settings,
     /// The agent server's settings.
     pub mcp: mcp::Settings,
 }
@@ -150,6 +152,7 @@ pub fn load_from(path: &Path) -> Loaded {
     Loaded {
         capture: capture::read(&doc, path, &mut problems),
         favorites: favorites::read(&doc, path, &mut problems),
+        links: links::read(&doc, path, &mut problems),
         mcp: mcp::read(&doc, path, &mut problems),
         profiles,
         problems,
@@ -207,9 +210,9 @@ fn read(text: &str, base: Option<&Path>) -> Result<File, String> {
         let line = 1 + text.bytes().take(at).filter(|&b| b == b'\n').count();
         format!("Invalid connections TOML at line {line}")
     })?;
-    let known = ["connection", "capture", "favorites", "mcp"];
+    let known = ["connection", "capture", "favorites", "links", "mcp"];
     let stray = doc.iter().any(|(k, _)| !known.contains(&k));
-    let only = "Only [[connection]], [capture], [favorites] and [mcp] are read";
+    let only = "Only [[connection]], [capture], [favorites], [links] and [mcp] are read";
     let stray = stray.then(|| only.into());
     let mut problems = Vec::from_iter(stray);
     let mut profiles: Vec<Profile> = Vec::new();

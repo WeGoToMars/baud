@@ -11,8 +11,9 @@ use rune_kit::shell::PaneState;
 
 use crate::rows::Filter;
 use crate::{
-    about, attention, boot, config, connect_form, connections, console, console_window, guest,
-    hardware, lease, media, network, new_vm, power, rows, sign_in, snapshots, usage, vapp, view,
+    about, about_baud, attention, boot, config, connect_form, connections, console, console_window,
+    guest, hardware, lease, link_handler, media, network, new_vm, power, rows, sign_in, snapshots,
+    usage, vapp, view,
 };
 
 /// The window's own state, which the engine's updates leave alone: pane sizes, the table's
@@ -79,6 +80,10 @@ pub struct Ui {
     pub leases: lease::LeaseUi,
     /// The notes being edited in the About section.
     pub notes: Option<about::NotesEdit>,
+    /// The About baud window.
+    pub about: about_baud::Window,
+    /// Whether vmrc:// links open in baud.
+    pub links: link_handler::Links,
     /// Whether the sidebar's Activity list is collapsed. It starts so on every launch and
     /// isn't saved.
     pub activity_collapsed: bool,
@@ -114,6 +119,8 @@ pub enum Modal {
     VideoSize(console::CustomSize),
     /// Renaming a vApp, its lease lengths or its owner.
     Vapp(vapp::Form),
+    /// Whether vmrc:// links should open in baud instead of the app named.
+    LinkHandler(String),
 }
 
 /// The open menu and what it was opened for. A machine's menus show only while that machine
@@ -244,6 +251,8 @@ impl Default for Ui {
             usage: Default::default(),
             leases: Default::default(),
             notes: None,
+            about: Default::default(),
+            links: Default::default(),
             activity_collapsed: true,
             activity_open: None,
             now: SystemTime::now(),

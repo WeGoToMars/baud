@@ -199,6 +199,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Modal::SnapshotConfirm(c) => crate::snapshots::confirm_dialog(c, &k, &mut layer),
         Modal::Vapp(f) => crate::vapp::dialog(f, &k, &mut layer),
         Modal::VideoSize(f) => crate::console::record::custom_dialog(f, &k, &mut layer),
+        Modal::LinkHandler(app) => crate::link_handler::dialog(app, &k, &mut layer),
     }
     if let Exit::Asking(running) = s.ui.exit {
         confirm_dialog(&Confirm::Quit { running }, &s.app, &k, &mut layer);

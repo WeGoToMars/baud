@@ -56,6 +56,11 @@ pub const ALL: &[(&str, fn(&mut State))] = &[
     ("agents-setup", agents::fill_agents_setup),
     ("agents-inspector", agents::fill_agents_inspector),
     ("connection-menu", agents::fill_connection_menu),
+    ("about", crate::about_baud::scene),
+    ("links-question", |s| {
+        fill(s);
+        s.ui.modal = crate::Modal::LinkHandler("VMware Remote Console".into());
+    }),
 ];
 
 fn demo_state() -> AppState {

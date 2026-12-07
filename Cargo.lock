@@ -427,11 +427,14 @@ dependencies = [
  "baud-proxmox",
  "baud-vcd",
  "baud-vsphere",
+ "block2 0.6.2",
  "futures",
  "http-body-util",
  "hyper",
  "hyper-util",
  "image",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "png",
  "ring",
  "rmcp",
@@ -439,6 +442,7 @@ dependencies = [
  "rune-kit",
  "schemars",
  "secrecy",
+ "semver",
  "serde",
  "serde_json",
  "subtle",
@@ -450,6 +454,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "windows-registry",
 ]
 
 [[package]]
