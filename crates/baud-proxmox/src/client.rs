@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::PROXMOX_TICKET_RENEW;
 use baud_core::{AuthError, Error, PlatformKind, Result, Trust};
 use baud_net::{SessionCell, send};
 use reqwest::{Method, RequestBuilder, StatusCode, header};
@@ -14,8 +15,6 @@ use url::Url;
 use crate::convert;
 use crate::model::TicketReply;
 
-/// Tickets are valid for two hours; renew well before that.
-const TICKET_RENEW_AFTER: Duration = Duration::from_secs(60 * 60);
 /// Uploads replace the 60-second request timeout with this; stalls are caught by the caller.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -171,7 +170,7 @@ impl Client {
             return Ok((req.header(header::AUTHORIZATION, token), 0));
         }
         let (mut t, mut generation) = self.session.get(|| self.login(None)).await?;
-        if t.issued.elapsed() > TICKET_RENEW_AFTER {
+        if t.issued.elapsed() > PROXMOX_TICKET_RENEW {
             let renew = || self.login(Some(t.ticket.clone()));
             (t, generation) = self.session.relogin(generation, renew).await?;
         }

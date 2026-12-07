@@ -432,14 +432,13 @@ pub async fn activity_list(b: &Bridge, p: ActivityParams) -> Result<Value, ToolE
     let app = b.app();
     let only = p.connection.as_deref().map(|c| bridge::connection(&app, c));
     let only = only.transpose()?;
-    // Each signed-in connection's tasks, read again when the Activity list would read them; a
-    // read already on its way is waited for, as the engine doesn't start a second.
+    // Each signed-in connection's tasks, read when the Activity list would read them
+    // (`activity::due`). A read already on its way is waited for, as the engine doesn't start a
+    // second.
+    let now = std::time::Instant::now();
     let stale: Vec<ConnectionId> = (app.platforms.keys().copied())
         .filter(|c| only.is_none_or(|o| o == *c))
-        .filter(|c| {
-            let read = app.activity.get(c).and_then(|a| a.read_at);
-            !read.is_some_and(|at| at.elapsed() < crate::activity::EVERY)
-        })
+        .filter(|&c| crate::activity::due(&app, c, now).is_some_and(|at| at <= now))
         .collect();
     if !stale.is_empty() {
         let reading = stale.clone();

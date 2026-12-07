@@ -506,6 +506,21 @@ fn a_feed_summary_older_than_the_shown_one_changes_nothing() {
     assert_eq!(row(&s, &vm).unwrap().vm.power, PowerState::On);
 }
 
+/// A connection's change feed runs within [`baud_core::SHOWN`], which follows
+/// [`Command::Shown`]: a polled feed waits while it says no window shows.
+#[test]
+fn the_feed_hears_whether_a_window_shows() {
+    let (engine, rx, mock, conn) = demo();
+    let vm = ObjectRef::new(conn, ObjectKind::Vm, "vm-pve-test");
+    for (n, shown) in [(1, false), (2, true)] {
+        engine.dispatch(Command::Shown(shown));
+        let task = past_task(&vm, n, 0, false);
+        mock.emit(Change::Task(task.clone()));
+        wait_for(&rx, |s| s.tasks.iter().any(|t| t.r#ref == task.r#ref));
+        assert_eq!(mock.feed_shown(), Some(shown));
+    }
+}
+
 #[test]
 fn firmware_setup_doesnt_power_on_a_vm_found_again_under_the_same_ref() {
     let (engine, rx, mock, conn) = demo();

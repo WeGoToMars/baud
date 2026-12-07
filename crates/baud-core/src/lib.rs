@@ -29,6 +29,7 @@ mod provider;
 mod provisioning;
 mod task;
 mod time;
+pub mod tuning;
 mod vm;
 
 pub use actions::{Action, ActionSet, DenyReason, Verdict};
@@ -66,7 +67,7 @@ pub use provisioning::{
     Step, Upload, VmSource, VmdkVariant, clean_name,
 };
 pub use task::{
-    Change, ChangeHint, RemoteError, TaskHandle, TaskInfo, TaskRef, TaskState, Tasks,
+    Change, ChangeHint, RemoteError, SHOWN, TaskHandle, TaskInfo, TaskRef, TaskState, Tasks,
     poll_until_done, polling_feed, spell_out,
 };
 pub use time::{parse_rfc3339, rfc3339_utc};

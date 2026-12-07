@@ -554,17 +554,20 @@ impl Core {
     }
 }
 
-/// Follows `session`'s change feed. Runs after registration released the lock; if the session
-/// was replaced or removed meanwhile, the task is stopped at once.
+/// Follows `session`'s change feed within [`baud_core::SHOWN`], so a polled feed pauses while
+/// no baud window shows and no agent is connected. Runs after registration released the lock.
+/// If the session was replaced or removed meanwhile, the task is stopped at once.
 pub(crate) fn start_feed(shared: &Arc<Shared>, session: &Session) {
     let mut feed = session.changes();
     let sh = shared.clone();
     let follower = session.clone();
-    let task = shared.runtime.spawn(async move {
+    let follow = async move {
         while let Some(change) = feed.next().await {
             inventory::apply_change(&sh, &follower, change);
         }
-    });
+    };
+    let shown = shared.shown.subscribe();
+    let task = shared.runtime.spawn(baud_core::SHOWN.scope(shown, follow));
     let handle = task.abort_handle();
     match shared.core().live_mut(session) {
         Some((_, live)) => live.feed = Some(handle),

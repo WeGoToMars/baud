@@ -7,6 +7,7 @@
 
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::IMPORT_LEASE_PROGRESS;
 use baud_core::{Error, Phase, Progress, Result};
 use baud_image::{Meter, Package};
 use reqwest::Method;
@@ -19,7 +20,6 @@ use crate::convert::{self, ctx};
 use crate::vim::{self, ImportParams, MoRef, ObjSpec, PropSpec};
 use crate::xml::Node;
 
-const LEASE_PROGRESS_EVERY: Duration = Duration::from_secs(5);
 /// How long the server may take to create the VM and its disks before the upload starts.
 const LEASE_READY_LIMIT: Duration = Duration::from_secs(30 * 60);
 
@@ -284,7 +284,7 @@ async fn upload(
         Ok::<_, Error>(())
     };
     let keep_alive = async {
-        let mut tick = tokio::time::interval(LEASE_PROGRESS_EVERY);
+        let mut tick = tokio::time::interval(IMPORT_LEASE_PROGRESS);
         tick.tick().await;
         loop {
             tick.tick().await;
@@ -344,7 +344,7 @@ async fn wait_ready(inner: &Inner, lease: &MoRef, progress: &Progress) -> Result
                     ctx: ctx("import"),
                 });
             }
-            LeaseState::Waiting => tokio::time::sleep(crate::TASK_POLL).await,
+            LeaseState::Waiting => tokio::time::sleep(baud_core::tuning::TASK_POLL).await,
         }
     }
 }

@@ -57,6 +57,11 @@ use rows::Filter;
 use rune::{App, AppHandle, AppSpec, Chrome, CloseResponse, QuitCleanup, QuitResponse, Tx};
 pub use ui::{Confirm, Exit, Modal, Popup, Ui};
 
+use baud_core::tuning::{
+    ABOUT_STALE, GUEST_STATUS_STALE, HISTORY_STALE, MINUTE_TICK, NETWORK_STALE, PERMISSIONS_FRESH,
+    SNAPSHOTS_FRESH,
+};
+
 /// Hands a change to the UI thread. The window and the tests wire it to `AppHandle::update`; a
 /// test can wire its own to hold changes back.
 pub type Poster = Arc<dyn Fn(Box<dyn FnOnce(&mut State) + Send>) + Send + Sync>;
@@ -230,11 +235,11 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
 
 /// [`poll`] at `now`, with the wall clock at `wall`.
 fn poll_at(s: &mut State, now: Instant, wall: SystemTime, tx: &mut Tx) -> bool {
+    attention::on_poll(s, tx);
     if !view::dialog_open(s) {
         s.ui.notices_seen = s.app.notices.last().map_or(0, |n| n.id);
     }
-    // Even while the window is hidden: pop-out windows show the stats too.
-    let changed = console::poll(s, tx)
+    let changed = console::poll(s.ui.console.as_mut(), s.ui.console_stats, tx)
         | console::poll_clipboard(s, tx)
         | console::record::poll(s, tx)
         | guest::poll(s, now, tx)
@@ -245,14 +250,13 @@ fn poll_at(s: &mut State, now: Instant, wall: SystemTime, tx: &mut Tx) -> bool {
         usage::stop(s);
         return changed;
     }
-    let reads = [sync_reads(s, now), vapp::reads(s, now)];
+    let reads = [
+        sync_reads(s, now),
+        vapp::reads(s, now),
+        activity::sync(s, now),
+    ];
     let due = reads.into_iter().flatten().min();
     wake(tx, Wake::Reads, due.map(|due| due - now));
-    wake(
-        tx,
-        Wake::Activity,
-        activity::sync(s, now).map(|due| due - now),
-    );
     changed | lease::poll(s, wall, tx) | tick(s, wall, tx)
 }
 
@@ -262,7 +266,6 @@ fn poll_at(s: &mut State, now: Instant, wall: SystemTime, tx: &mut Tx) -> bool {
 #[derive(Clone, Copy)]
 enum Wake {
     Reads,
-    Activity,
     Lease,
     Minute,
     Stats,
@@ -271,6 +274,8 @@ enum Wake {
 }
 
 /// Arms `wake` to fire `after` from now, in place of where it was, or with `None` disarms it.
+/// Rune's `frame-profile` waker log names the line that called this, not this one.
+#[track_caller]
 fn wake(tx: &mut Tx, wake: Wake, after: Option<Duration>) {
     let key = rune::WakeKey::new(wake as u64);
     match after {
@@ -304,7 +309,7 @@ fn sync_reads(s: &State, now: Instant) -> Option<Instant> {
     // missing or aged, showing the old ones meanwhile. A failure waits for the user's Retry.
     let permissions = app.vm(vm).and_then(|v| v.permissions.as_ref());
     if permissions.is_none_or(|c| c.ok().is_some()) {
-        let fresh = permissions.map(|c| c.at + baud_engine::PERMISSIONS_FRESH);
+        let fresh = permissions.map(|c| c.at + PERMISSIONS_FRESH);
         keep(Facet::Permissions, fresh);
     }
     let platform = app.platform(vm.conn)?;
@@ -327,7 +332,7 @@ fn sync_reads(s: &State, now: Instant) -> Option<Instant> {
     if open(Section::Details) {
         if platform.guest.is_some() {
             let g = app.guest(vm).filter(|g| g.power == power);
-            keep(Facet::Guest, g.map(|g| g.at + guest::STATUS_STALE));
+            keep(Facet::Guest, g.map(|g| g.at + GUEST_STATUS_STALE));
         }
         if offered(Action::EditBoot) && boot::stale(app, r) {
             read(Facet::Boot);
@@ -339,36 +344,33 @@ fn sync_reads(s: &State, now: Instant) -> Option<Instant> {
         read(Facet::Leases);
     }
     if open(Section::Snapshots) && platform.snapshots.is_some() && !r.vm.is_template {
-        let at = app
-            .snapshots(vm)
-            .map(|c| c.at + baud_engine::SNAPSHOTS_FRESH);
+        let at = app.snapshots(vm).map(|c| c.at + SNAPSHOTS_FRESH);
         keep(Facet::Snapshots, at);
     }
     if open(Section::Network) && platform.networking {
         let c = app.network(vm).filter(|c| c.power == power);
-        keep(Facet::Network, c.map(|c| c.at + network::STALE));
+        keep(Facet::Network, c.map(|c| c.at + NETWORK_STALE));
     }
     if open(Section::About) {
-        keep(Facet::About, app.about(vm).map(|c| c.at + about::STALE));
+        keep(Facet::About, app.about(vm).map(|c| c.at + ABOUT_STALE));
     }
     let history = app.history(vm);
     if open(Section::History) && !history.is_some_and(|h| h.unsupported) {
         let at = history.and_then(|h| h.read_at);
-        keep(Facet::History, at.map(|at| at + history::STALE));
+        keep(Facet::History, at.map(|at| at + HISTORY_STALE));
     }
     next
 }
 
 /// Moves the clock relative times count from on, once a minute while one shows.
 fn tick(s: &mut State, wall: SystemTime, tx: &mut Tx) -> bool {
-    const MINUTE: Duration = Duration::from_secs(60);
     let shows = shows_times(s);
     // A clock set back a minute or more counts too, or the labels would count from the future.
-    let ticked = shows && (s.ui.now + MINUTE <= wall || wall + MINUTE <= s.ui.now);
+    let ticked = shows && (s.ui.now + MINUTE_TICK <= wall || wall + MINUTE_TICK <= s.ui.now);
     if ticked {
         s.ui.now = wall;
     }
-    let left = (s.ui.now + MINUTE).duration_since(wall);
+    let left = (s.ui.now + MINUTE_TICK).duration_since(wall);
     wake(tx, Wake::Minute, shows.then(|| left.unwrap_or_default()));
     ticked
 }

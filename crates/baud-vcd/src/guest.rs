@@ -17,6 +17,7 @@
 //!   `mediaSettings` keeps naming the old ISO afterwards (seen live after the portal's install),
 //!   and the drive shows that ISO.
 
+use baud_core::tuning::VCD_SCREEN_RETRY;
 use baud_core::{
     Error, Guest, GuestStatus, GuestToolsKind, ObjectRef, PowerState, Result, TaskHandle,
     Thumbnail, ToolsState, ToolsVersionStatus, vmware_tools_version,
@@ -30,9 +31,8 @@ use crate::{VcdProvider, convert, facet};
 
 pub(crate) const INSTALL_TOOLS_REL: &str = "installVmwareTools";
 
-/// Asks for a thumbnail that answers empty this many times, this far apart.
+/// Asks for a thumbnail that answers empty this many times, [`VCD_SCREEN_RETRY`] apart.
 const SCREEN_ATTEMPTS: u32 = 3;
-const SCREEN_RETRY: std::time::Duration = std::time::Duration::from_millis(2500);
 /// The largest thumbnail side decoded (VCD sends 64×48): the buffer is allocated from the
 /// header before any pixel is read, so a short reply could otherwise ask for gigabytes.
 const SCREEN_MAX_SIDE: u32 = 4096;
@@ -157,7 +157,7 @@ impl Guest for VcdProvider {
         let accept = format!("*/*;version={API_VERSION}");
         for attempt in 0..SCREEN_ATTEMPTS {
             if attempt > 0 {
-                tokio::time::sleep(SCREEN_RETRY).await;
+                tokio::time::sleep(VCD_SCREEN_RETRY).await;
             }
             let (kind, body) = self
                 .inner

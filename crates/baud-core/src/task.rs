@@ -242,9 +242,18 @@ where
     .boxed()
 }
 
+tokio::task_local! {
+    /// Whether the change feeds the app follows may poll: in the app, true while a baud window
+    /// shows or an agent is connected. A [`polling_feed`] run within it waits for true before
+    /// each poll. Outside it (tests, tools), feeds don't wait.
+    pub static SHOWN: tokio::sync::watch::Receiver<bool>;
+}
+
 /// A change feed made by polling: `poll` runs at once, then `every` after each run, and
-/// reports changes since the last successful poll. A failed sign-in ends it with
-/// [`Change::SessionLost`]. If `closed` reports our own logout, it ends silently.
+/// reports changes since the last successful poll. The first poll doesn't wait for [`SHOWN`].
+/// While it is false, later polls wait until it turns true. Once it turns true again, the next
+/// poll runs at once. A failed sign-in ends it with [`Change::SessionLost`]. If `closed` reports
+/// our own logout, it ends silently.
 pub fn polling_feed<S, F>(
     every: Duration,
     state: S,
@@ -264,10 +273,26 @@ where
                     return Some((change, Some((state, closed, poll, delay, pending))));
                 }
                 if !delay.is_zero() {
-                    tokio::time::sleep(delay).await;
-                    if closed(&state) {
-                        break;
+                    let mut shown = SHOWN.try_with(Clone::clone).ok();
+                    // A window showing or hiding ends the wait early. A hide and a show that
+                    // come together count as one change.
+                    let flip = async {
+                        let Some(shown) = &mut shown else {
+                            return std::future::pending().await;
+                        };
+                        shown.borrow_and_update();
+                        shown.changed().await
+                    };
+                    tokio::select! {
+                        () = tokio::time::sleep(delay) => {}
+                        Ok(()) = flip => {}
                     }
+                    if let Some(shown) = &mut shown {
+                        let _ = shown.wait_for(|shown| *shown).await;
+                    }
+                }
+                if closed(&state) {
+                    break;
                 }
                 delay = every;
                 match poll(&mut state).await {
@@ -369,5 +394,103 @@ mod tests {
             }));
             assert_eq!(feed, want);
         }
+    }
+
+    /// The first poll takes its baseline at once, even while no window shows.
+    #[tokio::test(start_paused = true)]
+    async fn a_polling_feed_takes_its_baseline_while_no_window_shows() {
+        let (_shown, gate) = tokio::sync::watch::channel(false);
+        let (polled, mut polls) = tokio::sync::mpsc::unbounded_channel();
+        let feed = polling_feed(
+            SECOND,
+            (),
+            |_| false,
+            move |_| {
+                polled.send(tokio::time::Instant::now()).unwrap();
+                futures::FutureExt::boxed(std::future::ready(Ok(Vec::new())))
+            },
+        );
+        tokio::spawn(SHOWN.scope(gate, feed.for_each(|_| async {})));
+        let start = tokio::time::Instant::now();
+        tokio::time::sleep(SECOND * 60).await;
+        assert_eq!(polls.try_recv(), Ok(start));
+        assert!(
+            polls.try_recv().is_err(),
+            "a later poll while no window shows"
+        );
+    }
+
+    /// A window that hides and shows again within one interval brings the next poll forward.
+    #[tokio::test(start_paused = true)]
+    async fn a_polling_feed_polls_as_a_window_shows_again() {
+        let (shown, gate) = tokio::sync::watch::channel(true);
+        let (polled, mut polls) = tokio::sync::mpsc::unbounded_channel();
+        let feed = polling_feed(
+            SECOND * 10,
+            (),
+            |_| false,
+            move |_| {
+                polled.send(tokio::time::Instant::now()).unwrap();
+                futures::FutureExt::boxed(std::future::ready(Ok(Vec::new())))
+            },
+        );
+        tokio::spawn(SHOWN.scope(gate, feed.for_each(|_| async {})));
+        let start = tokio::time::Instant::now();
+        assert_eq!(polls.recv().await, Some(start));
+        shown.send_replace(false);
+        tokio::time::sleep(SECOND).await;
+        shown.send_replace(true);
+        assert_eq!(polls.recv().await, Some(start + SECOND));
+        assert_eq!(polls.recv().await, Some(start + SECOND * 11));
+    }
+
+    /// A hide and a show that come before the feed sees either still bring the next poll forward.
+    #[tokio::test(start_paused = true)]
+    async fn a_polling_feed_polls_after_a_quick_hide_and_show() {
+        let (shown, gate) = tokio::sync::watch::channel(true);
+        let (polled, mut polls) = tokio::sync::mpsc::unbounded_channel();
+        let feed = polling_feed(
+            SECOND * 10,
+            (),
+            |_| false,
+            move |_| {
+                polled.send(tokio::time::Instant::now()).unwrap();
+                futures::FutureExt::boxed(std::future::ready(Ok(Vec::new())))
+            },
+        );
+        tokio::spawn(SHOWN.scope(gate, feed.for_each(|_| async {})));
+        let start = tokio::time::Instant::now();
+        assert_eq!(polls.recv().await, Some(start));
+        tokio::time::sleep(SECOND).await;
+        shown.send_replace(false);
+        shown.send_replace(true);
+        assert_eq!(polls.recv().await, Some(start + SECOND));
+    }
+
+    /// While no window shows, the feed doesn't poll; as one shows, it polls at once, then at its
+    /// pace again.
+    #[tokio::test(start_paused = true)]
+    async fn a_polling_feed_waits_while_no_window_shows() {
+        let (shown, gate) = tokio::sync::watch::channel(true);
+        let (polled, mut polls) = tokio::sync::mpsc::unbounded_channel();
+        let feed = polling_feed(
+            SECOND,
+            (),
+            |_| false,
+            move |_| {
+                polled.send(tokio::time::Instant::now()).unwrap();
+                futures::FutureExt::boxed(std::future::ready(Ok(Vec::new())))
+            },
+        );
+        tokio::spawn(SHOWN.scope(gate, feed.for_each(|_| async {})));
+        let start = tokio::time::Instant::now();
+        assert_eq!(polls.recv().await, Some(start));
+        shown.send_replace(false);
+        tokio::time::sleep(SECOND * 60).await;
+        assert!(polls.try_recv().is_err(), "a poll while no window shows");
+        shown.send_replace(true);
+        let back = tokio::time::Instant::now();
+        assert_eq!(polls.recv().await, Some(back));
+        assert_eq!(polls.recv().await, Some(back + SECOND));
     }
 }

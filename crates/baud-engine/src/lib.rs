@@ -38,14 +38,14 @@ use vm::{Guard, Slot, Ticket, VmRecord};
 
 pub use activity::ActivityView;
 pub use boot::no_boot;
-pub use groups::{GROUP_FRESH, GroupView, no_groups};
-pub use guest::{GuestSupport, MIN_INTERVAL as THUMBNAIL_MIN_INTERVAL, ThumbnailView};
+pub use groups::{GroupView, no_groups};
+pub use guest::{GuestSupport, ThumbnailView};
 pub use network::no_network;
 pub use notes::NOTES_CHANGED;
 pub use snapshots::SnapshotOp;
 pub use state::{
     AppState, Cached, ConnStatus, ConnectionView, HistoryView, Inventory, Notice, NoticeKind,
-    PERMISSIONS_FRESH, Platform, SNAPSHOTS_FRESH, Seen, VmRow, VmView,
+    Platform, Seen, VmRow, VmView,
 };
 pub use transfers::{Made, Transfer, TransferKind, TransferState, no_provisioning};
 pub use usage::{UsageView, UsageWatch};
@@ -90,7 +90,7 @@ pub enum Command {
     /// [`AppState::activity`] is read again after.
     CancelTask(baud_core::TaskRef),
     /// Reads the group's details into [`AppState::groups`], unless a read or control of it is
-    /// on its way, or the last answer is fresh ([`GROUP_FRESH`]) and its machines haven't
+    /// on its way, or the last answer is fresh (`GROUP_FRESH`) and its machines haven't
     /// changed since. Cheap to repeat.
     LoadGroup(ObjectRef),
     /// Runs a control on the whole group ([`Engine::change_group`] for dialogs). Until its task
@@ -102,6 +102,11 @@ pub enum Command {
     RenameConnection(ConnectionId, String),
     /// Lists the connections in this order; any it leaves out follow, as they were.
     ArrangeConnections(Vec<ConnectionId>),
+    /// Whether any baud window shows or an agent is connected. While neither is true, the
+    /// polled change feeds pause. When either becomes true again, the feeds catch up and every
+    /// [`AppState::activity`] list is marked for a reread. Transfers, consoles and followed
+    /// tasks carry on either way.
+    Shown(bool),
 }
 
 type Listener = dyn Fn(Arc<AppState>) + Send + Sync;
@@ -144,6 +149,8 @@ struct Shared {
     jobs: transfers::Jobs,
     /// How long a cancelled job gets to clean up before its session logs out.
     cleanup_grace: Duration,
+    /// Whether a window shows or an agent is connected ([`Command::Shown`]), for the feeds.
+    shown: tokio::sync::watch::Sender<bool>,
 }
 
 /// Locks `m`, recovering from a panic that poisoned it.
@@ -419,6 +426,7 @@ impl Engine {
             logouts: Mutex::new(Vec::new()),
             jobs: transfers::Jobs::default(),
             cleanup_grace,
+            shown: tokio::sync::watch::Sender::new(true),
         });
         Self { runtime, shared }
     }
@@ -717,6 +725,12 @@ fn dispatch(shared: &Arc<Shared>, command: Command) {
         }
         Command::RenameConnection(conn, name) => shared.update(|s| s.rename(conn, name)),
         Command::ArrangeConnections(order) => shared.update(|s| s.arrange(&order)),
+        Command::Shown(shown) => {
+            shared.shown.send_replace(shown);
+            if shown {
+                shared.update_if(activity::all_stale);
+            }
+        }
     }
 }
 

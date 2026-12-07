@@ -17,6 +17,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use baud_console::{Capture, Changes};
+use baud_core::tuning::RECORDING_SIZE_EVERY;
 use tokio::sync::watch;
 
 /// The program's file name.
@@ -40,10 +41,6 @@ const SOFTWARE: &[&str] = &["libx264", "libopenh264"];
 
 /// At most 30 frames a second.
 const FRAME_GAP: Duration = Duration::from_nanos(1_000_000_000 / 30);
-
-/// How often the file's size is looked at again while the screen holds still: ffmpeg writes
-/// a frame a little after it gets it.
-const SIZE_EVERY: Duration = Duration::from_secs(1);
 
 /// How many of ffmpeg's last error lines a failure shows.
 const TAIL: usize = 5;
@@ -441,7 +438,7 @@ impl<C: FnMut() -> Option<Capture>> Frames<C> {
                 tokio::select! {
                     r = changes.changed() => r,
                     r = ctl.changed() => r,
-                    () = tokio::time::sleep(SIZE_EVERY) => Ok(()),
+                    () = tokio::time::sleep(RECORDING_SIZE_EVERY) => Ok(()),
                 }
             });
             if woke.is_err() {

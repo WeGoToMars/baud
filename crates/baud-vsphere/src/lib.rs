@@ -44,7 +44,7 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use baud_core::{
     Action, ActionSet, Change, ConnectionId, Consoles, Error, ObjectKind, ObjectRef, PlatformKind,
@@ -74,7 +74,6 @@ pub struct VsphereConfig {
 
 /// `RetrievePropertiesEx` asks for this many objects per page; the server may send fewer.
 const PAGE_SIZE: u32 = 250;
-const TASK_POLL: Duration = Duration::from_secs(1);
 
 struct Inner {
     client: Client,

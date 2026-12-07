@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::TASK_POLL;
 use baud_core::{
     Error, IsoImage, LocalImage, ObjectKind, ObjectRef, Phase, Progress, Result, TaskState,
 };
@@ -15,7 +16,7 @@ use super::{Job, Made, list};
 use crate::facet::{text, uint};
 use crate::model::TaskJson;
 use crate::transfer;
-use crate::{TASK_POLL, VcdProvider, convert, ctx, task_failed};
+use crate::{VcdProvider, convert, ctx, task_failed};
 
 const MEDIA_TYPE: &str = "application/vnd.vmware.vcloud.media+xml";
 const UPLOAD_TEMPLATE_TYPE: &str = "application/vnd.vmware.vcloud.uploadVAppTemplateParams+xml";

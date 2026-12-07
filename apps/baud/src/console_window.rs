@@ -317,6 +317,10 @@ fn pip_spec(
     let spec = SharedWindowSpec::new(format!("console-pip-{i}"), name, size, pip_view)
         .configured_options(options)
         .on_focus(pip_focus)
+        .poll(|s: &mut State, _, tx: &mut Tx| {
+            crate::attention::on_poll(s, tx);
+            false
+        })
         .on_close(on_close)
         // Where a PiP window last went, for the next one, however this one closes.
         .on_placement(|s: &mut State, p, _| {
@@ -346,9 +350,11 @@ fn on_close(s: &mut State, tx: &mut Tx) {
     close(s, i);
 }
 
-/// A pop-out's title: the machine's name, then "● REC 02:13" while its console records.
+/// Keeps a pop-out's title up to date: the machine's name, then "● REC 02:13" while its
+/// console records. Also samples its console's status bar numbers.
 fn popout_poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
-    let Some((_, f)) = shown(s, tx.window_key()) else {
+    crate::attention::on_poll(s, tx);
+    let Some((i, f)) = shown(s, tx.window_key()) else {
         return false;
     };
     let c = &f.console;
@@ -358,7 +364,8 @@ fn popout_poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     };
     crate::wake(tx, crate::Wake::Recording, console::record::next_tick(c));
     tx.set_title(title);
-    false
+    let stats = s.ui.console_stats;
+    console::poll(console_mut(s, i), stats, tx)
 }
 
 /// Keys typed in a pop-out go to the guest: focus its screen whenever the window comes forward.

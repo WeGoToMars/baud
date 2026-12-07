@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use baud_core::tuning::UPLOAD_WATCH;
 use baud_core::{Error, Phase, Progress, Result};
 use bytes::Bytes;
 use http_body::{Frame, SizeHint};
@@ -17,8 +18,6 @@ use tokio::io::{AsyncRead, AsyncSeekExt, ReadBuf};
 pub const CHUNK: usize = 1 << 20;
 /// An upload that sends nothing (or gets no answer) for this long has failed.
 pub const STALL: Duration = Duration::from_secs(5 * 60);
-/// How often [`guarded`] looks for cancellation and stalls.
-const WATCH: Duration = Duration::from_millis(250);
 
 /// Drives an upload whose bodies count on `meter`, failing it once the meter's progress is
 /// cancelled or when nothing moves for [`STALL`]. A [`FileBody`] sees a cancel only when asked
@@ -26,7 +25,7 @@ const WATCH: Duration = Duration::from_millis(250);
 pub async fn guarded<T>(send: impl Future<Output = Result<T>>, meter: &Meter) -> Result<T> {
     let progress = meter.progress();
     tokio::pin!(send);
-    let mut tick = tokio::time::interval(WATCH);
+    let mut tick = tokio::time::interval(UPLOAD_WATCH);
     let (mut seen, mut since) = (meter.done(), tokio::time::Instant::now());
     loop {
         tokio::select! {

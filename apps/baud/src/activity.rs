@@ -3,10 +3,11 @@
 //! opens to its details, a way to its VM and, where the server allows it, Cancel.
 
 use std::cmp::Reverse;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Instant, SystemTime};
 
 use std::rc::Rc;
 
+use baud_core::tuning::FEED_POLL;
 use baud_core::{ConnectionId, ObjectKind, ObjectRef, TaskInfo, TaskRef, TaskState};
 use baud_engine::{AppState, Command, Transfer};
 use rune::{El, GrowthSpec, Tx, col, row, text};
@@ -18,29 +19,52 @@ use crate::history::{exact, reason};
 use crate::rows::Filter;
 use crate::{Confirm, Modal, State};
 
-/// How often a shown list is read again.
-pub const EVERY: Duration = Duration::from_secs(5);
-
-/// Reads each signed-in connection's tasks while the sidebar shows, when the last read is
-/// [`EVERY`] old or due for a reread (baud started or cancelled a task). Collapsed Activity
-/// reads too: its heading shows only once there are rows, and expanding it shows them at once.
-/// Returns when the next read is due. The window's `poll` calls it only while it can be seen.
+/// Reads each signed-in connection's tasks while the sidebar shows, when [`due`] says a read is
+/// due. Returns when the next read is due. Collapsed Activity reads too: its heading shows only
+/// once there are rows, and expanding it shows them at once. The window's `poll` calls it only
+/// while it can be seen.
 pub fn sync(s: &State, now: Instant) -> Option<Instant> {
     if !(s.ui.sidebar.is_open() || s.ui.sidebar.is_peeking()) {
         return None;
     }
-    let mut next = None::<Instant>;
+    let mut next = None;
     for &conn in s.app.platforms.keys() {
-        let read = s.app.activity.get(&conn);
-        if read.is_some_and(|a| a.loading) {
-            continue;
-        }
-        match read.and_then(|a| a.read_at).map(|at| at + EVERY) {
-            Some(due) if due > now => next = Some(next.map_or(due, |n| n.min(due))),
-            _ => s.dispatch(Command::LoadActivity(conn)),
+        let loading = s.app.activity.get(&conn).is_some_and(|a| a.loading);
+        match due(&s.app, conn, now).filter(|_| !loading) {
+            Some(at) if at <= now => s.dispatch(Command::LoadActivity(conn)),
+            Some(at) => next = Some(next.map_or(at, |n: Instant| n.min(at))),
+            None => {}
         }
     }
     next
+}
+
+/// When `conn`'s list is next due for a read. It is due at once if it was never read or is
+/// marked for a reread: after baud starts, cancels or loses track of a task, hears of a new
+/// one from the change feed, or when a baud window shows again or an agent connects. While it
+/// lists an unfinished task that baud doesn't follow, the next read is [`FEED_POLL`] after the
+/// last one, since nothing else reports that task's end. Otherwise it waits until the list is
+/// marked, since the rows of tasks baud follows update as baud hears of them.
+pub fn due(app: &AppState, conn: ConnectionId, now: Instant) -> Option<Instant> {
+    let read = app.activity.get(&conn);
+    let Some((read_at, tasks)) = read.and_then(|a| Some((a.read_at?, &a.tasks))) else {
+        return Some(now);
+    };
+    let going = |state| matches!(state, TaskState::Queued | TaskState::Running);
+    let followed = |t: &TaskInfo| {
+        app.tasks
+            .iter()
+            .any(|o| o.r#ref == t.r#ref && going(o.state))
+    };
+    let unfollowed = tasks.iter().any(|t| going(t.state) && !followed(t));
+    unfollowed.then_some(read_at + FEED_POLL)
+}
+
+/// Reads every signed-in connection's tasks again, as Activity is expanded.
+pub fn reread(s: &State) {
+    for &conn in s.app.platforms.keys() {
+        s.dispatch(Command::LoadActivity(conn));
+    }
 }
 
 /// One row of the list. Rows are built only while in view, so each finds its item again by id.

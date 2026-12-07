@@ -7,8 +7,9 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use baud_core::tuning::GROUP_FRESH;
 use baud_core::{Error, GroupChange, GroupDetail, ObjectRef, PowerState, VmSummary};
 
 use crate::change::says;
@@ -18,9 +19,6 @@ use crate::load::{self, Read};
 use crate::state::Cached;
 use crate::vm::{Op, Slot, Ticket, VmRecord};
 use crate::{AppState, Engine, Facet, Reply, Seen, Shared, caught, later, refresh_vm};
-
-/// How long a group's details stay fresh while its machines look the same.
-pub const GROUP_FRESH: Duration = Duration::from_secs(60);
 
 /// What the engine knows about one group beyond its machines' summaries.
 #[derive(Clone, Debug, Default)]

@@ -1,18 +1,17 @@
 //! Screen thumbnails, read into `AppState::thumbnail` when the UI asks (the guest's tools
 //! status is a cached facet, `AppState::guest`). Thumbnails are cheap for the UI to ask for and
 //! careful with the server: one fetch per VM at a time, none for a VM that isn't running, none
-//! sooner than [`MIN_INTERVAL`] after the last, and a growing pause after each failure.
+//! sooner than [`THUMBNAIL_MIN_INTERVAL`] after the last, and a growing pause after each failure.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::THUMBNAIL_MIN_INTERVAL;
 use baud_core::{Error, GuestToolsKind, ObjectRef, PowerState, Thumbnail};
 
 use crate::Shared;
 use crate::vm::{Facet, VmRecord};
 
-/// The shortest time between two thumbnail fetches of one VM, however often the UI asks.
-pub const MIN_INTERVAL: Duration = Duration::from_secs(5);
 /// The pause after the first failed fetch; it doubles with each further failure.
 const FIRST_BACKOFF: Duration = Duration::from_secs(15);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
@@ -87,7 +86,7 @@ pub(crate) fn request_thumbnail(shared: &Arc<Shared>, vm: ObjectRef) {
                     }
                     view.error = None;
                     view.failures = 0;
-                    view.retry_at = done + MIN_INTERVAL;
+                    view.retry_at = done + THUMBNAIL_MIN_INTERVAL;
                 }
                 Err(e) => {
                     view.error = Some(e.user_message());

@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use baud_core::tuning::{FEED_POLL, TASK_POLL};
 use baud_core::{
     ActionSet, Change, ChangeHint, ConnectionId, ConsoleEndpoint, Consoles, Cursor, Error,
     ErrorCtx, LeaseInfo, LeaseRenewal, Leases, ObjectKind, ObjectRef, Page, PageRequest, Phase,
@@ -61,9 +62,6 @@ pub struct VcdConfig {
 }
 
 const PAGE_SIZE: u32 = 128;
-/// How often the change feed polls the query service.
-const POLL: Duration = Duration::from_secs(20);
-const TASK_POLL: Duration = Duration::from_millis(1500);
 /// How long a call may wait for a task it needs done before going on (video memory before the
 /// rest of a hardware change, a vApp's new network, the undeploy before a delete), or for one
 /// nothing can cancel.
@@ -494,11 +492,11 @@ impl Provider for VcdProvider {
         self
     }
 
-    /// Polls all visible VMs in the configured VDC scope every `POLL`; the first poll sets
-    /// the baseline.
+    /// Polls all visible VMs in the configured VDC scope every [`FEED_POLL`]; the first poll
+    /// sets the baseline.
     fn changes(&self) -> BoxStream<'static, Change> {
         baud_core::polling_feed(
-            POLL,
+            FEED_POLL,
             (self.inner.clone(), None),
             |(inner, _)| inner.client.is_closed(),
             |(inner, seen)| Box::pin(inner.poll(seen)),

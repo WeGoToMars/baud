@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use baud_core::tuning::{PERMISSIONS_FRESH, SNAPSHOTS_FRESH};
 use baud_core::{
     ActionSet, AuthError, BootConfig, CdDrive, ConnectionId, Error, GuestStatus, LeaseInfo,
     NetworkConfig, ObjectKind, ObjectRef, PlatformKind, PowerOp, PowerState, Snapshot,
@@ -10,12 +11,6 @@ use baud_core::{
 
 use crate::vm::{FACETS, Facet, OPS, Op};
 use crate::{GuestSupport, SnapshotOp, ThumbnailView, UsageView, UsageWatch};
-
-/// How long a snapshot list stays fresh before an open section reads it again.
-pub const SNAPSHOTS_FRESH: Duration = Duration::from_secs(60);
-/// How long the selected VM's permissions are trusted before they're read again: verdicts
-/// also use what no summary shows (privileges, vSphere's disabled methods, snapshot counts).
-pub const PERMISSIONS_FRESH: Duration = Duration::from_secs(60);
 
 /// Everything a UI needs to draw, as one immutable snapshot. The big sections are shared
 /// between snapshots: a change to one VM's details reuses the inventory (same `Arc`, so a
@@ -36,8 +31,12 @@ pub struct AppState {
     /// Tasks seen starting or ending lately, newest first: the progress marks and the
     /// History rereads follow them.
     pub tasks: Vec<TaskInfo>,
-    /// The signed-in user's own server tasks on each connection, read while the Activity
-    /// list shows (`Command::LoadActivity`).
+    /// The signed-in user's own server tasks on each connection (`Command::LoadActivity`). The
+    /// app reads a list when the sidebar first shows it and when Activity is expanded. It reads
+    /// it again when this app starts, cancels or loses track of a task there, when a baud window
+    /// shows again or an agent connects (`Command::Shown`), and every
+    /// [`FEED_POLL`](baud_core::tuning::FEED_POLL) while it lists an unfinished task this app
+    /// doesn't follow.
     pub activity: HashMap<ConnectionId, crate::ActivityView>,
     pub notices: Vec<Notice>,
     /// Lists include VMs the user can see but doesn't own. Off by default: shared labs show

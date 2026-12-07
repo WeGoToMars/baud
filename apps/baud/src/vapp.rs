@@ -11,8 +11,9 @@ pub mod forms;
 use std::rc::Rc;
 use std::time::{Instant, SystemTime};
 
+use baud_core::tuning::GROUP_FRESH;
 use baud_core::{Action, GroupChange, GroupDetail, ObjectRef, PowerOp, PowerState, VmGroup};
-use baud_engine::{AppState, Command, GROUP_FRESH, Op, VmRow};
+use baud_engine::{AppState, Command, Op, VmRow};
 use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 

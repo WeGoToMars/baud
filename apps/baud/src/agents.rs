@@ -119,7 +119,10 @@ pub fn spec() -> SharedWindowSpec<State> {
             s.mcp.window.focused = focused;
             crate::attention::on_focus(s, KEY, focused, tx);
         })
-        .poll(|s: &mut State, now, tx| calls::poll(s, now, tx) | setup::poll(s, now, tx))
+        .poll(|s: &mut State, now, tx| {
+            crate::attention::on_poll(s, tx);
+            calls::poll(s, now, tx) | setup::poll(s, now, tx)
+        })
         .on_close(|s: &mut State, _| {
             crate::attention::on_close(s, KEY);
             let w = &mut s.mcp.window;

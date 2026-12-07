@@ -1,5 +1,9 @@
 //! The Activity list's server tasks: the signed-in user's own tasks on each connection, read
-//! with `Tasks::recent` while the UI shows the list, and cancelled from it.
+//! with `Tasks::recent` when the app asks, and cancelled from it. A list is marked for a reread
+//! when this app starts, cancels or loses track of a task there, when the change feed reports a
+//! task new to this app, and when a baud window shows again or an agent connects
+//! ([`Command::Shown`](crate::Command::Shown)). In between, a listed task shows what this app
+//! hears of it.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -16,8 +20,8 @@ const ACTIVITY_SPAN: Duration = Duration::from_secs(24 * 3600);
 pub struct ActivityView {
     /// Newest first: every running task and those that finished in the last day.
     pub tasks: Vec<TaskInfo>,
-    /// When the list was last read: `None` until then, and again once this app starts or
-    /// cancels a task there, so a shown list is read again at once.
+    /// When the list was last read, whether it worked or not: `None` until then, and again
+    /// once marked for a reread, so a shown list is read again at once.
     pub read_at: Option<Instant>,
     /// A read is on its way.
     pub loading: bool,
@@ -34,6 +38,15 @@ pub(crate) fn stale(s: &mut AppState, conn: ConnectionId) {
         a.read_at = None;
         a.marks += 1;
     }
+}
+
+/// Marks every list for a reread when a baud window shows again or an agent connects. Changes
+/// made while the feeds were paused may be missing from the lists too, and a read that failed
+/// is tried again. Returns false when there are no lists.
+pub(crate) fn all_stale(s: &mut AppState) -> bool {
+    let conns: Vec<ConnectionId> = s.activity.keys().copied().collect();
+    conns.iter().for_each(|&conn| stale(s, conn));
+    !conns.is_empty()
 }
 
 /// Reads `conn`'s tasks, unless a read is on its way.
@@ -58,10 +71,14 @@ pub(crate) fn read(shared: &Arc<Shared>, conn: ConnectionId) {
         sh.update_live(&s, |app, _| {
             let read = read.map(|mut tasks| {
                 // A task this app started keeps its own label: the server may name it after
-                // what it did instead ("Delete vApp" for a vApp's last machine).
+                // what it did instead ("Delete vApp" for a vApp's last machine). One it heard
+                // end stays ended, though the server's list may lag.
                 for t in &mut tasks {
                     if let Some(own) = app.tasks.iter().find(|o| o.r#ref == t.r#ref) {
                         t.operation.clone_from(&own.operation);
+                        if own.state.is_terminal() {
+                            heard(t, own);
+                        }
                     }
                 }
                 tasks
@@ -79,6 +96,19 @@ pub(crate) fn read(shared: &Arc<Shared>, conn: ConnectionId) {
             true
         });
     });
+}
+
+/// Updates `row`, a task in the Activity list, with what this app last heard of that task
+/// between reads of the list, from following it or from the change feed. A row whose task has
+/// ended stays as it is.
+pub(crate) fn heard(row: &mut TaskInfo, task: &TaskInfo) {
+    if row.state.is_terminal() {
+        return;
+    }
+    row.state = task.state;
+    row.progress = task.progress;
+    row.finished_at = task.finished_at;
+    row.error.clone_from(&task.error);
 }
 
 /// Asks the server to stop `task`. A refusal becomes a notice; either way the list is read
@@ -117,7 +147,7 @@ fn named(app: &AppState, task: &TaskRef) -> String {
 #[cfg(test)]
 mod tests {
     use baud_core::mock::{Call, DEMO_USER};
-    use baud_core::{ObjectKind, ObjectRef, PowerOp, TaskState};
+    use baud_core::{Change, ObjectKind, ObjectRef, PowerOp, TaskState};
 
     use super::*;
     use crate::tests::{demo, wait_for};
@@ -174,6 +204,70 @@ mod tests {
         let s = wait_for(&rx, |s| !view(s, conn).loading);
         assert!(view(&s, conn).read_at.is_none(), "read again");
         assert_eq!(mock.calls(Call::RecentTasks), 1, "one read at a time");
+    }
+
+    /// The list isn't read again on a timer: a listed task shows the end the app hears of (here
+    /// from the feed) at once, and a later read that still lists it running doesn't undo that.
+    #[test]
+    fn a_listed_task_shows_the_end_the_app_hears_of() {
+        let (engine, rx, mock, conn) = demo();
+        let task = cloning(conn);
+        mock.add_past_task(task.clone());
+        engine.dispatch(Command::LoadActivity(conn));
+        wait_for(&rx, |s| read(s, conn));
+        mock.emit(Change::Task(TaskInfo {
+            state: TaskState::Succeeded,
+            finished_at: Some(SystemTime::now()),
+            ..task
+        }));
+        let s = wait_for(&rx, |s| view(s, conn).tasks[0].state.is_terminal());
+        assert_eq!(view(&s, conn).tasks[0].state, TaskState::Succeeded);
+
+        let first = view(&s, conn).read_at;
+        engine.dispatch(Command::LoadActivity(conn));
+        let s = wait_for(&rx, |s| read(s, conn) && view(s, conn).read_at != first);
+        assert_eq!(view(&s, conn).tasks[0].state, TaskState::Succeeded);
+        assert_eq!(mock.calls(Call::RecentTasks), 2);
+    }
+
+    /// A task the feed reports that the list doesn't show yet marks the list for a reread once,
+    /// which then shows it.
+    #[test]
+    fn a_task_started_elsewhere_is_read_into_the_list() {
+        let (engine, rx, mock, conn) = demo();
+        engine.dispatch(Command::LoadActivity(conn));
+        let s = wait_for(&rx, |s| read(s, conn));
+        assert!(view(&s, conn).tasks.is_empty());
+        let task = cloning(conn);
+        mock.add_past_task(task.clone());
+        mock.emit(Change::Task(task.clone()));
+        wait_for(&rx, |s| view(s, conn).read_at.is_none());
+        engine.dispatch(Command::LoadActivity(conn));
+        let s = wait_for(&rx, |s| read(s, conn));
+        assert_eq!(view(&s, conn).tasks[0].r#ref, task.r#ref);
+        // Hearing of it again doesn't mark the list again.
+        mock.emit(Change::Task(TaskInfo {
+            progress: Some(50),
+            ..task
+        }));
+        let s = wait_for(&rx, |s| view(s, conn).tasks[0].progress == Some(50));
+        assert!(view(&s, conn).read_at.is_some(), "not read again");
+    }
+
+    /// A listed task this app lost track of (its watch gave up: Unknown) is due for a reread: the
+    /// server's list says how it ended.
+    #[test]
+    fn a_task_the_app_lost_track_of_is_read_again() {
+        let (engine, rx, mock, conn) = demo();
+        let task = cloning(conn);
+        mock.add_past_task(task.clone());
+        engine.dispatch(Command::LoadActivity(conn));
+        wait_for(&rx, |s| read(s, conn));
+        mock.emit(Change::Task(TaskInfo {
+            state: TaskState::Unknown,
+            ..task
+        }));
+        wait_for(&rx, |s| view(s, conn).read_at.is_none());
     }
 
     /// Cancel asks the server and rereads the list; one the server refuses says so, naming the

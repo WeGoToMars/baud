@@ -75,7 +75,8 @@ impl<'a> Job<'a> {
         self.progress
             .report(phase, 0, (phase == Phase::Importing).then_some(100));
         let inner = self.inner;
-        let mut polls = baud_core::poll_until_done(|| inner.task_status(upid), crate::TASK_POLL);
+        let mut polls =
+            baud_core::poll_until_done(|| inner.task_status(upid), baud_core::tuning::TASK_POLL);
         while let Some(info) = polls.next().await {
             let info = info?;
             if info.state.is_terminal() {

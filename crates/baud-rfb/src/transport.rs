@@ -4,6 +4,7 @@ use std::fmt;
 use std::time::Duration;
 
 use baud_core::ConsoleEndpoint;
+use baud_core::tuning::CONSOLE_PING_AFTER;
 use futures::{Sink, SinkExt, StreamExt};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -37,9 +38,6 @@ pub trait FrameSink: Send + 'static {
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// From the upgrade to ServerInit. A stuck MKS backend never sends ServerInit.
 const INIT_TIMEOUT: Duration = Duration::from_secs(8);
-/// After this long without a message from the server, ping it (an idle QEMU sends nothing, but
-/// answers pings).
-const PING_AFTER: Duration = Duration::from_secs(5);
 /// After this long without one, the link or the server is gone.
 const SILENCE: Duration = Duration::from_secs(15);
 
@@ -299,7 +297,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let init_deadline = Instant::now() + INIT_TIMEOUT;
     // Any message counts as hearing from the server, pongs included.
     let mut heard = Instant::now();
-    let mut idle = interval_at(heard + PING_AFTER, PING_AFTER);
+    let mut idle = interval_at(heard + CONSOLE_PING_AFTER, CONSOLE_PING_AFTER);
 
     loop {
         tokio::select! {

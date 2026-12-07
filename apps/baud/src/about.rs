@@ -11,7 +11,7 @@
 //! A vApp's group view shows its description with the same notes and editor ([`notes`]); its
 //! save is a `GroupChange::Edit`, without the check for a change on the server.
 
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use baud_core::{Action, DenyReason, GroupChange, ObjectKind, ObjectRef, Verdict, VmDetail};
 use baud_engine::{AppState, Command, NOTES_CHANGED, NoticeKind, Op, Seen, VmRow};
@@ -24,9 +24,6 @@ use rune_kit::{
 use crate::dialog::{Apply, failure};
 use crate::view::{Section, skeleton};
 use crate::{State, format};
-
-/// An open section reads the facts and notes again once they're this old.
-pub const STALE: Duration = Duration::from_secs(60);
 
 /// The notes of one machine (or vApp) being edited.
 pub struct NotesEdit {

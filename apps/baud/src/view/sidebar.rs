@@ -89,7 +89,12 @@ fn activity_section(s: &State, k: &Kit) -> Option<El> {
         .arrow_always()
         .arrow_end()
         .title_with(move |_, _| heading)
-        .on_toggle(|s: &mut State| s.ui.activity_collapsed = !s.ui.activity_collapsed);
+        .on_toggle(|s: &mut State| {
+            s.ui.activity_collapsed = !s.ui.activity_collapsed;
+            if !s.ui.activity_collapsed {
+                crate::activity::reread(s);
+            }
+        });
     if open {
         section = section.child(
             col()

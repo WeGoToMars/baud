@@ -2,13 +2,14 @@
 //! screen (click it for the console) and what its tools or agent report.
 //!
 //! The status is read when Details opens on a VM, again when its power changes, and every
-//! minute while it stays open. The picture refreshes every [`REFRESH`] from `poll`, only while
-//! the inspector shows that VM with Details open and the window is visible and focused; the
-//! engine keeps one fetch per VM in flight and backs off after failures.
+//! minute while it stays open. The picture refreshes every [`THUMBNAIL_REFRESH`] from `poll`,
+//! only while the inspector shows that VM with Details open and the window is visible and
+//! focused; the engine keeps one fetch per VM in flight and backs off after failures.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use baud_core::tuning::{THUMBNAIL_FIRST_RETRY, THUMBNAIL_REFRESH};
 use baud_core::{
     Action, DenyReason, GuestStatus, ObjectRef, PowerState, Thumbnail, ToolsState, Verdict,
 };
@@ -19,12 +20,6 @@ use rune_kit::{Button, ButtonVariant, ControlSize, DescriptionList, Kit, Spinner
 use crate::view::{Section, fact, skeleton, with_action};
 use crate::{Confirm, Modal, State};
 
-/// How often a shown thumbnail refreshes.
-pub const REFRESH: Duration = Duration::from_secs(12);
-/// How soon to ask again while there's no picture yet.
-const FIRST_RETRY: Duration = Duration::from_secs(3);
-/// An open Details section rereads a status older than this.
-pub const STATUS_STALE: Duration = Duration::from_secs(60);
 /// The screen's size in pixels before any picture has shown: Cloud Director's 64 × 48.
 const FIRST_SCREEN: (u32, u32) = (64, 48);
 
@@ -58,9 +53,9 @@ pub fn on_focus(s: &mut State, focused: bool, _: &mut Tx) {
 
 /// A running machine's screen over the Details rows, where the platform shows it: at its own
 /// shape, at most twice its pixel size (Cloud Director's are 64 × 48, which go soft stretched
-/// across the pane), rounded with a hairline. A placeholder of the same
-/// rule until the first picture arrives; nothing once fetching it has failed with no picture
-/// to show.
+/// across the pane), rounded with a hairline. A pulsing placeholder of the same rule while the
+/// first answer is on its way, a still frame until a picture arrives; nothing once fetching it
+/// has failed with no picture to show.
 pub fn thumbnail(r: &VmRow, s: &State, k: &Kit) -> Option<El> {
     let vm = &r.vm.r#ref;
     let support = s.app.platform(vm.conn)?.guest.as_ref()?;
@@ -92,6 +87,10 @@ pub fn thumbnail(r: &VmRow, s: &State, k: &Kit) -> Option<El> {
         Some(t) if showing(s, vm, t) => frame
             .fill(k.c.black)
             .pixels_fit(&s.ui.guest.pixels, SurfaceFit::Fit),
+        // Answered with no picture yet (Cloud Director renders one only when asked), or not
+        // asked yet (`poll` asks only while the window is focused): a still frame, where a pulse
+        // would run for as long as either lasts.
+        None if !loading || view.is_some_and(|v| v.error.is_none()) => frame.fill(k.c.surface_base),
         _ => {
             let bar = rune_kit::Skeleton::new().radius(6.0).build(k).h_full();
             let pulse = skeleton::loading("guest-thumb-loading", col().w_full().child(bar));
@@ -280,7 +279,11 @@ pub fn poll(s: &mut State, now: Instant, tx: &mut Tx) -> bool {
         return changed;
     };
     let has_image = s.app.thumbnail(&vm).is_some_and(|v| v.image.is_some());
-    let every = if has_image { REFRESH } else { FIRST_RETRY };
+    let every = if has_image {
+        THUMBNAIL_REFRESH
+    } else {
+        THUMBNAIL_FIRST_RETRY
+    };
     let last =
         s.ui.guest
             .asked
@@ -297,4 +300,48 @@ pub fn poll(s: &mut State, now: Instant, tx: &mut Tx) -> bool {
     };
     crate::wake(tx, crate::Wake::Guest, Some(after));
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::testing::{SIZE, rt};
+
+    /// Cloud Director answering "no picture yet" leaves a still frame where the picture goes,
+    /// and the window comes to rest while it keeps answering that way.
+    #[test]
+    fn no_picture_yet_comes_to_rest() {
+        let mut rt = rt(None, SIZE);
+        crate::scenes::fill_details(&mut rt.state);
+        let vm = rt.state.selected().unwrap().vm.r#ref.clone();
+        let mut app = (*rt.state.app).clone();
+        app.vm_mut(&vm).thumbnail.as_mut().unwrap().image = None;
+        rt.state.set_app(Arc::new(app));
+        rt.invalidate();
+        for _ in 0..3 {
+            rt.frame(1.0);
+        }
+        assert!(rt.find("guest-thumb").is_some() && rt.find("guest-thumb-loading").is_none());
+        assert!(!rt.frame(1.0 / 60.0), "nothing moves: the window can sleep");
+    }
+
+    /// A running VM that shows while the window is in the background isn't asked for its picture
+    /// until the window is focused again: a still frame meanwhile, and the window comes to rest.
+    #[test]
+    fn not_asked_while_unfocused_comes_to_rest() {
+        let mut rt = rt(None, SIZE);
+        crate::scenes::fill_details(&mut rt.state);
+        rt.state.ui.guest.focused = false;
+        let vm = rt.state.selected().unwrap().vm.r#ref.clone();
+        let mut app = (*rt.state.app).clone();
+        app.vm_mut(&vm).thumbnail = None;
+        rt.state.set_app(Arc::new(app));
+        rt.invalidate();
+        for _ in 0..3 {
+            rt.frame(1.0);
+        }
+        assert!(rt.find("guest-thumb").is_some() && rt.find("guest-thumb-loading").is_none());
+        assert!(!rt.frame(1.0 / 60.0), "nothing moves: the window can sleep");
+    }
 }

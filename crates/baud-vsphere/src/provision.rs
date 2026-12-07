@@ -150,7 +150,7 @@ async fn wait_task(inner: &Inner, resp: &Node, op: &'static str) -> Result<Optio
                     ctx: ctx(op),
                 });
             }
-            _ => tokio::time::sleep(crate::TASK_POLL).await,
+            _ => tokio::time::sleep(baud_core::tuning::TASK_POLL).await,
         }
     }
 }

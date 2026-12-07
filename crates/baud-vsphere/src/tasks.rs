@@ -4,13 +4,14 @@
 use std::cmp::Reverse;
 use std::time::SystemTime;
 
+use baud_core::tuning::TASK_POLL;
 use baud_core::{Error, ObjectRef, Page, PageRequest, Result, TaskInfo, TaskRef, Tasks};
 use futures::stream::BoxStream;
 
 use crate::convert::ctx;
 use crate::vim::{MoRef, ObjSpec, PropSpec};
 use crate::xml::Node;
-use crate::{TASK_POLL, VsphereProvider, convert, first_prop, lock, vim, vm_moref};
+use crate::{VsphereProvider, convert, first_prop, lock, vim, vm_moref};
 
 /// The most tasks a collector is asked for: a VM's history, the user's last day.
 const HISTORY_PAGE: u32 = 100;

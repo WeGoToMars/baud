@@ -15,9 +15,10 @@ const TASK_HISTORY: usize = 50;
 /// Tasks per page of a VM's history.
 const HISTORY_PAGE: u32 = 20;
 
-/// Shows `task` in the activity list and, when it ends, marks the history of each VM it acted
-/// on for a reread. `origin`, for a change this app made, is the VM it reserved and how to tell
-/// its record: a VM found again since is another record, whose history it doesn't touch.
+/// Shows `task` in the activity list (and on its row among the user's own tasks, if listed)
+/// and, when it ends, marks the history of each VM it acted on for a reread. `origin`, for a
+/// change this app made, is the VM it reserved and how to tell its record: a VM found again
+/// since is another record, whose history it doesn't touch.
 pub(crate) fn record_task(
     s: &mut AppState,
     live: &mut Live,
@@ -30,6 +31,18 @@ pub(crate) fn record_task(
         .any(|t| t.r#ref == task.r#ref && t.state.is_terminal());
     if task.noise || (!task.state.is_terminal() && ended) {
         return;
+    }
+    let new = !s.tasks.iter().any(|t| t.r#ref == task.r#ref);
+    let listed = s.activity.get_mut(&task.r#ref.conn).into_iter();
+    let row = (listed.flat_map(|a| &mut a.tasks)).find(|t| t.r#ref == task.r#ref);
+    let listed = row.map(|row| crate::activity::heard(row, &task)).is_some();
+    // A task first heard of here, started from another client, isn't in the list yet.
+    if new && !listed {
+        crate::activity::stale(s, task.r#ref.conn);
+    }
+    // A watch that gave up can't say how the task ended; the server's list can.
+    if task.state == TaskState::Unknown {
+        crate::activity::stale(s, task.r#ref.conn);
     }
     // The feed and the app's own follow may both report the end.
     if task.state.is_terminal() {

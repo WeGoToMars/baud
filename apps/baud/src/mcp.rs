@@ -34,11 +34,13 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 use std::future::Future;
 use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use baud_core::tuning::{MCP_DISCOVERY_TTL, MCP_SSE_KEEP_ALIVE};
 use baud_engine::{AppState, Command, NoticeKind};
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
@@ -76,9 +78,6 @@ static VERSIONS: [ProtocolVersion; 3] = [
     ProtocolVersion::V_2025_11_25,
     ProtocolVersion::V_2025_06_18,
 ];
-
-/// How long a client may keep `server/discover`'s answer: it changes only with baud itself.
-const DISCOVERY_TTL: Duration = Duration::from_secs(24 * 3600);
 
 /// What `server/discover` and `initialize` tell agents about using baud. It names only the
 /// tools served: a model would try to call any other it names.
@@ -133,6 +132,8 @@ pub struct Mcp {
     pub unsaved: bool,
     /// The Agents window.
     pub window: crate::agents::Window,
+    /// The agent server's agents, kept across restarts ([`Connected`]).
+    open: Arc<AtomicUsize>,
 }
 
 impl Default for Mcp {
@@ -154,6 +155,7 @@ impl Default for Mcp {
             failed: None,
             unsaved: false,
             window: Default::default(),
+            open: Arc::default(),
         }
     }
 }
@@ -391,9 +393,10 @@ fn try_start(s: &mut State) -> Result<(), String> {
     shared.asks = s.mcp.asks.clone();
     shared.log = s.mcp.calls.clone();
     let shared = Arc::new(shared);
-    let service = service(shared, port, stop.clone());
+    let agents = (s.mcp.open.clone(), app.clone());
+    let service = service(shared, port, stop.clone(), agents.clone());
     let (token, tokens) = watch::channel(token);
-    runtime.spawn(serve(listener, service, tokens, stop.clone()));
+    runtime.spawn(serve(listener, service, tokens, stop.clone(), agents));
     s.mcp.running = Some(Running { stop, port, token });
     tracing::info!("agent server listening on 127.0.0.1:{port}");
     Ok(())
@@ -401,28 +404,42 @@ fn try_start(s: &mut State) -> Result<(), String> {
 
 type Service = StreamableHttpService<Handler, LocalSessionManager>;
 
-/// rmcp's endpoint for the server on `port`.
-fn service(shared: Arc<Shared>, port: u16, stop: CancellationToken) -> Service {
+/// rmcp's endpoint for the server on `port`. Each of its handlers counts in `open` while it
+/// lives ([`Connected`]): a session's handler lives as long as the session.
+fn service(
+    shared: Arc<Shared>,
+    port: u16,
+    stop: CancellationToken,
+    (open, app): (Arc<AtomicUsize>, AppHandle<State>),
+) -> Service {
     let hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
     let config = StreamableHttpServerConfig::default()
         .with_json_response(true)
         .with_legacy_session_mode(true)
-        .with_sse_keep_alive(Some(Duration::from_secs(15)))
+        .with_sse_keep_alive(Some(MCP_SSE_KEEP_ALIVE))
         .with_max_request_body_bytes(1 << 20)
         .with_allowed_hosts(hosts)
         // No origins are allowed, so any request with an Origin is refused.
         .enforce_origin_validation()
         .with_cancellation_token(stop);
-    let handler = move || Ok(Handler(shared.clone()));
+    let handler = move || {
+        Ok(Handler(
+            shared.clone(),
+            Arc::new(Connected::new(&open, &app)),
+        ))
+    };
     StreamableHttpService::new(handler, Default::default(), config)
 }
 
 /// Accepts connections until `stop`, and serves each over HTTP/1.1 until it closes or `stop`.
+/// A connection counts in `open` from its first authorized request until it closes
+/// ([`Connected`]).
 async fn serve(
     listener: tokio::net::TcpListener,
     service: Service,
     token: watch::Receiver<Arc<str>>,
     stop: CancellationToken,
+    (open, app): (Arc<AtomicUsize>, AppHandle<State>),
 ) {
     loop {
         let stream = tokio::select! {
@@ -438,7 +455,9 @@ async fn serve(
             () = stop.cancelled() => return,
         };
         let (service, token, stop) = (service.clone(), token.clone(), stop.clone());
+        let (open, app) = (open.clone(), app.clone());
         tokio::spawn(async move {
+            let connected = OnceLock::new();
             let handle = hyper::service::service_fn(move |req: Request<Incoming>| {
                 let (service, token) = (service.clone(), token.borrow().clone());
                 let header = |h| req.headers().get(h).and_then(|v| v.to_str().ok());
@@ -448,8 +467,12 @@ async fn serve(
                     "agent request: {} version {version}, {method}",
                     req.method()
                 );
+                let ok = authorized(&req, &token);
+                if ok {
+                    connected.get_or_init(|| Connected::new(&open, &app));
+                }
                 async move {
-                    Ok::<_, Infallible>(match authorized(&req, &token) {
+                    Ok::<_, Infallible>(match ok {
                         true => service.handle(req).await,
                         false => unauthorized(),
                     })
@@ -464,6 +487,40 @@ async fn serve(
                 () = stop.cancelled() => {}
             }
         });
+    }
+}
+
+/// An agent on the agent server, counted in `.0`: a connection that carried an authorized
+/// request, or an MCP session's handler. While any is counted, the app treats an agent as
+/// connected ([`crate::attention::on_agents`]), so the change feeds run even when no window
+/// shows. A session lasts between connections until its client ends it or it sits idle for
+/// rmcp's keep-alive.
+struct Connected(Arc<AtomicUsize>, AppHandle<State>);
+
+impl Connected {
+    fn new(open: &Arc<AtomicUsize>, app: &AppHandle<State>) -> Self {
+        let connected = Self(open.clone(), app.clone());
+        if open.fetch_add(1, Ordering::SeqCst) == 0 {
+            connected.tell();
+        }
+        connected
+    }
+
+    /// Tells the app whether any connection is open when the app hears it, so two hops that
+    /// cross on their way to the UI thread still leave it right.
+    fn tell(&self) {
+        let open = self.0.clone();
+        let any = move || open.load(Ordering::SeqCst) > 0;
+        self.1
+            .update(move |s, _| crate::attention::on_agents(s, any()));
+    }
+}
+
+impl Drop for Connected {
+    fn drop(&mut self) {
+        if self.0.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.tell();
+        }
     }
 }
 
@@ -487,9 +544,13 @@ fn unauthorized() -> Response<BoxBody<Bytes, Infallible>> {
 }
 
 /// Discovery and the tools. Each tool is a one-line wrapper around a plain function of
-/// [`machines`], [`read`], [`details`] or [`console`], with a [`Bridge`] for its call.
+/// [`machines`], [`read`], [`details`] or [`console`], with a [`Bridge`] for its call. It
+/// counts as an agent while it lives.
 #[derive(Clone)]
-struct Handler(Arc<Shared>);
+struct Handler(
+    Arc<Shared>,
+    #[expect(dead_code, reason = "held only to count")] Arc<Connected>,
+);
 
 impl Handler {
     async fn bridge(&self, cx: &RequestContext<RoleServer>) -> Result<Bridge, ToolError> {
@@ -741,6 +802,6 @@ impl ServerHandler for Handler {
     /// rmcp's own answer lists every version it knows and may be kept for 0 ms.
     async fn discover(&self, _: RequestContext<RoleServer>) -> Result<DiscoverResult, ErrorData> {
         let result = DiscoverResult::from_server_info(VERSIONS.to_vec(), self.get_info());
-        Ok(result.with_ttl_ms(DISCOVERY_TTL.as_millis() as u64))
+        Ok(result.with_ttl_ms(MCP_DISCOVERY_TTL.as_millis() as u64))
     }
 }

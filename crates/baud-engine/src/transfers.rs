@@ -3,13 +3,14 @@
 //!
 //! Each job owns a [`Progress`]: the provider reports through it and stops at its next check
 //! once the user cancels, removing what it put on the server. Reports arrive per chunk; the
-//! state is published at most every [`PUBLISH_EVERY`], and whenever the phase changes.
+//! state is published at most every [`TRANSFER_PUBLISH_EVERY`], and whenever the phase changes.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::TRANSFER_PUBLISH_EVERY;
 use baud_core::{
     ConnectionId, Error, IsoImage, LocalImage, NewVm, ObjectRef, Phase, Progress, Provider,
     Provisioning, Step, Upload, VmSource,
@@ -19,8 +20,6 @@ use baud_image::Staging;
 use crate::connection::Session;
 use crate::{AppState, NoticeKind, Shared, inventory, lock};
 
-/// How often a running job's progress is published at most.
-const PUBLISH_EVERY: Duration = Duration::from_millis(250);
 /// The span a transfer rate is averaged over.
 const RATE_WINDOW: Duration = Duration::from_secs(3);
 /// How long a job whose session ended gets to clean up on the server before the session logs
@@ -162,7 +161,7 @@ impl RateSampler {
         }
         let due = self
             .last_publish
-            .is_none_or(|t| now.duration_since(t) >= PUBLISH_EVERY);
+            .is_none_or(|t| now.duration_since(t) >= TRANSFER_PUBLISH_EVERY);
         let finished = step.total.is_some_and(|t| step.done >= t);
         if !(new_phase || due || finished) {
             return None;

@@ -35,8 +35,9 @@ mod tests;
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
+use baud_core::tuning::{FEED_POLL, TASK_POLL};
 use baud_core::{
     ActionSet, Change, ChangeHint, ConnectionId, ConsoleEndpoint, Consoles, Cursor, Error,
     GuestAgentState, ObjectRef, Page, PageRequest, PlatformKind, PowerOp, PowerState, Principal,
@@ -77,8 +78,6 @@ pub struct ProxmoxConfig {
 }
 
 const PAGE_SIZE: u32 = 500;
-const POLL: Duration = Duration::from_secs(10);
-const TASK_POLL: Duration = Duration::from_millis(1000);
 
 struct Inner {
     client: Client,
@@ -573,10 +572,10 @@ impl Provider for ProxmoxProvider {
         self
     }
 
-    /// Polls guests and tasks every `POLL`; the first poll sets the baseline.
+    /// Polls guests and tasks every [`FEED_POLL`]; the first poll sets the baseline.
     fn changes(&self) -> BoxStream<'static, Change> {
         baud_core::polling_feed(
-            POLL,
+            FEED_POLL,
             (self.inner.clone(), None),
             |(inner, _)| inner.client.is_closed(),
             |(inner, seen)| Box::pin(inner.poll(seen)),
