@@ -43,7 +43,9 @@ pub struct Floating {
 #[derive(Default)]
 pub struct ConsoleWindows {
     pub slots: [Option<Floating>; SLOTS],
-    /// Raises and quits the app; set in `on_ready`, so `None` in headless runs.
+    /// Raises and quits the app, and brings results from background work back to the UI, as
+    /// `links.rs` does for consoles opened from links. Set in `on_ready`, so `None` in headless
+    /// runs.
     pub app: Option<AppHandle<State>>,
     /// Where a PiP window last was, with its display's scale, for the next one.
     pip_frame: Option<WindowPlacement>,
@@ -112,20 +114,27 @@ pub fn open(
     name: String,
     seen: Seen,
 ) -> Result<(), String> {
+    let mut console = Console::new(vm, name);
+    console.agent.opened = true;
+    let i = place(s, tx, console)?;
+    console::reconnect(s, Place::Slot(i), seen);
+    Ok(())
+}
+
+/// Opens `console` in a pop-out window in a free slot, and returns the slot. With every slot
+/// taken, the error is the names of their machines.
+pub fn place(s: &mut State, tx: &mut Tx, console: Console) -> Result<usize, String> {
     let Some(i) = free_slot(s) else {
         let names: Vec<&str> = consoles(s).map(|(_, c)| c.name.as_str()).collect();
         return Err(names.join(", "));
     };
-    let mut console = Console::new(vm, name);
-    console.agent.opened = true;
     s.ui.console_windows.slots[i] = Some(Floating {
         console,
         mode: Mode::PopOut,
         window: None,
     });
-    console::reconnect(s, Place::Slot(i), seen);
     open_window(s, tx, i);
-    Ok(())
+    Ok(i)
 }
 
 /// Moves the console at `from` into a pop-out window: the main pane's into a free slot, a PiP
@@ -178,12 +187,7 @@ fn move_to(s: &mut State, tx: &mut Tx, from: Place, mode: Mode) {
 pub fn to_main(s: &mut State, i: usize) {
     let Some(f) = take(s, i) else { return };
     console::close(s);
-    let key = crate::row_key(&f.console.vm);
-    s.open_group_of(&f.console.vm);
-    if !s.ui.row_at.contains_key(&key) {
-        s.set_filter(crate::rows::Filter::All);
-    }
-    s.ui.table.select(key);
+    s.select_vm(&f.console.vm);
     s.ui.console = Some(f.console);
     if let Some(app) = &s.ui.console_windows.app {
         app.open();
@@ -433,9 +437,9 @@ fn pip_view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let c = &f.console;
     let screen = match &c.link {
-        Link::Failed(why) => disconnected(i, why.clone(), &k),
+        Link::Failed(why) => disconnected(c, i, why.clone(), &k),
         Link::Open(session) => match session.status() {
-            ConsoleStatus::Disconnected(reason) => disconnected(i, reason.to_string(), &k),
+            ConsoleStatus::Disconnected(reason) => disconnected(c, i, reason.to_string(), &k),
             // View-only by construction: the monitor has no way to send, and its view no handlers.
             _ => MonitorView::new(&session.monitor())
                 .key("pip-screen")
@@ -448,13 +452,15 @@ fn pip_view(s: &State, cx: &mut Cx<State>) -> El {
             .center()
             .child(Spinner::new().size(16.0).build(&k)),
     };
-    let to_main = IconButton::new(&TO_MAIN)
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
-        .label("Control in main window")
-        .on_press(move |s: &mut State| to_main(s, i))
-        .build(&k)
-        .key("pip-to-main");
+    let to_main = (!c.rowless).then(|| {
+        IconButton::new(&TO_MAIN)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label("Control in main window")
+            .on_press(move |s: &mut State| to_main(s, i))
+            .build(&k)
+            .key("pip-to-main")
+    });
     let pop = IconButton::new(&POP_OUT)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
@@ -488,7 +494,7 @@ fn pip_view(s: &State, cx: &mut Cx<State>) -> El {
                 .min_w(0.0),
         )
         .child(el().grow(1.0))
-        .child(to_main)
+        .children(to_main)
         .child(pop)
         .child(shut);
     // A red dot while the console records: the PiP has no toolbar to show it.
@@ -518,9 +524,17 @@ fn pip_view(s: &State, cx: &mut Cx<State>) -> El {
         .child(grip)
 }
 
-/// A PiP console that ended: one word, the reason in its tooltip, and the way back in or out.
-fn disconnected(i: usize, why: String, k: &Kit) -> El {
+/// A PiP console that ended: one word, the reason in its tooltip, and the way back in (but for
+/// a link's, which has no fresh ticket) or out.
+fn disconnected(c: &Console, i: usize, why: String, k: &Kit) -> El {
     let place = Place::Slot(i);
+    let retry = (!c.rowless).then(|| {
+        Button::new("Reconnect")
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut State| console::reconnect(s, place, Seen::default()))
+            .build(k)
+            .key("pip-retry")
+    });
     col()
         .key("pip-problem")
         .w_full()
@@ -534,24 +548,13 @@ fn disconnected(i: usize, why: String, k: &Kit) -> El {
                 .help(why),
         )
         .child(
-            row()
-                .gap(6.0)
-                .child(
-                    Button::new("Reconnect")
-                        .control_size(ControlSize::Small)
-                        .on_press(move |s: &mut State| {
-                            console::reconnect(s, place, Seen::default())
-                        })
-                        .build(k)
-                        .key("pip-retry"),
-                )
-                .child(
-                    Button::new("Close")
-                        .variant(ButtonVariant::GhostMuted)
-                        .control_size(ControlSize::Small)
-                        .on_press(move |s: &mut State| close(s, i))
-                        .build(k)
-                        .key("pip-problem-close"),
-                ),
+            row().gap(6.0).children(retry).child(
+                Button::new("Close")
+                    .variant(ButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Small)
+                    .on_press(move |s: &mut State| close(s, i))
+                    .build(k)
+                    .key("pip-problem-close"),
+            ),
         )
 }

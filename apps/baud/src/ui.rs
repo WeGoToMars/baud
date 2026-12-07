@@ -54,6 +54,9 @@ pub struct Ui {
     pub console_fit: bool,
     /// Consoles in pop-out and picture-in-picture windows.
     pub console_windows: console_window::ConsoleWindows,
+    /// `vmrc://` links that came before the app was ready (the one it launched with), for
+    /// `on_ready` to open (`links.rs`).
+    pub launch_links: Vec<Result<baud_core::vmrc::Link, baud_core::vmrc::LinkError>>,
     /// The sidebar's connections in edit mode (`connections/edit.rs`).
     pub conn_edit: Option<connections::edit::Editing>,
     /// Flashing the main window when work ends or an agent asks (`attention.rs`).
@@ -238,6 +241,7 @@ impl Default for Ui {
             console_stats: true,
             console_fit: true,
             console_windows: Default::default(),
+            launch_links: Vec::new(),
             conn_edit: None,
             attention: Default::default(),
             type_delay_ms: TYPE_INTERVAL.as_millis() as u32,

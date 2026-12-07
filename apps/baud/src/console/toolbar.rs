@@ -109,14 +109,15 @@ pub fn toolbar(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) -> Tools {
         }
         Place::Slot(i) => {
             out.push(pip_button(place, true, k));
-            out.push(
+            // The main window shows a console beside its machine's row, which a link's lacks.
+            out.extend((!c.rowless).then(|| {
                 IconButton::new(&TO_MAIN)
                     .variant(IconButtonVariant::GhostMuted)
                     .label("Return to main window")
                     .on_press(move |s: &mut State| console_window::to_main(s, i))
                     .build(k)
-                    .key("console-to-main"),
-            );
+                    .key("console-to-main")
+            }));
             out.push(
                 IconButton::new(&rune_kit::glyphs::CLOSE)
                     .variant(IconButtonVariant::GhostMuted)

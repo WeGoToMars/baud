@@ -70,6 +70,10 @@ windows-registry = "0.6"
 [dev-dependencies]
 baud-image.workspace = true
 baud-net = { workspace = true, features = ["testing"] }
+# A `vmrc://` link's console is `wss://`: the fake console's TLS front (already built for
+# reqwest and tokio-tungstenite; no crypto provider of its own).
+tokio-rustls = { version = "0.26", default-features = false }
+tokio = { workspace = true, features = ["io-util"] }
 # The agent server's loopback tests talk to it as a client would.
 rmcp = { version = "3.12", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }
 

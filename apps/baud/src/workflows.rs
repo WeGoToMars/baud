@@ -10,6 +10,7 @@ mod connections;
 mod console;
 mod groups;
 mod inventory;
+mod links;
 mod media;
 mod notes;
 mod provisioning;

@@ -50,6 +50,10 @@ pub struct Console {
     pub all_keys: bool,
     /// Whether an agent opened it, and its agent's batch while one runs (`mcp::console`).
     pub agent: crate::mcp::console::Agent,
+    /// Opened from a `vmrc://` link with no saved connection behind it (`links.rs`): `vm` is an
+    /// identity no machine has, so nothing that needs the machine or its row is offered (power,
+    /// details, the main window), and its ticket can't be asked for again.
+    pub rowless: bool,
 }
 
 /// Where a console's connection is.
@@ -127,6 +131,7 @@ impl Console {
             recording: None,
             all_keys: false,
             agent: Default::default(),
+            rowless: false,
         }
     }
 
@@ -193,7 +198,7 @@ pub fn at(s: &State, place: Place) -> Option<&Console> {
     }
 }
 
-fn at_mut(s: &mut State, place: Place) -> Option<&mut Console> {
+pub fn at_mut(s: &mut State, place: Place) -> Option<&mut Console> {
     match place {
         Place::Main => s.ui.console.as_mut(),
         Place::Slot(i) => console_window::console_mut(s, i),

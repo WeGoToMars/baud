@@ -9,6 +9,7 @@ Native desktop VM manager for **VMware Cloud Director**, **Proxmox VE**, and **v
 - **Unified inventory**: Manage VMs, containers, vApps, and pools across all connections in one table.
 - **Power and snapshots**: Control power states and take, revert, or delete snapshots.
 - **Built-in console**: View and interact in the main window, pop-outs, or picture-in-picture; capture PNGs and MP4s (`ffmpeg`).
+- **Console links**: Open `vmrc://` links from Cloud Director's "Launch VM Remote Console" and the ESXi Host Client's "Launch remote console". A VM in a saved vSphere connection opens from its row; any other console opens in its own window.
 - **Provisioning**: Create VMs from scratch, ISOs, disk images, or OVF/OVA packages, and upload ISOs.
 - **Monitoring and notes**: Track live tasks, history, resource usage, guest tools, and Markdown notes.
 - **Security**: OS keychain or external secret files (never inline passwords), plus OS TLS trust or SHA-256 certificate pinning.

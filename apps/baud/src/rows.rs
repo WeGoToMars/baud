@@ -170,6 +170,17 @@ impl State {
         self.reindex();
     }
 
+    /// Selects `vm`'s row, opening its group, and listing every machine if the list shown hides
+    /// it.
+    pub fn select_vm(&mut self, vm: &ObjectRef) {
+        self.open_group_of(vm);
+        let key = row_key(vm);
+        if !self.ui.row_at.contains_key(&key) {
+            self.set_filter(Filter::All);
+        }
+        self.ui.table.select(key);
+    }
+
     /// Opens the group `vm` is in, if it's closed, so the machine's row shows.
     pub fn open_group_of(&mut self, vm: &ObjectRef) {
         let group = self.app.row(vm).and_then(|r| r.vm.group.as_ref());

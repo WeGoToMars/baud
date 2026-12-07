@@ -636,6 +636,23 @@ fn shutdown_waits_for_a_logout_on_its_way() {
     assert!(mock.is_logged_out());
 }
 
+/// Work started with `spawn_sign_in` (a link's ticket sign-in) gets a sign-in's grace at
+/// shutdown, so what it signed in to is logged out rather than dropped.
+#[test]
+fn shutdown_lets_a_spawned_sign_in_finish() {
+    let (engine, _rx) = subscribed();
+    let (tx, done) = mpsc::channel();
+    engine.spawn_sign_in(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let _ = tx.send(());
+    });
+    engine.shutdown();
+    assert!(
+        done.try_recv().is_ok(),
+        "it finished before the engine stopped"
+    );
+}
+
 #[test]
 fn shutdown_logs_out_a_sign_in_that_authenticates_during_it() {
     let (engine, _rx) = subscribed();

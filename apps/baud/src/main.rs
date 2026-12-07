@@ -29,6 +29,7 @@ mod hardware;
 mod history;
 mod lease;
 mod link_handler;
+mod links;
 mod logging;
 mod mcp;
 mod media;
@@ -461,6 +462,7 @@ fn app(
     .menu_item(about_baud::menu_item())
     .menu_item(agents::menu_item())
     .menu_item(logging::open_folder_item())
+    .on_open_url(links::on_open_url)
     .on_close_request(close_requested)
     .on_quit_request(quit_requested)
     .on_quit(on_quit)
@@ -503,6 +505,8 @@ fn sign_out(s: &mut State) -> impl FnOnce() + Send + use<> {
 }
 
 fn main() {
+    // Only `vmrc://` launch arguments are links (Windows, Linux; macOS asks the bundle).
+    rune::url_schemes(["vmrc"]);
     if !rune::is_headless() {
         // One baud per user: launching it again brings the running one's window forward
         // (Rune's default reopen). A run on another connections file (labs) runs beside it.
@@ -545,6 +549,7 @@ fn launch_app() -> App<State> {
             link_handler::on_ready(s, windows.clone());
             mcp::on_ready(s, windows);
             console::record::look_for_ffmpeg(s);
+            links::on_ready(s, tx);
             tx.instant();
         });
     })
