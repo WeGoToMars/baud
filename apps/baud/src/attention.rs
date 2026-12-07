@@ -80,8 +80,9 @@ pub fn on_asks(s: &mut State, _: &mut Tx) {
 }
 
 /// Whether a transfer running in `old` has finished or failed in `new`. One that failed before
-/// it ran ("Not connected") doesn't count. The app sees every snapshot, so a transfer that ran
-/// was seen running.
+/// it started ("Not connected") doesn't count. The UI sees only the engine's latest state, not
+/// every change in between, so a very short transfer might never be seen running. Uploads and
+/// new VMs take long enough that this doesn't happen.
 fn transfer_ended(old: &AppState, new: &AppState) -> bool {
     new.transfers.iter().any(|t| {
         let ended = matches!(t.state, TransferState::Done(_) | TransferState::Failed(_));

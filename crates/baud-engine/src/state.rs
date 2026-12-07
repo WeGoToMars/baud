@@ -306,6 +306,20 @@ impl AppState {
         self.connections.iter().find(|c| c.id == id)
     }
 
+    /// [`Command::RenameConnection`](crate::Command::RenameConnection).
+    pub(crate) fn rename(&mut self, id: ConnectionId, name: String) {
+        if let Some(c) = self.connections.iter_mut().find(|c| c.id == id) {
+            c.name = name;
+        }
+    }
+
+    /// [`Command::ArrangeConnections`](crate::Command::ArrangeConnections).
+    pub(crate) fn arrange(&mut self, order: &[ConnectionId]) {
+        let rank = |c: &ConnectionView| order.iter().position(|id| *id == c.id);
+        self.connections
+            .sort_by_key(|c| rank(c).unwrap_or(usize::MAX));
+    }
+
     pub fn notify(&mut self, kind: NoticeKind, text: String) {
         // The same thing again (a Retry that failed like the last one) replaces its toast.
         self.notices.retain(|n| n.text != text);

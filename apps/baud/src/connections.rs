@@ -30,6 +30,8 @@ use crate::connect_form::{ConnectForm, Draft, DraftAuth, Step};
 use crate::rows::Filter;
 use crate::{Confirm, Modal, State};
 
+pub mod edit;
+
 /// A certificate waiting for the user to compare its fingerprint.
 pub struct TrustPrompt {
     /// 64 lowercase hex digits.

@@ -41,6 +41,7 @@ pub const ALL: &[(&str, fn(&mut State))] = &[
     ("vapp-section", fill_vapp_section),
     ("loading", fill_loading),
     ("favorites", fill_favorites),
+    ("connections-edit", fill_connections_edit),
     ("agent-ask", agents::fill_agent_ask),
     ("agents-calls", agents::fill_agents_calls),
     ("agents-calls-allow", agents::fill_agents_calls_allow),
@@ -126,6 +127,12 @@ fn demo_state() -> AppState {
 pub fn fill(s: &mut State) {
     s.set_app(Arc::new(demo_state()));
     select(s, "pfsense-edge");
+}
+
+/// `connections-edit`: the demo with the sidebar's connections in edit mode.
+fn fill_connections_edit(s: &mut State) {
+    fill(s);
+    crate::connections::edit::start(s);
 }
 
 /// Selects the named demo machine so the inspector shows it.

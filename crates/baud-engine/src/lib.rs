@@ -98,6 +98,10 @@ pub enum Command {
     /// operation as its pending power) and refuses changes of its own; then they and the group
     /// are read again. A failure becomes a notice.
     ChangeGroup(ObjectRef, baud_core::GroupChange),
+    /// Shows the connection under a new name. Saving it is up to the app.
+    RenameConnection(ConnectionId, String),
+    /// Lists the connections in this order; any it leaves out follow, as they were.
+    ArrangeConnections(Vec<ConnectionId>),
 }
 
 type Listener = dyn Fn(Arc<AppState>) + Send + Sync;
@@ -711,6 +715,8 @@ fn dispatch(shared: &Arc<Shared>, command: Command) {
         Command::ChangeGroup(group, change) => {
             groups::change(shared, group, Seen::default(), change, true, |_| {})
         }
+        Command::RenameConnection(conn, name) => shared.update(|s| s.rename(conn, name)),
+        Command::ArrangeConnections(order) => shared.update(|s| s.arrange(&order)),
     }
 }
 

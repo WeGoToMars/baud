@@ -67,6 +67,7 @@ use serde::de::IgnoredAny;
 use toml_edit::{ArrayOfTables, DocumentMut, Table};
 use url::Url;
 
+pub mod arrange;
 pub mod capture;
 pub mod favorites;
 pub mod mcp;

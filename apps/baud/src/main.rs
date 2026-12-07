@@ -118,6 +118,8 @@ pub struct Ui {
     pub console_fit: bool,
     /// Consoles in pop-out and picture-in-picture windows.
     pub console_windows: console_window::ConsoleWindows,
+    /// The sidebar's connections in edit mode (`connections/edit.rs`).
+    pub conn_edit: Option<connections::edit::Editing>,
     /// Flashing the main window when work ends or an agent asks (`attention.rs`).
     pub attention: attention::Attention,
     /// The "Type text" dialog's delay between keys, in milliseconds, as last used.
@@ -293,6 +295,7 @@ impl Default for Ui {
             console_stats: true,
             console_fit: true,
             console_windows: Default::default(),
+            conn_edit: None,
             attention: Default::default(),
             type_delay_ms: baud_console::TYPE_INTERVAL.as_millis() as u32,
             capture: Default::default(),
@@ -403,12 +406,23 @@ impl State {
         what: &'static str,
         work: impl FnOnce() -> Result<(), String> + Send + 'static,
     ) {
+        self.off_thread_or(what, work, |_| {});
+    }
+
+    /// Like [`Self::off_thread`], and a failure also runs `undo` on the UI thread.
+    pub fn off_thread_or(
+        &self,
+        what: &'static str,
+        work: impl FnOnce() -> Result<(), String> + Send + 'static,
+        undo: impl FnOnce(&mut State) + Send + 'static,
+    ) {
         let post = self.post.clone();
         let run = move || {
             let Err(e) = work() else { return };
             let why = format!("{what}\n{e}");
             match post {
                 Some(post) => post(Box::new(move |s: &mut State| {
+                    undo(s);
                     s.dispatch(Command::Notify(baud_engine::NoticeKind::Error, why))
                 })),
                 None => tracing::warn!("{what} ({e})"),

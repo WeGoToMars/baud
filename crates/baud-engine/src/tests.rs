@@ -1014,3 +1014,30 @@ fn a_change_for_a_vm_that_left_the_list_isnt_sent() {
         assert_eq!(vm.summary.power, PowerState::Off, "{what}");
     }
 }
+
+/// A rename and a new order show at once, and a sign-in that was under way when the
+/// connection was renamed keeps the new name.
+#[test]
+fn connections_take_a_new_name_and_order() {
+    let (engine, rx, _, a) = demo();
+    let b = ConnectionId::new();
+    engine.add_provider(MockProvider::demo(b));
+    ready(&rx, b);
+    let names = |s: &AppState| -> Vec<(ConnectionId, String)> {
+        s.connections
+            .iter()
+            .map(|c| (c.id, c.name.clone()))
+            .collect()
+    };
+    let before = names(&engine.snapshot());
+    engine.dispatch(Command::RenameConnection(a, "Lab".into()));
+    engine.dispatch(Command::ArrangeConnections(vec![b]));
+    let s = wait_for(&rx, |s| s.connections.first().is_some_and(|c| c.id == b));
+    assert_eq!(names(&s), vec![before[1].clone(), (a, "Lab".into())]);
+
+    // Signing in again, as Retry does, with the name the sign-in began with.
+    let provider = MockProvider::demo(a);
+    let core = &mut *engine.shared.core();
+    core.register(provider, Some(before[0].1.clone()), None);
+    assert_eq!(core.app.connection(a).unwrap().name, "Lab");
+}

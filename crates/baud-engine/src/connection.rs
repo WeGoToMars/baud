@@ -452,7 +452,9 @@ impl Core {
         if self.closing || ticket.is_some_and(|t| !self.attempt_current(conn, t)) {
             return None;
         }
-        let name = name.or_else(|| self.app.connection(conn).map(|c| c.name.clone()));
+        // A name the row has wins: the connection may have been renamed while signing in.
+        let shown = self.app.connection(conn).map(|c| c.name.clone());
+        let name = shown.or(name);
         let replaced = self.end_session(conn);
         let session = Session {
             provider: provider.clone(),

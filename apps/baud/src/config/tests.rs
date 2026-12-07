@@ -261,6 +261,67 @@ fn trusting_a_new_certificate_repins_the_saved_entry() {
     assert!(repin_at(&path, &profiles[0], &new).is_err());
 }
 
+/// A rename changes only the entry's name. A new order moves each entry with the comment
+/// right above it, and leaves the file's own comment at the top.
+#[test]
+fn renaming_and_reordering_keep_the_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let c = "[[connection]]\nname = \"C\"\nkind = \"proxmox\"\nendpoint = \"https://c.example/\"\nuser = \"u@pam\"\n";
+    let text = format!("{COMMENTED}\n{c}");
+    std::fs::write(&path, &text).unwrap();
+    let (before, _) = loaded(&text, dir.path());
+    let ids: Vec<_> = before.iter().map(|p| p.id).collect();
+
+    arrange::rename(&path, ids[1], "Bee".into())().unwrap();
+    arrange::arrange(&path, vec![ids[2], ids[0]])().unwrap();
+    let after = std::fs::read_to_string(&path).unwrap();
+    let (header, rest) = COMMENTED.split_once("[[connection]]").unwrap();
+    let (a, b) = rest.split_once("\n# The second one").unwrap();
+    let b = format!("# The second one{b}").replace("\"B\"", "\"Bee\"");
+    assert_eq!(after, format!("{header}{c}\n[[connection]]{a}\n{b}"));
+    let (profiles, problems) = loaded(&after, dir.path());
+    assert!(problems.is_empty(), "{problems:?}");
+    let names: Vec<_> = profiles.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["C", "A", "Bee"]);
+
+    // The same order again leaves the file as it is.
+    arrange::arrange(&path, vec![ids[2], ids[0], ids[1]])().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+}
+
+/// A second entry with a loaded entry's id moves with it, right after it, so the id still
+/// loads the same endpoint after a reorder.
+#[test]
+fn reordering_keeps_a_duplicate_behind_its_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let id = "aaaaaaaa-0000-4000-8000-000000000001";
+    let entry = |name: &str, host: &str, id: &str| {
+        format!(
+            "[[connection]]\nname = \"{name}\"\nkind = \"proxmox\"\n\
+             endpoint = \"https://{host}/\"\nuser = \"u@pam\"\n{id}\n"
+        )
+    };
+    let text = [
+        entry("A", "a.example", &format!("id = \"{id}\"")),
+        entry("A2", "a2.example", &format!("id = \"{id}\"")),
+        entry("B", "b.example", ""),
+    ]
+    .join("\n");
+    std::fs::write(&path, &text).unwrap();
+    let (before, _) = loaded(&text, dir.path());
+    let ids: Vec<_> = before.iter().map(|p| p.id).collect();
+
+    arrange::arrange(&path, vec![ids[1], ids[0]])().unwrap();
+    let after = std::fs::read_to_string(&path).unwrap();
+    let (profiles, _) = loaded(&after, dir.path());
+    let names: Vec<_> = profiles.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["B", "A"]);
+    let order: Vec<_> = after.lines().filter(|l| l.starts_with("name")).collect();
+    assert_eq!(order, ["name = \"B\"", "name = \"A\"", "name = \"A2\""]);
+}
+
 /// A file baud can't read (not TOML; a `[connection]` table) is reported and never
 /// overwritten: every edit refuses it.
 #[test]
