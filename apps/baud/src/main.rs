@@ -51,7 +51,7 @@ mod workflows;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use baud_core::{Action, ConnectionId, DenyReason, ObjectRef, Verdict};
+use baud_core::{Action, DenyReason, ObjectRef, Verdict};
 use baud_engine::{AppState, Command, Engine, Facet};
 use rows::Filter;
 use rune::{App, AppHandle, AppSpec, Chrome, CloseResponse, QuitCleanup, QuitResponse, Tx};
@@ -162,7 +162,8 @@ impl State {
         // `-- demo` adds the demo provider, in debug and `tooling` builds.
         #[cfg(any(test, debug_assertions, feature = "tooling"))]
         if rune::extra_args().iter().any(|a| a == "demo") {
-            engine.add_provider(baud_core::mock::MockProvider::demo(ConnectionId::new()));
+            let demo = baud_core::mock::MockProvider::demo(baud_core::ConnectionId::new());
+            engine.add_provider(demo);
         }
         for problem in std::mem::take(&mut self.problems) {
             engine.dispatch(Command::Notify(baud_engine::NoticeKind::Error, problem));

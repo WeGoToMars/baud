@@ -11,8 +11,10 @@
 //!
 //! Input goes through an [`InputPolicy`] enforced inside the core, view-only by default.
 //!
-//! Clean-room: the VMware dialect comes from black-box wire observations and public RFB
-//! specs, never from VMware's client code.
+//! The VMware dialect was worked out by examining VMware's own clients, the WebMKS viewer
+//! (`wmks.js`) and VMware Remote Console (VMRC), alongside the public RFB specs, and checked
+//! against wire captures of our own sessions with Cloud Director's console proxy and ESXi.
+//! Comments say "VMRC" where a detail came from it.
 
 mod client;
 mod cursor;

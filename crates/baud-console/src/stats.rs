@@ -33,7 +33,7 @@ impl Protocol {
 
     pub fn label(self) -> &'static str {
         match self {
-            Protocol::VmwareMks => "VMware MKS",
+            Protocol::VmwareMks => "VMware WebMKS",
             Protocol::Vnc => "VNC",
         }
     }

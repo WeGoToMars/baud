@@ -2,8 +2,8 @@
 //!
 //! The control byte's high nibble picks the kind: `8` fill, `9` JPEG, `A` PNG (TightPNG), and
 //! `0..7` basic compression (zlib stream in bits 4–5, a filter id byte when bit 6 is set). The
-//! low nibble resets zlib streams. VMware's proxy also sends `B` tiles when `WMV\x16` is
-//! advertised (an undecoded codec); we skip them by length.
+//! low nibble resets zlib streams. VMware also sends `B` tiles when `WMV\x16` is advertised: a
+//! JPEG that reuses the start of the previous one (see [`rebuild_jpeg`]).
 //!
 //! Every byte a rectangle needs is read before anything changes, so a rectangle split across
 //! WebSocket frames rewinds cleanly.
@@ -27,9 +27,14 @@ pub(crate) enum Drawn {
     Skipped(String),
 }
 
+/// How much of the last JPEG a `B` tile can copy from.
+const JPEG_PREFIX: usize = 1024;
+
 #[derive(Default)]
 pub(crate) struct Tight {
     zlib: [Option<Decompress>; 4],
+    /// The start of the last JPEG (`9` or `B`), which the next `B` tile builds on.
+    jpeg_prefix: Vec<u8>,
 }
 
 impl Tight {
@@ -50,6 +55,7 @@ impl Tight {
             0x9 => {
                 let len = r.compact_len()?;
                 let data = r.take(len)?;
+                self.keep_prefix(data);
                 Ok(draw_or_skip(decode_jpeg(data, w, h), rect, fb))
             }
             0xA => {
@@ -59,14 +65,23 @@ impl Tight {
             }
             0xB => {
                 let len = r.compact_len()?;
-                r.take(len)?;
-                Ok(Drawn::Skipped(format!(
-                    "VMware 0xB tile {w}x{h} ({len} bytes) not decodable yet"
-                )))
+                let data = r.take(len)?;
+                let jpeg = match rebuild_jpeg(&self.jpeg_prefix, data) {
+                    Ok(jpeg) => jpeg,
+                    Err(e) => return Ok(Drawn::Skipped(e.to_string())),
+                };
+                self.keep_prefix(&jpeg);
+                Ok(draw_or_skip(decode_jpeg(&jpeg, w, h), rect, fb))
             }
             n if n < 8 => self.basic(r, ctrl, rect, fb),
             _ => Err(RfbError::Protocol(format!("unknown Tight control byte 0x{ctrl:02x}")).into()),
         }
+    }
+
+    fn keep_prefix(&mut self, jpeg: &[u8]) {
+        self.jpeg_prefix.clear();
+        self.jpeg_prefix
+            .extend_from_slice(&jpeg[..jpeg.len().min(JPEG_PREFIX)]);
     }
 
     fn basic(
@@ -197,6 +212,43 @@ fn ungradient(d: &[u8], w: usize, h: usize) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Rebuilds a `B` tile's JPEG from the tile and `prev`, the first [`JPEG_PREFIX`] bytes of the
+/// last JPEG. The tile is a list of ops. `01 n` copies the next `n` bytes of `prev`, from the
+/// same offset, because tiles share most of their headers. `02 n <n bytes>` inserts those bytes,
+/// such as a new image size. `03` ends the list, and the rest of the tile is the rest of the JPEG.
+/// Layout from VMRC, checked against tiles from ESXi 8.0.3.
+fn rebuild_jpeg(prev: &[u8], tile: &[u8]) -> Result<Vec<u8>, RfbError> {
+    let bad = |what: &str| RfbError::Decode(format!("VMware JPEG tile: {what}"));
+    let mut out = Vec::with_capacity(tile.len() + prev.len());
+    let mut at = 0;
+    loop {
+        match tile.get(at) {
+            Some(1) => {
+                let n = *tile.get(at + 1).ok_or_else(|| bad("truncated copy"))? as usize;
+                let from = prev
+                    .get(out.len()..out.len() + n)
+                    .ok_or_else(|| bad("copy past the previous JPEG"))?;
+                out.extend_from_slice(from);
+                at += 2;
+            }
+            Some(2) => {
+                let n = *tile.get(at + 1).ok_or_else(|| bad("truncated insert"))? as usize;
+                let bytes = tile
+                    .get(at + 2..at + 2 + n)
+                    .ok_or_else(|| bad("truncated insert"))?;
+                out.extend_from_slice(bytes);
+                at += 2 + n;
+            }
+            Some(3) => {
+                out.extend_from_slice(&tile[at + 1..]);
+                return Ok(out);
+            }
+            Some(op) => return Err(bad(&format!("unknown op {op:#04x}"))),
+            None => return Err(bad("no end")),
+        }
+    }
 }
 
 /// Decodes a JPEG into packed pixels and its channel count.

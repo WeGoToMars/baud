@@ -80,16 +80,44 @@ impl ConsoleView {
         // Also while "Connecting…": same element, same size, so the first request can go out as
         // soon as the server allows it.
         let fit = s.clone();
+        let element = Rc::new(Cell::new([0.0f32; 2]));
+        let size = element.clone();
         e = e.on_layout_any(move |[_, _, w, h], tx: &mut Tx| {
             fit.set_view_size(w, h);
+            size.set([w, h]);
             tx.live_only();
         });
         if !live {
             return e;
         }
 
+        // A guest without an absolute pointer (VMware without its mouse driver) follows only
+        // relative motion: a click captures the pointer, Escape lets it go. Buttons and the
+        // wheel reach it only while captured, as its pointer isn't under ours; the capturing
+        // click itself doesn't.
+        let relative = s.absolute_pointer() == Some(false);
+        if relative {
+            let motion = s.clone();
+            e = e.pointer_lock(move |_: &mut S, [dx, dy], tx: &mut Tx| {
+                let per_point = guest_per_point(motion.size(), element.get(), tx.scale());
+                let mut c = motion.pointer_capture();
+                c.on = true;
+                let [x, y] = [c.rest[0] + dx * per_point, c.rest[1] + dy * per_point];
+                let whole = |v: f32| v.trunc().clamp(i16::MIN.into(), i16::MAX.into());
+                c.rest = [x - whole(x), y - whole(y)];
+                drop(c);
+                motion.input(InputEvent::Motion {
+                    dx: whole(x) as i16,
+                    dy: whole(y) as i16,
+                });
+                tx.live_only();
+            });
+        }
+
         let hover = s.clone();
         e = e.on_pointer_move_any(move |p, tx| {
+            // Pointer moves don't arrive while captured.
+            hover.pointer_capture().on = false;
             let point = guest_point(hover.size(), [p.x, p.y], [p.w, p.h], tx.scale(), false);
             if let Some((x, y)) = point {
                 let (_, held) = hover.pointer();
@@ -106,6 +134,11 @@ impl ConsoleView {
         e = e
             .pointer_buttons([PointerButton::Secondary, PointerButton::Middle])
             .on_drag_any(move |d: &mut Drag, tx: &mut Tx| {
+                // A release always goes, so no button stays held in the guest.
+                if relative && !drag.pointer_capture().on && d.phase != Phase::Up {
+                    tx.live_only();
+                    return;
+                }
                 let bit = match tx.button() {
                     PointerButton::Primary => buttons::LEFT,
                     PointerButton::Secondary => buttons::RIGHT,
@@ -139,6 +172,9 @@ impl ConsoleView {
             let Some((x, y)) = wheel.pointer().0 else {
                 return false;
             };
+            if relative && !wheel.pointer_capture().on {
+                return false;
+            }
             // Vertical is the delta before Rune turns Shift+wheel horizontal: the guest has
             // Shift held already and turns it itself. A mouse wheel counts in notches.
             let (v, h) = travel.get();
@@ -308,9 +344,23 @@ fn guest_point(
     Some((px(x, w), px(y, h)))
 }
 
+/// Guest pixels per point of the view, where `El::pixels_fit` letterboxes a guest screen of
+/// `size` in an element `element` points big at `scale` device pixels per point. 1 before the
+/// first layout.
+fn guest_per_point(size: Option<(u16, u16)>, element: [f32; 2], scale: f32) -> f32 {
+    let Some((w, h)) = size else { return 1.0 };
+    let (fit, place, image) = (SurfaceFit::Fit, SurfacePlace::CENTRED, (w.into(), h.into()));
+    let [cx, cy] = [element[0] / 2.0, element[1] / 2.0];
+    let at = |x: f32| fit.source_point_scaled(place, element, image, [x, cy], scale);
+    match (at(cx), at(cx + 10.0)) {
+        (Some([a, _]), Some([b, _])) if b > a => (b - a) / 10.0,
+        _ => 1.0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::guest_point;
+    use super::{guest_per_point, guest_point};
 
     #[test]
     fn letterboxed_mapping() {
@@ -330,6 +380,9 @@ mod tests {
             );
             assert_eq!(at(320.0, 50.0, scale, false), None, "top bar");
             assert_eq!(at(320.0, 50.0, scale, true), Some((640, 0)));
+            // Relative motion moves as far on the guest's screen as it does in the view.
+            let per = guest_per_point(Some((1280, 800)), [640.0, 600.0], scale);
+            assert!((per - 2.0).abs() < 1e-3, "{per}");
         }
     }
 }

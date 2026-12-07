@@ -28,11 +28,21 @@ pub struct KeyInput {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputEvent {
-    /// Absolute pointer position in framebuffer pixels, with the RFB button mask held.
+    /// Absolute pointer position in framebuffer pixels, with the RFB button mask held. To a
+    /// guest that takes no absolute positions ([`RfbEvent::AbsolutePointer`]`(false)`), only
+    /// the buttons and wheel go: the position isn't where its pointer is.
+    ///
+    /// [`RfbEvent::AbsolutePointer`]: crate::RfbEvent::AbsolutePointer
     Pointer {
         x: u16,
         y: u16,
         buttons: u8,
+    },
+    /// Moves the pointer of a guest that takes no absolute positions by `dx`, `dy` (in its
+    /// pixels; the guest may accelerate them, as for a real mouse). Dropped for other guests.
+    Motion {
+        dx: i16,
+        dy: i16,
     },
     Key(KeyInput),
     /// Release every key the guest holds, e.g. after the window loses focus while one was down.

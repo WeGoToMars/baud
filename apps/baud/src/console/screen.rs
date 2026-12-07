@@ -161,9 +161,10 @@ fn main_dialog(s: &mut State, place: Place, open: impl FnOnce(&mut State)) {
     }
 }
 
-/// Over the screen while the guest ignores the mouse: VMware sends pointer positions only to
-/// guests running its mouse driver (VMware Tools, or Linux's built-in one), so Windows Setup and
-/// a fresh Windows see no mouse at all. The keyboard works.
+/// Over the screen while the guest takes no pointer positions: VMware sends those only to guests
+/// running its mouse driver (VMware Tools, or Linux's built-in one). Windows Setup and a fresh
+/// Windows follow relative motion instead, so the console captures the pointer on a click
+/// (`ConsoleView`), and VMware Tools makes that unnecessary.
 pub(super) fn mouse_hint(c: &Console, place: Place, k: &Kit) -> El {
     let (vm, name) = (c.vm.clone(), c.name.clone());
     let install = Button::new("Install VMware Tools…")
@@ -188,7 +189,7 @@ pub(super) fn mouse_hint(c: &Console, place: Place, k: &Kit) -> El {
         })
         .build(k)
         .key("console-mouse-hide");
-    let words = "The mouse doesn't reach this guest";
+    let words = "Click the screen to use the mouse here, and press Esc to let go";
     row()
         .key("console-mouse-hint")
         .w_full()

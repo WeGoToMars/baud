@@ -40,12 +40,9 @@ fn vmware_handshake() -> Vec<u8> {
     s
 }
 
-/// The first update as the proxy sends it: session info, cursor, cursor state, key repeat,
-/// LEDs, then pixels (TightPNG fill), then the heartbeat. Flag byte 0x43.
+/// The first update as the proxy sends it: cursor, cursor state, key repeat, LEDs, then pixels
+/// (TightPNG fill), then the capability flags. Flag byte 0x43.
 fn vmware_first_update() -> Vec<u8> {
-    let mut session = rect(0, 0, 1280, 800, vmware::WMV_SESSION);
-    session.extend([0, 0, 0, 0, 14]);
-    session.extend([0, 0, 0, 0, 0, 0, 1, 6, 1, 0x90, 0, 0, 2, 0x6d]);
     let mut cursor = rect(0, 0, 1, 1, vmware::WMV_CURSOR);
     cursor.extend([1, 3, 0, 0, 0, 0]);
     let mut state = rect(0, 0, 0, 0, vmware::WMV_CURSOR_STATE);
@@ -56,9 +53,9 @@ fn vmware_first_update() -> Vec<u8> {
     leds.extend([0, 0, 0, 2]);
     let mut fill = rect(0, 0, 1280, 16, enc::TIGHT_PNG);
     fill.extend([0x80, 0x11, 0x22, 0x33]);
-    let mut beat = rect(0, 0, 0, 0, vmware::WMV_HEARTBEAT);
-    beat.extend([0x58, 0, 0, 0, 0xfb, 0x08, 0, 0]);
-    fbu(0x43, &[session, cursor, state, repeat, leds, fill, beat])
+    let mut caps = rect(0, 0, 0, 0, vmware::WMV_CAPS64);
+    caps.extend([0x58, 0, 0, 0, 0xfb, 0x08, 0, 0]);
+    fbu(0x43, &[cursor, state, repeat, leds, fill, caps])
 }
 
 fn drain(c: &mut RfbClient) -> Vec<Vec<u8>> {
@@ -105,10 +102,7 @@ fn vmware_handshake_and_setup_messages() {
         encs.contains(&enc::TIGHT_PNG) && encs.contains(&enc::JPEG_QUALITY_9),
         "mandatory for the proxy"
     );
-    assert!(
-        !encs.contains(&0x574d_5616) && !encs.contains(&0x574d_567a),
-        "WMV\\x16 / WMVz stay off"
-    );
+    assert!(!encs.contains(&vmware::WMV_CAPS), "WMVz stays off");
     assert_eq!(
         out[5],
         [3, 0, 0, 0, 0, 0, 0x05, 0x00, 0x03, 0x20],
@@ -216,6 +210,65 @@ fn pointer_events_skip_repeats_and_clamp_to_the_screen() {
         buttons: 0,
     });
     assert_eq!(drain(&mut c), [vec![5, 0, 0x04, 0xff, 0x03, 0x1f]]);
+}
+
+/// A guest without VMware's mouse driver (`WMVe` 0000, e.g. Windows Setup) gets the pointer as
+/// relative motion (`7f 02`, absolute flag clear): moves as deltas with the buttons held,
+/// positions only for their buttons and wheels (up and right +1), and nothing for a move without
+/// a change.
+#[test]
+fn a_guest_without_an_absolute_pointer_gets_relative_motion() {
+    let mut c = vmware_client(InputPolicy::Full);
+    assert!(
+        !c.input(InputEvent::Motion { dx: 5, dy: 5 }),
+        "absolute guest"
+    );
+    let mut state = rect(0, 0, 0, 0, vmware::WMV_CURSOR_STATE);
+    state.extend([0, 0]);
+    c.receive(&fbu(0, &[state])).unwrap();
+    drain(&mut c);
+    assert_eq!(events(&mut c), [RfbEvent::AbsolutePointer(false)]);
+    let at = |buttons| InputEvent::Pointer {
+        x: 600,
+        y: 400,
+        buttons,
+    };
+    assert!(!c.input(at(0)), "a hover moves nothing");
+    c.input(at(buttons::RIGHT));
+    c.input(InputEvent::Motion { dx: -3, dy: 300 });
+    c.input(at(0));
+    for notch in [
+        buttons::WHEEL_UP,
+        buttons::WHEEL_DOWN,
+        buttons::WHEEL_LEFT,
+        buttons::WHEEL_RIGHT,
+    ] {
+        c.input(at(notch));
+        assert!(!c.input(at(0)), "the wheel's release");
+    }
+    let head = [0x7f, 0x02, 0x00, 0x13, 0x00];
+    let msg = |dx: i32, dy: i32, b: u32, wheels: [u8; 2]| {
+        [
+            &head[..],
+            &dx.to_be_bytes(),
+            &dy.to_be_bytes(),
+            &b.to_be_bytes(),
+            &wheels,
+        ]
+        .concat()
+    };
+    assert_eq!(
+        drain(&mut c),
+        [
+            msg(0, 0, 2, [0, 0]),
+            msg(-3, 300, 2, [0, 0]),
+            msg(0, 0, 0, [0, 0]),
+            msg(0, 0, 0, [1, 0]),
+            msg(0, 0, 0, [0xff, 0]),
+            msg(0, 0, 0, [0, 0xff]),
+            msg(0, 0, 0, [0, 1]),
+        ]
+    );
 }
 
 fn key(scancode: u16, down: bool) -> InputEvent {
