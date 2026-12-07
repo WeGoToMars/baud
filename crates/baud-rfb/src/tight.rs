@@ -96,9 +96,9 @@ impl Tight {
             r.take(len)?
         };
         // Everything is buffered: now it is safe to touch decoder state.
-        for i in 0..4 {
+        for (i, z) in self.zlib.iter_mut().enumerate() {
             if ctrl & (1 << i) != 0 {
-                self.zlib[i] = None;
+                *z = None;
             }
         }
         let bytes = if raw_len < MIN_TO_COMPRESS {

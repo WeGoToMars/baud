@@ -105,8 +105,10 @@ fn assert_guest_png(bytes: &[u8], pointer: bool) {
         "the PNG contains the guest's gradient"
     );
     let white = rgba
-        .chunks_exact(4)
-        .filter(|pixel| *pixel == [255; 4])
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|pixel| **pixel == [255; 4])
         .count();
     assert_eq!(white, if pointer { 64 } else { 0 }, "the guest's pointer");
 }

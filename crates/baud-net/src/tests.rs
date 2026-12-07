@@ -103,7 +103,7 @@ async fn an_idle_connection_is_not_reused() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
     let server = tokio::spawn(async move {
-        for id in 0.. {
+        for id in 0..=u32::MAX {
             let (socket, _) = listener.accept().await.unwrap();
             tokio::spawn(async move {
                 let mut socket = BufReader::new(socket);

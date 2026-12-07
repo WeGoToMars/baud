@@ -618,12 +618,7 @@ mod tests {
     #[test]
     fn joining_keeps_the_vapps_networks() {
         let section = json!({"_type": "NetworkConfigSectionType", "networkConfig": [{"networkName": "VM Network"}], "link": []});
-        let body = join_body(
-            section,
-            "Shared",
-            "https://vcd.example/api/network/Shared",
-        )
-        .unwrap();
+        let body = join_body(section, "Shared", "https://vcd.example/api/network/Shared").unwrap();
         let list = body["networkConfig"].as_array().unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(list[1]["networkName"], "Shared");
