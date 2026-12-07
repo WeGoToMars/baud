@@ -26,7 +26,7 @@ edition = "2024"
 # declares no minimum and is only built with that one. Raise it with each Rune bump.
 rust-version = "1.99"
 license = "MIT"
-version = "0.1.0"
+version = "0.1.1"
 publish = false
 
 [workspace.lints.rust]

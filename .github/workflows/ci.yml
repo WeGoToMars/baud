@@ -66,12 +66,13 @@ jobs:
             os: ubuntu-26.04
             archive: tar.gz
             cross_linux_arm64: true
+          # macos-26: its Xcode compiles the Icon Composer icon into the bundle.
           - target: aarch64-apple-darwin
-            os: macos-15
-            archive: tar.gz
+            os: macos-26
+            archive: app
           - target: x86_64-apple-darwin
-            os: macos-15
-            archive: tar.gz
+            os: macos-26
+            archive: app
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             archive: zip
@@ -108,20 +109,25 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked -p baud --target "${{ matrix.target }}"
 
-      - name: Package archive (Unix)
+      - name: Package archive (Linux)
         if: matrix.archive == 'tar.gz'
         run: |
+          mkdir -p dist
+          tar -czf "dist/baud-${{ matrix.target }}.tar.gz" -C "target/${{ matrix.target }}/release" baud
+
+      - name: Package app (macOS)
+        if: matrix.archive == 'app'
+        run: |
           mkdir -p dist staging
-          cp "target/${{ matrix.target }}/release/baud" LICENSE README.md staging/
-          tar -czf "dist/baud-${{ matrix.target }}.tar.gz" -C staging baud LICENSE README.md
+          tools/bundle-macos.sh "target/${{ matrix.target }}/release/baud" staging
+          ditto -c -k --keepParent staging/baud.app "dist/baud-${{ matrix.target }}.zip"
 
       - name: Package archive (Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist, staging | Out-Null
-          Copy-Item "target/$($env:TARGET)/release/baud.exe", LICENSE, README.md -Destination staging/
-          Compress-Archive -Path staging/* -DestinationPath "dist/baud-$($env:TARGET).zip"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "target/$($env:TARGET)/release/baud.exe" -DestinationPath "dist/baud-$($env:TARGET).zip"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -155,7 +161,7 @@ jobs:
             -
 
             ## Get started
-            1. Download the archive for your system: `baud-aarch64-apple-darwin.tar.gz` (Apple Silicon Mac), `baud-x86_64-apple-darwin.tar.gz` (Intel Mac), `baud-*-pc-windows-msvc.zip` (Windows) or `baud-*-unknown-linux-gnu.tar.gz` (Linux).
-            2. Unpack it and run `baud`.
-            3. First launch on macOS: because the app is not notarized, macOS blocks the first run. Open System Settings → Privacy & Security → Open Anyway, or run: `xattr -d com.apple.quarantine baud`
+            1. Download the archive for your system: `baud-aarch64-apple-darwin.zip` (Apple Silicon Mac), `baud-x86_64-apple-darwin.zip` (Intel Mac), `baud-*-pc-windows-msvc.zip` (Windows) or `baud-*-unknown-linux-gnu.tar.gz` (Linux).
+            2. Unpack it and run baud (on a Mac, move `baud.app` to Applications first).
+            3. First launch on macOS: because the app is not notarized, macOS blocks the first run. Open System Settings → Privacy & Security → Open Anyway, or run: `xattr -dr com.apple.quarantine /Applications/baud.app`
           files: dist/*

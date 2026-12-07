@@ -4,6 +4,9 @@
 //! in `baud-engine`. `cargo run -p baud` opens the window; `-- --snap out.png --scene demo`
 //! renders it headless.
 
+// Release builds on Windows are GUI apps: no console window opens beside baud.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod about;
 mod activity;
 mod agents;
@@ -721,8 +724,15 @@ fn main() {
         if let Err(e) = logging::init() {
             eprintln!("baud: could not start logging ({e})");
         }
-        // Dock, taskbar and window icon; tools/render-icon.sh makes it from assets/baud.icon.
-        if let Err(e) = rune::set_app_icon(include_bytes!("../../../assets/icon.png").as_slice()) {
+        // Taskbar and window icon; tools/render-icon.sh makes it from assets/baud.icon. Inside
+        // baud.app macOS shows the bundle's layered icon instead (with its dark and tinted styles).
+        let bundled = cfg!(target_os = "macos")
+            && std::env::current_exe()
+                .is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"));
+        if !bundled
+            && let Err(e) =
+                rune::set_app_icon(include_bytes!("../../../assets/icon.png").as_slice())
+        {
             tracing::warn!("app icon ({e})");
         }
     }
