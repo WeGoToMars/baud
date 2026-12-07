@@ -4,7 +4,7 @@ use std::time::Duration;
 use baud_core::AuthError;
 
 use super::*;
-use crate::testing::{CERT_SHA256, Resp, tls_server};
+use crate::testing::{CERT_SHA1, CERT_SHA256, Resp, tls_server};
 
 #[test]
 fn fingerprints_normalise() {
@@ -48,6 +48,22 @@ async fn a_changed_certificate_names_the_new_one() {
     let right = display_fingerprint(CERT_SHA256);
     let resp = pinned(right).get(url).send().await.unwrap();
     assert_eq!(resp.status(), reqwest::StatusCode::UNAUTHORIZED);
+}
+
+/// A `vmrc://` link names its server's certificate by SHA-1: the probe reads it as links write
+/// it, and a SHA-1 pin admits that certificate alone, naming another by its SHA-256.
+#[tokio::test]
+async fn a_sha1_pin_admits_its_certificate_alone() {
+    let url = tls_server(|_| Resp::new(401, "")).url;
+    assert_eq!(probe_sha1(&url).await.unwrap(), CERT_SHA1);
+    let pinned = |fp: String| http_client(&Trust::PinSha1(fp)).unwrap().build().unwrap();
+    let resp = pinned(CERT_SHA1.into()).get(url.clone()).send().await;
+    assert_eq!(resp.unwrap().status(), reqwest::StatusCode::UNAUTHORIZED);
+    let err = pinned("00".repeat(20)).get(url).send().await.unwrap_err();
+    match error(err) {
+        Error::CertificateChanged { fingerprint } => assert_eq!(fingerprint, CERT_SHA256),
+        other => panic!("expected a changed certificate, got {other:?}"),
+    }
 }
 
 /// A connection that drops while a reply's body arrives is a network error, which callers

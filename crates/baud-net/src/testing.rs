@@ -18,6 +18,8 @@ const CERT: &str = include_str!("../fixtures/tls_localhost_cert.pem");
 const KEY: &str = include_str!("../fixtures/tls_localhost_key.pem");
 /// The SHA-256 fingerprint of [`tls_server`]'s certificate, for clients that pin it.
 pub const CERT_SHA256: &str = "3781391b761248f8af2d981367ec12c45fefcf7538a28ee79b12bb32f52a91d7";
+/// Its SHA-1 (`openssl x509 -noout -fingerprint -sha1`), as a `vmrc://` link names it.
+pub const CERT_SHA1: &str = "FA:DC:81:43:E0:FD:0D:CD:84:8E:7F:DE:37:03:25:54:3B:F4:0B:B1";
 
 pub struct Req {
     pub method: String,

@@ -20,9 +20,13 @@ const COOKIE: &str = "vmware_soap_session";
 /// What we send when the server's version is unknown (before `RetrieveServiceContent`).
 const BASE_VERSION: &str = "6.5";
 
-pub struct Login {
-    pub user: String,
-    pub password: SecretString,
+pub enum Login {
+    Password {
+        user: String,
+        password: SecretString,
+    },
+    /// A one-time clone ticket (`SessionManager.CloneSession`), a `vmrc://` link's.
+    CloneTicket(SecretString),
 }
 
 /// A login: its cookie, and the `UserSession.key` that names it in privilege checks.
@@ -116,10 +120,10 @@ fn method(body: &str) -> &str {
 
 impl Client {
     pub fn new(endpoint: &Url, trust: &Trust, login: Login) -> Result<Self> {
+        // A redirect would take a password or ticket in the body elsewhere, even to http://.
+        let http = baud_net::http_client(trust)?.redirect(reqwest::redirect::Policy::none());
         Ok(Self {
-            http: baud_net::http_client(trust)?
-                .build()
-                .map_err(baud_net::error)?,
+            http: http.build().map_err(baud_net::error)?,
             sdk: sdk_url(endpoint)?,
             login,
             session_manager: RwLock::new(None),
@@ -222,7 +226,7 @@ impl Client {
         Ok(user)
     }
 
-    /// `SessionManager.Login`.
+    /// `SessionManager.Login`, or `CloneSession` with a ticket.
     async fn sign_in(&self) -> Result<(Session, UserSession)> {
         let sm = self
             .session_manager
@@ -230,32 +234,49 @@ impl Client {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let sm = sm.ok_or_else(|| Error::Protocol("login before service content".into()))?;
-        let body = SecretString::from(vim::login(
-            &sm,
-            &self.login.user,
-            self.login.password.expose_secret(),
-        ));
+        let body = SecretString::from(match &self.login {
+            Login::Password { user, password } => vim::login(&sm, user, password.expose_secret()),
+            Login::CloneTicket(ticket) => vim::clone_session(&sm, ticket.expose_secret()),
+        });
         let (res, cookie) = self.post(body.expose_secret(), None, None, "login").await?;
-        let user = convert::user_session(&res?)
-            .ok_or_else(|| Error::Protocol("login reply had no session".into()))?;
+        let cookie = cookie.map(SecretString::from);
+        let user = res.and_then(|r| {
+            convert::user_session(&r)
+                .ok_or_else(|| Error::Protocol("login reply had no session".into()))
+        });
+        // A session that came with a reply we can't use is ended, not left open.
+        if let (Err(_), Some(cookie)) = (&user, &cookie) {
+            baud_net::warn_cleanup(self.end(cookie).await, "logout");
+        }
+        let user = user?;
         let cookie =
             cookie.ok_or_else(|| Error::Protocol("login reply set no session cookie".into()))?;
         let session = Session {
-            cookie: SecretString::from(cookie),
+            cookie,
             key: user.key.clone(),
         };
         Ok((session, user))
     }
 
+    /// Signs in again after the session ended. A clone ticket works only once, so a client
+    /// that signed in with one returns [`AuthError::SessionExpired`] instead.
     async fn relogin(&self) -> Result<Session> {
+        if let Login::CloneTicket(_) = self.login {
+            return Err(AuthError::SessionExpired.into());
+        }
         Ok(self.sign_in().await?.0)
     }
 
     /// `Logout`. Never logs in just to log out.
     pub async fn logout(&self) -> Result<()> {
-        let Some(session) = self.session.close().await else {
-            return Ok(());
-        };
+        match self.session.close().await {
+            Some(session) => self.end(&session.cookie).await,
+            None => Ok(()),
+        }
+    }
+
+    /// `Logout` of the session `cookie` names; one already ended is fine.
+    async fn end(&self, cookie: &SecretString) -> Result<()> {
         let sm = self
             .session_manager
             .read()
@@ -263,9 +284,9 @@ impl Client {
             .clone();
         let Some(sm) = sm else { return Ok(()) };
         let res = self
-            .post(&vim::logout(&sm), Some(&session.cookie), None, "logout")
-            .await;
-        match res?.0 {
+            .post(&vim::logout(&sm), Some(cookie), None, "logout")
+            .await?;
+        match res.0 {
             Ok(_) | Err(Error::Auth(AuthError::SessionExpired)) => Ok(()),
             Err(e) => Err(e),
         }
@@ -281,19 +302,10 @@ impl Client {
     /// `NotAuthenticated` → re-login path.
     #[cfg(all(test, feature = "lab"))]
     pub async fn end_server_session(&self) -> Result<()> {
-        let Some((session, _)) = self.current() else {
-            return Ok(());
-        };
-        let sm = self
-            .session_manager
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let Some(sm) = sm else { return Ok(()) };
-        self.post(&vim::logout(&sm), Some(&session.cookie), None, "logout")
-            .await?
-            .0
-            .map(drop)
+        match self.current() {
+            Some((session, _)) => self.end(&session.cookie).await,
+            None => Ok(()),
+        }
     }
 
     /// Best-effort teardown of a session object or lease.
@@ -362,7 +374,7 @@ mod tests {
     #[tokio::test]
     async fn an_oversized_reply_is_refused() {
         let url = tls_server(|_| Resp::new(200, " ".repeat(2 * MAX_REPLY)).without_length()).url;
-        let login = Login {
+        let login = Login::Password {
             user: "u".into(),
             password: SecretString::from("p"),
         };
@@ -374,6 +386,23 @@ mod tests {
                 other.map(drop)
             ),
         }
+    }
+
+    /// A redirect isn't followed: it would take the ticket in the body to another server.
+    #[tokio::test]
+    async fn a_redirected_sign_in_stays_at_its_server() {
+        let elsewhere = tls_server(|_| Resp::new(200, ""));
+        let to = elsewhere.url.join("sdk").unwrap().to_string();
+        let url = tls_server(move |req| match req.body.contains("<CloneSession ") {
+            true => Resp::new(307, "").header("location", to.clone()),
+            false => Resp::new(200, include_str!("../fixtures/esx_service_content.xml")),
+        })
+        .url;
+        let login = Login::CloneTicket(SecretString::from("cst-1"));
+        let client = Client::new(&url, &Trust::PinSha256(CERT_SHA256.into()), login).unwrap();
+        client.service_content().await.unwrap();
+        assert!(client.login().await.is_err());
+        assert_eq!(elsewhere.requests(), 0, "the ticket went to another server");
     }
 
     /// vcsim (like vCenter's PropertyCollector) answers reads on a dead session with

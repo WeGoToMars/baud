@@ -6,6 +6,7 @@
 //! A pin is the SHA-256 of the leaf certificate's DER bytes: what `openssl x509 -noout
 //! -fingerprint -sha256`, `pvenode cert info` and the vSphere Client show. A renewed
 //! certificate has a new one, which the clients report as [`Error::CertificateChanged`].
+//! A `vmrc://` link names its server's certificate by SHA-1 instead (`Trust::PinSha1`).
 
 mod session;
 #[cfg(any(test, feature = "testing"))]
@@ -16,6 +17,7 @@ use std::time::Instant;
 
 use baud_core::tuning::{HTTP_CONNECT_TIMEOUT, HTTP_POOL_IDLE, HTTP_REQUEST_TIMEOUT};
 use baud_core::{AuthError, Error, PlatformKind, Result, Trust};
+use ring::digest::{Algorithm, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -28,12 +30,18 @@ pub use crate::session::SessionCell;
 
 /// Normalises `01:23:ab…` and `0123ab…` to 64 lowercase hex digits.
 pub fn normalize_fingerprint(fp: &str) -> Option<String> {
+    normalize_hex(fp, &SHA256)
+}
+
+/// `fp` as lowercase hex digits, if it is as long as a digest of `alg`.
+fn normalize_hex(fp: &str, alg: &'static Algorithm) -> Option<String> {
     let hex: String = fp
         .chars()
         .filter(|c| !matches!(c, ':' | ' ' | '-'))
         .collect::<String>()
         .to_ascii_lowercase();
-    (hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit())).then_some(hex)
+    let len = alg.output_len() * 2;
+    (hex.len() == len && hex.chars().all(|c| c.is_ascii_hexdigit())).then_some(hex)
 }
 
 /// Formats a hexadecimal fingerprint as uppercase, colon-separated pairs.
@@ -47,23 +55,26 @@ pub fn display_fingerprint(hex: &str) -> String {
 
 /// The SHA-256 of `der` as 64 lowercase hex digits, as pins are written.
 pub fn sha256_hex(der: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, der)
-        .as_ref()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex_digest(&SHA256, der)
+}
+
+fn hex_digest(alg: &'static Algorithm, der: &[u8]) -> String {
+    let digest = ring::digest::digest(alg, der);
+    digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A rustls config that accepts what `trust` says, for the API clients and the console.
 pub fn rustls_config(trust: &Trust) -> Result<rustls::ClientConfig> {
-    match trust {
-        Trust::WebPki => config(None),
-        Trust::PinSha256(fp) => match normalize_fingerprint(fp) {
-            Some(fp) => config(Some(Check::Pin(fp))),
-            None => Err(Error::Tls(
-                "the pinned fingerprint isn't a SHA-256 hex digest".into(),
-            )),
-        },
+    let (fp, alg, name) = match trust {
+        Trust::WebPki => return config(None),
+        Trust::PinSha256(fp) => (fp, &SHA256, "SHA-256"),
+        Trust::PinSha1(fp) => (fp, &SHA1_FOR_LEGACY_USE_ONLY, "SHA-1"),
+    };
+    match normalize_hex(fp, alg) {
+        Some(fp) => config(Some(Check::Pin(alg, fp))),
+        None => Err(Error::Tls(format!(
+            "the pinned fingerprint isn't a valid {name} fingerprint"
+        ))),
     }
 }
 
@@ -270,8 +281,20 @@ pub async fn check_certificate(endpoint: &Url) -> Result<CertCheck> {
 /// Connects without trusting anything and returns the leaf certificate's SHA-256, for a
 /// "trust this certificate?" prompt. No credentials are sent.
 pub async fn probe_fingerprint(endpoint: &Url) -> Result<String> {
+    probe(endpoint, &SHA256).await
+}
+
+/// [`probe_fingerprint`] for the leaf certificate's SHA-1, as uppercase colon-separated hex:
+/// how a `vmrc://` link names it.
+pub async fn probe_sha1(endpoint: &Url) -> Result<String> {
+    let hex = probe(endpoint, &SHA1_FOR_LEGACY_USE_ONLY).await?;
+    Ok(display_fingerprint(&hex))
+}
+
+/// One request that accepts any certificate and hashes the leaf with `alg`.
+async fn probe(endpoint: &Url, alg: &'static Algorithm) -> Result<String> {
     let seen = Arc::new(Mutex::new(None));
-    let cfg = config(Some(Check::Probe(seen.clone())))?;
+    let cfg = config(Some(Check::Probe(alg, seen.clone())))?;
     let http = builder().use_preconfigured_tls(cfg);
     let http = http.redirect(reqwest::redirect::Policy::none()).build();
     let _ = http
@@ -302,9 +325,10 @@ impl std::error::Error for Changed {}
 
 #[derive(Debug)]
 enum Check {
-    Pin(String),
-    /// Accept anything and note its fingerprint.
-    Probe(Arc<Mutex<Option<String>>>),
+    /// Only the certificate whose `alg` digest is this hex.
+    Pin(&'static Algorithm, String),
+    /// Accept anything and note its `alg` digest.
+    Probe(&'static Algorithm, Arc<Mutex<Option<String>>>),
 }
 
 /// Checks or records the leaf fingerprint without validating the chain or host name, since
@@ -325,14 +349,17 @@ impl ServerCertVerifier for LeafVerifier {
         _ocsp: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        let got = sha256_hex(end_entity.as_ref());
+        let der = end_entity.as_ref();
         match &self.check {
-            Check::Pin(want) if *want != got => {
-                let changed = OtherError(Arc::new(Changed(got)));
+            // The new certificate is named by its SHA-256, as everywhere else.
+            Check::Pin(alg, want) if *want != hex_digest(alg, der) => {
+                let changed = OtherError(Arc::new(Changed(sha256_hex(der))));
                 return Err(CertificateError::Other(changed).into());
             }
-            Check::Pin(_) => {}
-            Check::Probe(seen) => *seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(got),
+            Check::Pin(..) => {}
+            Check::Probe(alg, seen) => {
+                *seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(hex_digest(alg, der))
+            }
         }
         Ok(ServerCertVerified::assertion())
     }
