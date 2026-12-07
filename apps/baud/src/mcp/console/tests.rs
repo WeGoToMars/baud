@@ -707,7 +707,10 @@ fn a_console_opens_only_for_the_machine_the_owner_allowed() {
         lab.mock.set_vm(again);
         lab.new_guest((1024, 768));
         let why = refused(&lab.call("console_screenshot", look.clone()));
-        assert!(why.contains("found again"), "{why}");
+        assert!(
+            why.contains("was replaced. Check it and try again."),
+            "{why}"
+        );
         assert_eq!(lab.guest.connections(), 0, "no ticket for the new machine");
         waiting = answer(&lab.call("console_screenshot", look.clone()));
         let why = "the rule was the old machine's";
@@ -746,7 +749,10 @@ fn an_open_console_serves_only_the_machine_the_owner_allowed() {
     let live = |s: &crate::State| s.ui.console.as_ref().is_some_and(|c| c.live());
     lab.rt().pump_until("the owner's console", live);
     let why = refused(&lab.call("console_screenshot", look.clone()));
-    assert!(why.contains("found again"), "{why}");
+    assert!(
+        why.contains("was replaced. Check it and try again."),
+        "{why}"
+    );
     let waiting = answer(&lab.call("console_screenshot", look));
     let why = "the rule was the old machine's";
     assert_eq!(waiting["state"], "waiting_for_owner", "{why}");

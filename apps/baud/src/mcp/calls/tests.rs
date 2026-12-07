@@ -51,7 +51,7 @@ fn a_calls_log_line_has_no_arguments() {
         &Default::default(),
     );
     call.acts_on(
-        "See and use the console · agentbox".into(),
+        "Use the console · agentbox".into(),
         "3f2a9c1d/vm-1".into(),
         &on(None),
     );

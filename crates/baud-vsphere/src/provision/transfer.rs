@@ -60,7 +60,7 @@ fn refused(status: StatusCode, op: &'static str) -> Error {
         }
         StatusCode::NOT_FOUND => "the server has no such datastore, folder or import".into(),
         StatusCode::INSUFFICIENT_STORAGE => "the datastore is full".into(),
-        s => format!("the server refused the upload ({s})"),
+        s => Error::status_reason(s.as_u16()).into(),
     };
     Error::Server {
         status: status.as_u16(),

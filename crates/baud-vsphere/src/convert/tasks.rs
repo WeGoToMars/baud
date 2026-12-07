@@ -4,6 +4,7 @@ use std::time::SystemTime;
 
 use baud_core::{
     ConnectionId, ObjectKind, ObjectRef, RemoteError, TaskInfo, TaskRef, TaskState, parse_rfc3339,
+    spell_out,
 };
 
 use super::{fault_message, moref};
@@ -24,7 +25,8 @@ pub fn object_kind(vim_type: &str) -> ObjectKind {
     }
 }
 
-/// `descriptionId` → a label; vCenter and ESXi use the same ids.
+/// `descriptionId` → a label; vCenter and ESXi use the same ids. Others are spelled out from
+/// the method name, else the id.
 pub(super) fn operation_label(description_id: Option<&str>, name: Option<&str>) -> String {
     let label = match description_id.unwrap_or_default() {
         "VirtualMachine.powerOn" => "Power on",
@@ -56,7 +58,7 @@ pub(super) fn operation_label(description_id: Option<&str>, name: Option<&str>) 
         Some("RebootGuest") => return "Reboot".into(),
         _ => {}
     }
-    name.or(description_id).unwrap_or("Task").to_owned()
+    spell_out(name.or(description_id).unwrap_or_default(), &[])
 }
 
 /// A `TaskInfo` data object → `baud_core::TaskInfo`. `known_name` (from the VM cache) wins over

@@ -44,8 +44,10 @@ pub struct Window {
     pub selected: Option<u64>,
     /// Its screenshots, decoded to draw.
     shots: calls::Shots,
-    /// Calls' search: a machine, client, tool or status.
+    /// Calls' search: what a call did, its machine, client or status.
     pub search: TextEdit,
+    /// Whether Calls' Details, a call's parameters and result, are open.
+    pub details: bool,
     /// The ask whose Deny is being written, and its reason.
     pub deny: Option<(String, TextEdit)>,
     /// The ask whose Allow ▾ menu is open.

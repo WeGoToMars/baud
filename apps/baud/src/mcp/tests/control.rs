@@ -126,7 +126,7 @@ fn an_answer_goes_only_to_the_machine_asked_about() {
     });
     assert_eq!(
         error(&result),
-        "Power on pfsense-edge failed: couldn't confirm it's still the same machine; try again."
+        "Power on pfsense-edge failed: Couldn't confirm this is still the same VM. Try again."
     );
     let listed = answer(&lab.call("vm_list", json!({"query": "pfsense"})));
     assert_eq!(listed["machines"][0]["power"], "off", "{listed}");
@@ -191,7 +191,10 @@ fn vm_delete_deletes_only_the_machine_the_owner_was_asked_about() {
     lab.mock.set_vm(again);
     decide(&mut lab, &waiting, Answer::Approve);
     let why = error(&lab.call("vm_delete", pve.clone()));
-    assert!(why.contains("found again"), "{why}");
+    assert!(
+        why.contains("was replaced. Check it and try again."),
+        "{why}"
+    );
     assert_eq!(lab.mock.calls(Call::DeleteVm), 0);
 
     // Allow ▾ this VM, for the machine it is now: the rule goes with the machine.
@@ -321,7 +324,10 @@ fn vm_snapshot_takes_at_once_and_asks_before_a_revert() {
     lab.mock.set_vm(again);
     decide(&mut lab, &waiting, Answer::Approve);
     let why = error(&lab.call("vm_snapshot", revert.clone()));
-    assert!(why.contains("found again"), "{why}");
+    assert!(
+        why.contains("was replaced. Check it and try again."),
+        "{why}"
+    );
     let agentbox = lab.vm.clone();
     let power = lab.rt().state.app.row(&agentbox).unwrap().vm.power;
     assert_eq!(power, PowerState::On, "not reverted");
@@ -404,9 +410,8 @@ fn vm_set_boot_checks_each_option_then_asks_about_edit_boot() {
 #[test]
 fn vm_set_notes_replaces_only_the_notes_the_agent_read() {
     let mut lab = lab(Mode::Ask, (1024, 768));
-    let changed = "agentbox's notes weren't replaced: the notes were changed since you started \
-                   editing; read them again with vm_get (include \"about\") and pass them as \
-                   expected_current.";
+    let changed = "agentbox's notes weren't replaced because they changed since you read them. \
+                   Read them again with vm_get (include \"about\") and pass them as expected_current.";
     let stale = json!({"vm": "agentbox", "notes": "mine", "expected_current": "old"});
     assert_eq!(error(&lab.call("vm_set_notes", stale)), changed);
     assert!(unasked(&mut lab));
@@ -735,7 +740,7 @@ fn an_answer_about_a_group_covers_only_the_machines_it_had() {
     });
     let why = error(&result);
     assert!(
-        why.ends_with("the vApp's machines changed since; open it again."),
+        why.ends_with("This vApp's VMs changed. Check the vApp and try again."),
         "{why}"
     );
     assert_eq!(lab.mock.calls(Call::GroupApply), 0);

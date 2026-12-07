@@ -188,8 +188,7 @@ fn clients(s: &State, k: &Kit) -> Vec<El> {
     let mut seen: Vec<(String, String)> = Vec::new();
     for c in s.mcp.calls.list().iter().rev() {
         if !seen.iter().any(|(name, _)| *name == c.client) {
-            let last = c.action.clone().unwrap_or_else(|| c.tool.clone());
-            seen.push((c.client.clone(), last));
+            seen.push((c.client.clone(), c.action.clone()));
         }
     }
     let line = |(name, last): (String, String)| text(format!("{name}  {last}")).font(k.ty.small);

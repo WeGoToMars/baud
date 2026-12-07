@@ -204,6 +204,7 @@ pub enum Confirm {
         change: baud_core::GroupChange,
         title: String,
         about: String,
+        owner: Option<power::Owner>,
     },
 }
 

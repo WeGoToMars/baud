@@ -82,8 +82,8 @@ pub struct Ask {
     /// What the call does, in the app's words: "Hard power off". It may ask about `others`
     /// alone.
     pub what: &'static str,
-    /// Why it asks, in a sentence: "Asks because the mode everywhere is Approve most."
-    pub why: String,
+    /// Why it asks, when a rule made it: "A rule on agentbox asks first." (`permit::why`)
+    pub why: Option<String>,
     /// What else the call takes with it, in a sentence (`permit::Need::also`).
     pub also: Option<String>,
 }
@@ -106,7 +106,7 @@ impl Ask {
             conn,
             machine,
             what: "",
-            why: String::new(),
+            why: None,
             also: None,
         }
     }

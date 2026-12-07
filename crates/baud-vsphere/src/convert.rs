@@ -897,6 +897,11 @@ mod tests {
             operation_label(Some("VirtualMachine.destroy"), Some("Destroy_Task")),
             "Delete"
         );
+        // An unlisted operation reads as words, never the method's name.
+        assert_eq!(
+            operation_label(Some("VirtualMachine.unregister"), Some("UnregisterVM")),
+            "Unregister VM"
+        );
     }
 
     #[test]

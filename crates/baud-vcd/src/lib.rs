@@ -116,7 +116,10 @@ pub async fn connect(cfg: VcdConfig) -> Result<Arc<VcdProvider>> {
             password: cfg.password,
         },
     )?;
-    let session = client.login().await?;
+    let session = client
+        .login()
+        .await
+        .map_err(|e| e.at_sign_in("Cloud Director"))?;
     let uuid = |id: Option<&str>| id.and_then(|id| id.rsplit(':').next()).map(str::to_owned);
     let (me, org) = (
         uuid(session.user.id.as_deref()),

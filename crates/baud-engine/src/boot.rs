@@ -67,7 +67,7 @@ async fn arm_setup(
     match read(shared, provider, vm, guard).await?.enter_setup {
         Some(true) => return Ok(()),
         Some(false) => {}
-        None => return Err("this VM doesn't support booting into firmware setup".into()),
+        None => return Err("This VM can't start in firmware setup.".into()),
     }
     guard.record(shared, provider, vm)?;
     let changed = send_change(shared, provider, vm, &BootChange::enter_setup(), guard).await;
@@ -76,7 +76,7 @@ async fn arm_setup(
     if config?.enter_setup == Some(true) {
         Ok(())
     } else {
-        Err("couldn't confirm that firmware setup was armed".into())
+        Err("Couldn't confirm the VM will start in firmware setup.".into())
     }
 }
 

@@ -12,7 +12,7 @@ use crate::vm::{Guard, VmRecord};
 use crate::{Op, Reply, Seen, Shared, caught, later, refresh_vm};
 
 /// A change by a dialog meant for one record of the VM, refused once the VM has another.
-pub(crate) const REPLACED: &str = "the VM was removed and found again since; open it again";
+pub(crate) const REPLACED: &str = "This VM was replaced. Check it and try again.";
 
 /// Refuses a change confirmed for one machine once the platform has made another under the
 /// same id (the feed may not know yet); the old machine's permissions go, to be read again.
@@ -32,7 +32,7 @@ pub(crate) async fn same_machine(
             sh.update_live(s, |_, l| l.record_mut(vm).map(VmRecord::forget).is_some());
             Err(REPLACED.into())
         }
-        None => Err("couldn't confirm it's still the same machine; try again".into()),
+        None => Err("Couldn't confirm this is still the same VM. Try again.".into()),
     }
 }
 

@@ -195,11 +195,11 @@ impl<'a> Job<'a> {
             .find(|c| c.volid == volid)
         {
             Some(c) if content != "iso" || c.size.is_none_or(|s| s == len) => Ok(volid),
-            Some(c) => Err(Error::Protocol(format!(
+            Some(c) => Err(invalid(format!(
                 "{name} arrived with {} bytes instead of {len}",
                 c.size.unwrap_or(0)
             ))),
-            None => Err(Error::Protocol(format!(
+            None => Err(invalid(format!(
                 "{name} isn't on '{storage}' after the upload finished"
             ))),
         }
@@ -363,7 +363,7 @@ impl<'a> Job<'a> {
                 let read = image.clone();
                 let package = tokio::task::spawn_blocking(move || baud_image::ovf::read(&read))
                     .await
-                    .map_err(|e| Error::Protocol(format!("reading the OVA: {e}")))??;
+                    .map_err(|_| Error::internal())??;
                 if package.files.iter().any(|f| f.compression.is_some()) {
                     return Err(invalid(format!(
                         "Proxmox VE can't import an OVA with compressed disks. Export {} again without compression.",
@@ -599,11 +599,11 @@ impl<'a> Job<'a> {
         if let Some(vmid) = self.vm.take()
             && let Err(err) = self.destroy(vmid).await
         {
-            left.push(format!("VM {vmid} ({err})"));
+            left.push(format!("VM {vmid} ({})", err.user_message()));
         }
         for volid in std::mem::take(&mut self.staged) {
             if let Err(err) = self.delete_volume(&volid, Phase::CleaningUp).await {
-                left.push(format!("{volid} ({err})"));
+                left.push(format!("{volid} ({})", err.user_message()));
             }
         }
         if left.is_empty() {

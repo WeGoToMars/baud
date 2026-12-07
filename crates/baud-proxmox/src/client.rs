@@ -49,7 +49,7 @@ pub struct Client {
 pub fn api_base(endpoint: &Url) -> Result<Url> {
     if endpoint.scheme() != "https" {
         return Err(Error::Invalid {
-            message: "the endpoint must be https://".into(),
+            message: "The address must start with https://".into(),
             ctx: convert::ctx("connect"),
         });
     }

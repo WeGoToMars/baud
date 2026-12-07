@@ -331,8 +331,8 @@ pub async fn vm_set_notes(b: &Bridge, p: NotesParams) -> Result<Changed, ToolErr
         .notes;
     let changed_since = || {
         ToolError(format!(
-            "{name}'s notes weren't replaced: {NOTES_CHANGED}; read them again with vm_get \
-             (include \"about\") and pass them as expected_current."
+            "{name}'s notes weren't replaced because they changed since you read them. Read \
+             them again with vm_get (include \"about\") and pass them as expected_current."
         ))
     };
     let now = was.as_deref().unwrap_or_default();

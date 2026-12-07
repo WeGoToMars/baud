@@ -14,7 +14,7 @@ use crate::ovf;
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|e| Error::Protocol(format!("image work stopped: {e}")))?
+        .map_err(|_| Error::internal())?
 }
 
 /// A file to send: all of it, or `len` bytes from `offset` (an OVA member sent as it is).

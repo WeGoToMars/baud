@@ -227,11 +227,7 @@ fn agent_calls(s: &mut State) {
             "Codex",
             "console_screenshot",
             json!({"vm": "pfsense-edge"}),
-            Some((
-                "See and use the console · pfsense-edge",
-                "vm-pfsense",
-                console,
-            )),
+            Some(("Look at the screen · pfsense-edge", "vm-pfsense", console)),
             "Ask every time (everywhere)",
             Status::Waiting,
             None,
@@ -242,7 +238,7 @@ fn agent_calls(s: &mut State) {
             json!({"vm": "agentbox", "screen": "1280x800", "actions": [
                 {"action": "type", "text": "sudo apt upgrade -y\n"}
             ]}),
-            Some(("See and use the console · agentbox", "vm-agentbox", console)),
+            Some(("Use the console · agentbox", "vm-agentbox", console)),
             "agentbox rule",
             Status::Running,
             None,

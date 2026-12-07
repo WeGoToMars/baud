@@ -21,7 +21,7 @@ use baud_core::{
 use baud_engine::{AppState, Command, Op, Seen, VmRow};
 use rune::{El, col, row, text};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem,
+    Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem,
 };
 
 use crate::{Confirm, Modal, Popup, State};
@@ -99,14 +99,13 @@ fn run(s: &mut State, r: &VmRow, op: PowerOp) {
     }
 }
 
-/// The machine a confirmation is for: its name as shown, the sentence saying whose it is
-/// (where the platform says), and which machine it is now, so the engine refuses the change
-/// once it's another.
+/// The machine a confirmation is for: its name as shown, whose it is (where the platform
+/// says), and which machine it is now, so the engine refuses the change once it's another.
 #[derive(Clone)]
 pub struct Target {
     pub vm: ObjectRef,
     pub name: String,
-    pub whose: String,
+    pub owner: Option<Owner>,
     pub seen: Seen,
 }
 
@@ -115,9 +114,40 @@ impl Target {
         Self {
             vm: r.vm.r#ref.clone(),
             name: r.vm.name.clone(),
-            whose: owner(&r.vm).map_or_else(String::new, |o| format!(" It belongs to {o}.")),
+            owner: Owner::of(&r.vm),
             seen: app.seen(&r.vm.r#ref),
         }
+    }
+}
+
+/// Who owns a machine or vApp, on platforms that record owners. `mine` says whether it's the
+/// signed-in user. `name` is how baud shows the owner: "you", their name, or "someone else"
+/// when the platform gives no name.
+#[derive(Clone)]
+pub struct Owner {
+    pub mine: bool,
+    pub name: String,
+}
+
+impl Owner {
+    /// `vm`'s owner; `None` where the platform doesn't record one (Proxmox, vSphere).
+    pub fn of(vm: &VmSummary) -> Option<Self> {
+        let mine = vm.owned_by_me?;
+        let name = owner(vm).unwrap_or("someone else").to_owned();
+        Some(Self { mine, name })
+    }
+
+    /// A confirmation's body under its text: yellow on the user's own, and red on another
+    /// account's, which the user may not mean to touch.
+    pub fn callout(&self, k: &Kit) -> El {
+        let tone = if self.mine {
+            Callout::warning()
+        } else {
+            Callout::danger()
+        };
+        let callout = tone.description(format!("Owned by {}", self.name)).build(k);
+        let pad = crate::view::dialog_padding(k);
+        col().w_full().px(pad).pb(pad).child(callout)
     }
 }
 
@@ -144,14 +174,11 @@ pub(crate) fn deleted_with(app: &AppState, r: &VmRow) -> Option<String> {
 }
 
 /// What the Delete confirmation says.
-pub fn delete_text(target: &Target, vapp: Option<&str>) -> String {
+pub fn delete_text(vapp: Option<&str>) -> String {
     let vapp = vapp.map_or_else(String::new, |v| {
         format!(" It's the last machine in the vApp {v}, so the vApp goes too.")
     });
-    let whose = &target.whose;
-    format!(
-        "This deletes the machine and its disks from the server.{vapp} It can't be undone.{whose}"
-    )
+    format!("This deletes the machine and its disks from the server.{vapp} It can't be undone.")
 }
 
 pub fn confirm_delete(s: &mut State, r: &VmRow) {

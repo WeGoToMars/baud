@@ -412,8 +412,10 @@ pub fn parse_upid(upid: &str) -> Option<Upid<'_>> {
     })
 }
 
-fn task_label(kind: &str) -> Option<&'static str> {
-    Some(match kind {
+/// A task type's label, else "Task": types run words together (`qmconfig`), so they can't be
+/// spelled out.
+fn task_label(kind: &str) -> &'static str {
+    match kind {
         "qmstart" | "vzstart" => "Power on",
         "qmstop" | "vzstop" => "Power off",
         "qmshutdown" | "vzshutdown" => "Shut down",
@@ -429,23 +431,48 @@ fn task_label(kind: &str) -> Option<&'static str> {
         "qmdestroy" | "vzdestroy" => "Delete",
         "qmigrate" | "vzmigrate" => "Migrate",
         "qmtemplate" | "vztemplate" => "Convert to template",
+        "qmconfig" => "Reconfigure",
+        "qmmove" | "move_volume" => "Move disk",
+        "resize" => "Resize disk",
+        "qmrestore" | "vzrestore" => "Restore",
+        "vzmount" => "Mount filesystem",
+        "vzumount" => "Unmount filesystem",
         "vzdump" => "Backup",
+        "imgcopy" => "Copy image",
+        "download" => "Download file",
+        "startall" => "Power on all machines",
+        "stopall" => "Shut down all machines",
+        "suspendall" => "Suspend all machines",
+        "migrateall" => "Migrate all machines",
+        // A guest under HA starts, stops and migrates through the HA manager. Its stop serves
+        // both Shut down and Power off, so it's "Stop", as Proxmox's own task list says.
+        "hastart" => "Power on",
+        "hastop" => "Stop",
+        "hamigrate" => "Migrate",
         "vncproxy" | "vncshell" | "termproxy" | "spiceproxy" => "Open console",
-        _ => return None,
-    })
+        _ => "Task",
+    }
 }
 
 /// Which guest a task acted on, from its type and id (`qmstart` + `100` → `qemu/100`).
 fn task_target(kind: &str, id: &str, conn: ConnectionId) -> Option<ObjectRef> {
     let vmid: u32 = id.parse().ok()?;
-    let t = if kind.starts_with("qm") || kind == "vncproxy" || kind == "spiceproxy" {
+    let t = if kind.starts_with("qm") || matches!(kind, "vncproxy" | "spiceproxy" | "resize") {
         GuestType::Qemu
-    } else if kind.starts_with("vz") {
+    } else if kind.starts_with("vz") || kind == "move_volume" {
         GuestType::Lxc
     } else {
         return None;
     };
     Some(ObjectRef::new(conn, t.object_kind(), guest_id(t, vmid)))
+}
+
+/// The guest id an HA task acted on (`hastop` + `200` → 200). Its type doesn't say VM or
+/// container, so the guest list has to.
+pub fn ha_guest(upid: &str) -> Option<u32> {
+    let u = parse_upid(upid)?;
+    let ha = matches!(u.kind, "hastart" | "hastop" | "hamigrate");
+    ha.then(|| u.id.parse().ok()).flatten()
 }
 
 /// `OK` and `WARNINGS: n` are success; a stopped task's other exit strings are its error.
@@ -486,9 +513,7 @@ fn task_info(
             conn,
             id: upid.into(),
         },
-        operation: task_label(kind)
-            .map(str::to_owned)
-            .unwrap_or_else(|| kind.to_owned()),
+        operation: task_label(kind).into(),
         target: task_target(kind, id, conn),
         target_name: None,
         state,
@@ -639,7 +664,7 @@ pub fn error(
     let message = reason
         .map(str::trim)
         .filter(|r| !r.is_empty())
-        .unwrap_or("request failed")
+        .unwrap_or(Error::status_reason(status))
         .to_owned();
     let ctx = ctx(op);
     match status {

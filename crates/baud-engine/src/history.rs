@@ -87,10 +87,10 @@ pub(crate) async fn follow_task(
                 Some(Ok(info)) => info,
                 problem => {
                     let msg = match problem {
-                        Some(Err(error)) => {
-                            format!("Couldn't confirm task completion. {}", error.user_message())
+                        Some(Err(e)) if !matches!(e, baud_core::Error::Cancelled) => {
+                            format!("{LOST} {}", e.user_message())
                         }
-                        _ => "The task watch ended before completion could be confirmed".into(),
+                        _ => LOST.into(),
                     };
                     last.state = TaskState::Unknown;
                     last.error = Some(baud_core::RemoteError {
@@ -119,9 +119,12 @@ pub(crate) async fn follow_task(
             last.error
                 .map_or_else(|| "The task was cancelled".into(), |e| e.message),
         ),
-        _ => Some("Couldn't confirm task completion".into()),
+        _ => Some(LOST.into()),
     }
 }
+
+/// Why a task's end is unknown: its updates stopped before it finished.
+const LOST: &str = "Lost contact before the task finished.";
 
 /// Marks the history of each VM a task that ended acted on (or on whose vApp it acted) for a
 /// reread, which shows the task. On the `first` report of the end, a read on its way may have

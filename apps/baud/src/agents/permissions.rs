@@ -1,8 +1,10 @@
 //! Permissions: what agents may do everywhere, on a connection or on one machine. The
 //! places are on the left, connections with the machines that have rules (or match the search).
 //! On the right is the mode, or a machine's console access, over one row per action key: what
-//! applies without a rule there, then Allow, Ask or Deny. A change holds at once and is saved;
-//! while a save fails, what it didn't keep says "Not saved".
+//! applies without a rule there, then Allow, Ask or Deny. What Default does is said once, above
+//! the rows it applies to. A row decided by a rule set further out (on the connection or
+//! Everywhere) names that rule. A change holds at once
+//! and is saved; while a save fails, what it didn't keep says "Not saved".
 
 use std::time::Instant;
 
@@ -17,8 +19,8 @@ use rune_kit::{
 
 use super::machine::{console_access, grant_left};
 use crate::State;
-use crate::mcp::permit::{key_label, mode_label};
-use crate::mcp::policy::{Class, Key, Machine, Mode, Policy, Rule, Scope, Source, Value};
+use crate::mcp::permit::{capital, key_label, mode_label, setting};
+use crate::mcp::policy::{Check, Key, Machine, Mode, Policy, Rule, Scope, Source, Value};
 use crate::view::facts;
 
 /// What each mode does, in [`Mode::ALL`]'s order.
@@ -213,10 +215,12 @@ fn settings(s: &State, k: &Kit) -> El {
         Shown::Machine(vm) => Machine::of(app, vm).scope(),
         _ => Some(at.clone()),
     };
+    // The title, and for a machine, the name of its connection, where a rule further out may
+    // be set.
     let (title, conn) = match shown {
-        Shown::Everywhere => ("Everywhere".to_owned(), None),
-        Shown::Connection(c) => (connection(s, *c), Some(*c)),
-        Shown::Machine(vm) => (Machine::of(app, vm).name, Some(vm.conn)),
+        Shown::Everywhere => ("Everywhere".to_owned(), String::new()),
+        Shown::Connection(c) => (connection(s, *c), String::new()),
+        Shown::Machine(vm) => (Machine::of(app, vm).name, connection(s, vm.conn)),
     };
     let here: Vec<Key> = (Key::ALL.into_iter())
         .filter(|&key| rule_at(p, app, key, &at, now).is_some())
@@ -275,8 +279,20 @@ fn settings(s: &State, k: &Kit) -> El {
             continue;
         }
         out = out.child(text(title).font(k.ty.ui_medium).pt(4.0));
+        // "Default allows" (or asks, or blocks) shows above the first row it applies to, and
+        // again wherever it changes. A row decided by a rule further out names that rule instead.
+        let mut said = None;
         for key in keys {
-            out = out.child(key_row(s, key, &writable, conn, k));
+            let (value, source) = p.inherited(key, &writable);
+            let ruled = matches!(source, Source::Rule(_));
+            let own = ruled.then(|| capital(setting(&Check { key, value, source }, &conn)));
+            // Allow, Ask and Deny, in `Value`'s order.
+            let does = ["allows", "asks", "blocks"][value as usize];
+            let line = (!ruled && said.replace(value) != Some(value))
+                .then(|| text(format!("Default {does}")));
+            let line = line.map(|l| l.font(k.ty.small).color(k.c.text_faint));
+            let row = key_row(s, key, &writable, own, k);
+            out = out.child(col().gap(4.0).children(line).child(row));
         }
     }
     out
@@ -393,41 +409,14 @@ fn connection_mode(s: &State, conn: ConnectionId, k: &Kit) -> El {
     out
 }
 
-/// What a value does, for a row's line: "asks".
-fn does(value: Value) -> &'static str {
-    match value {
-        Value::Allow => "allows",
-        Value::Ask => "asks",
-        Value::Deny => "blocks",
-    }
-}
-
-/// `key`'s row at `scope`: its name, a dot where it's set here, and under it its class and
-/// what Default (no rule here) gets and from where: "Write · Default blocks, from a rule on
-/// Demo lab". Then Default, Allow, Ask or Deny.
-fn key_row(s: &State, key: Key, scope: &Scope, conn: Option<ConnectionId>, k: &Kit) -> El {
+/// `key`'s row at `scope`: its name, with a dot when a rule is set here. Under the name goes
+/// `line`, naming the rule further out that Default follows, if one decides it. Then come the
+/// Default, Allow, Ask and Deny choices.
+fn key_row(s: &State, key: Key, scope: &Scope, line: Option<String>, k: &Kit) -> El {
     let p = &s.mcp.settings.policy;
     let here = rule_at(p, &s.app, key, scope, Instant::now()).map(|r| r.value);
-    let (value, source) = p.inherited(key, scope);
-    let from = match source {
-        Source::Rule(Scope::Connection(c)) => format!("a rule on {}", connection(s, c)),
-        Source::Rule(_) => "a rule everywhere".to_owned(),
-        Source::Connection(_) => format!(
-            "{}'s mode",
-            conn.map_or_else(String::new, |c| connection(s, c))
-        ),
-        Source::Yolo => "YOLO".into(),
-        Source::Global(_) | Source::Answer => "the mode everywhere".into(),
-    };
-    let class = match key.class() {
-        Class::Write => "Write · ",
-        Class::Dangerous => "Dangerous · ",
-        Class::Console | Class::Others => "",
-    };
-    let line = format!("{class}Default {}, from {from}", does(value));
-    let picked = here.map_or(0, |v| {
-        1 + Value::ALL.iter().position(|&x| x == v).unwrap_or(0)
-    });
+    let line = line.map(|l| text(l).font(k.ty.small).color(k.c.text_faint).wrap());
+    let picked = here.map_or(0, |v| 1 + v as usize);
     let name = key.name();
     let at = scope.clone();
     let choice = SegmentedControl::new(&["Default", "Allow", "Ask", "Deny"], Some(picked))
@@ -446,7 +435,7 @@ fn key_row(s: &State, key: Key, scope: &Scope, conn: Option<ConnectionId>, k: &K
         .grow(1.0)
         .min_w(0.0)
         .child(text(key_label(key)).font(k.ty.ui).wrap())
-        .child(text(line).font(k.ty.small).color(k.c.text_faint).wrap());
+        .children(line);
     let kept = |p: &Policy, saved: &Policy| lasting(p, key, scope) == lasting(saved, key, scope);
     row()
         .key(format!("perm/{name}"))

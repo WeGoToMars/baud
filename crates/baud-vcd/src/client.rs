@@ -46,9 +46,10 @@ fn same_https_origin(url: &Url, origin: &Origin) -> bool {
 impl Client {
     pub fn new(base: Url, trust: &Trust, login: Login) -> Result<Self> {
         if base.scheme() != "https" || !base.has_host() {
-            return Err(Error::Protocol(
-                "Cloud Director endpoint must be HTTPS".into(),
-            ));
+            return Err(Error::Invalid {
+                message: "The address must start with https://".into(),
+                ctx: ctx("connect", None),
+            });
         }
         let origin = base.origin();
         let redirect_limit = redirect::Policy::default();
@@ -381,7 +382,7 @@ pub(crate) fn map_error(
         .and_then(|b| b.message.as_deref())
         .map(crate::convert::clean_message)
         .filter(|m| !m.is_empty())
-        .unwrap_or_else(|| status.to_string());
+        .unwrap_or_else(|| Error::status_reason(status.as_u16()).into());
     let code = body.and_then(|b| b.minor_error_code);
     match status {
         StatusCode::UNAUTHORIZED => AuthError::SessionExpired.into(),
@@ -436,6 +437,24 @@ mod tests {
             Error::NotFoundOrForbidden { .. }
         ));
         assert!(matches!(forbidden(Method::POST), Error::Forbidden { .. }));
+    }
+
+    /// A failure status with no words of its own says what it means to the user, and keeps
+    /// the status for the log; when the server does say why, that shows.
+    #[test]
+    fn a_bare_status_says_what_it_means() {
+        let fail = |status, body| map_error(status, &Method::GET, body, ctx("get vm", None));
+        let busy = fail(StatusCode::SERVICE_UNAVAILABLE, None);
+        assert_eq!(
+            busy.user_message(),
+            "The server isn't answering right now. Try again in a moment."
+        );
+        assert!(matches!(busy, Error::Server { status: 503, .. }) && busy.is_retryable());
+        let broken = fail(StatusCode::INTERNAL_SERVER_ERROR, None);
+        assert_eq!(broken.user_message(), "The server ran into a problem.");
+        let said = body(r#"{"message":"The disk is full"}"#);
+        let said = fail(StatusCode::INTERNAL_SERVER_ERROR, said);
+        assert_eq!(said.user_message(), "The disk is full");
     }
 
     fn test_client(endpoint: &str, trust: &Trust) -> Client {

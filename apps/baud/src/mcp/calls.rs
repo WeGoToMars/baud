@@ -65,9 +65,9 @@ pub struct Call {
     /// What the client calls itself, cut to 80 characters.
     pub client: String,
     pub tool: String,
-    /// What the call does, in the app's words, once it named a machine ("Hard power off ·
-    /// ubuntu-22").
-    pub action: Option<String>,
+    /// What the call does, in the app's words: its tool's [`title`], and once it acts on a
+    /// machine, the action and the machine ("Hard power off · ubuntu-22").
+    pub action: String,
     /// Its machine's id for agents, for the log line.
     pub machine: Option<String>,
     /// The call as the policy decides it, once it named what it acts on: what Calls' Allow ▾
@@ -145,7 +145,7 @@ impl Calls {
             at: SystemTime::now(),
             client: client.clone(),
             tool: tool.clone(),
-            action: None,
+            action: title(&tool).into(),
             machine: None,
             on: None,
             params: cut(&serde_json::to_string_pretty(&args).unwrap_or_default()),
@@ -287,10 +287,17 @@ impl Handle {
     /// call as the policy decides it.
     pub fn acts_on(&self, action: String, machine: String, on: &super::policy::Call) {
         self.calls.change(self.id, |c| {
-            c.action = Some(action);
+            c.action = action;
             c.machine = Some(machine);
             c.on = Some(on.clone());
         });
+    }
+
+    /// A read names the machine or group it reads, as an action does: "Read details ·
+    /// agentbox".
+    pub fn reads(&self, name: &str) {
+        self.calls
+            .change(self.id, |c| c.action = format!("{} · {name}", c.action));
     }
 
     /// How it was permitted, or why not, where it stands now, and the ask it waits on.
@@ -387,6 +394,40 @@ impl Drop for Ending {
         if let Some(call) = self.0.take() {
             call.finish("The call was cancelled.", Status::Stopped);
         }
+    }
+}
+
+/// What a call to `tool` does, in the app's words, as Calls titles it. Once an acting tool
+/// names its action ([`Handle::acts_on`]), that action becomes the title. Until then, or if the
+/// call fails first, the title says what the tool is for. A console tool keeps this title
+/// ([`super::permit::act_label`]).
+pub fn title(tool: &str) -> &'static str {
+    match tool {
+        "connection_list" => "List connections",
+        "connection_refresh" => "Refresh machines",
+        "vm_list" => "List machines",
+        "vm_get" | "group_get" => "Read details",
+        "wait_for" => "Wait for a change",
+        "iso_list" => "List ISOs",
+        "activity_list" => "List activity",
+        "activity_cancel" => "Cancel an upload or new machine",
+        "vm_create_options" => "Read new machine options",
+        "console_screenshot" => "Look at the screen",
+        "console_act" => "Use the console",
+        "console_close" => "Close the console",
+        "vm_power" => "Change power",
+        "vm_delete" => "Delete",
+        "vm_create" => "Create a machine",
+        "iso_upload" => "Upload an ISO",
+        "vm_media" => "Insert or eject an ISO",
+        "group_change" => "Change a group",
+        "vm_snapshot" => "Change snapshots",
+        "vm_set_hardware" => "Change hardware",
+        "vm_set_boot" => "Change boot options",
+        "vm_set_notes" => "Edit notes",
+        "vm_nic" => "Change network adapters",
+        // A tool the agent made up, which the server refuses.
+        _ => "Unknown action",
     }
 }
 

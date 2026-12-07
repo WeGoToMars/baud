@@ -378,15 +378,14 @@ pub fn confirm(s: &mut State, group: &ObjectRef, change: GroupChange) {
     let Some((title, what)) = warning(app, d, &change, str::to_owned) else {
         return;
     };
-    let owner = members(app, group).find_map(|r| crate::power::owner(&r.vm));
-    let whose = owner.map_or_else(String::new, |o| format!(" It belongs to {o}."));
-    let about = format!("{what}{whose}").trim_start().to_owned();
+    let owner = members(app, group).find_map(|r| crate::power::Owner::of(&r.vm));
     let group = group.clone();
     s.ui.open(Modal::Confirm(Confirm::Group {
         group,
         change,
         title,
-        about,
+        about: what,
+        owner,
     }));
 }
 

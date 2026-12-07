@@ -191,7 +191,7 @@ async fn caught<T>(work: impl Future<Output = T>) -> Result<T, Error> {
     std::panic::AssertUnwindSafe(work)
         .catch_unwind()
         .await
-        .map_err(|_| Error::Protocol("internal error".into()))
+        .map_err(|_| Error::internal())
 }
 
 /// Runs `work` until `session` is detached: `None` if that came first.

@@ -225,18 +225,16 @@ impl Lab {
             for old in p.list_vms(true).await?.iter().filter(|v| v.name == NAME) {
                 if !replace {
                     let why = "one is there already; not touching it";
-                    return Err(Error::Protocol(why.into()));
+                    return Err(fail(why));
                 }
                 remove(&*p, &old.r#ref, NAME).await?;
             }
-            let make = p
-                .provisioning()
-                .ok_or_else(|| Error::Protocol("no provisioning".into()))?;
+            let make = p.provisioning().ok_or_else(|| fail("no provisioning"))?;
             let places = make.options().await?.places;
             let place = places
                 .into_iter()
                 .find(|pl| pl.r#ref.id.as_str().ends_with(&vdc));
-            let place = place.ok_or_else(|| Error::Protocol("nowhere to make it".into()))?;
+            let place = place.ok_or_else(|| fail("nowhere to make it"))?;
             let spec = NewVm {
                 name: NAME.into(),
                 place: place.r#ref,
@@ -556,9 +554,7 @@ impl Lab {
     fn snapshots(&mut self) -> Result<Vec<Snapshot>, String> {
         let vm = self.vm();
         self.platform(move |p| async move {
-            let snapshots = p
-                .snapshots()
-                .ok_or_else(|| Error::Protocol("no snapshots".into()))?;
+            let snapshots = p.snapshots().ok_or_else(|| fail("no snapshots"))?;
             snapshots.list(&vm).await
         })
     }
@@ -619,19 +615,25 @@ fn state(said: &str) -> String {
 async fn remove(p: &dyn Provider, vm: &ObjectRef, named: &str) -> baud_core::Result<()> {
     let s = p.get_vm(vm).await?.summary;
     if !s.name.starts_with(named) || s.owned_by_me == Some(false) {
-        return Err(Error::Protocol("not this run's machine".into()));
+        return Err(fail("not this run's machine"));
     }
     if s.power != PowerState::Off {
         ended(p, p.power(vm, PowerOp::Off).await?).await?;
     }
-    let make = p
-        .provisioning()
-        .ok_or_else(|| Error::Protocol("no provisioning".into()))?;
+    let make = p.provisioning().ok_or_else(|| fail("no provisioning"))?;
     ended(p, make.delete_vm(vm).await?).await?;
     match p.get_vm(vm).await {
         Err(Error::NotFound { .. } | Error::NotFoundOrForbidden { .. }) => Ok(()),
-        Ok(_) => Err(Error::Protocol("it's still there".into())),
+        Ok(_) => Err(fail("it's still there")),
         Err(e) => Err(e),
+    }
+}
+
+/// A lab step that didn't go as planned, in words the failure shows.
+fn fail(why: impl Into<String>) -> Error {
+    Error::Invalid {
+        message: why.into(),
+        ctx: baud_core::ErrorCtx::new("lab"),
     }
 }
 
@@ -646,6 +648,6 @@ async fn ended(p: &dyn Provider, task: TaskHandle) -> baud_core::Result<()> {
     }
     match last.state {
         TaskState::Succeeded => Ok(()),
-        state => Err(Error::Protocol(format!("the task ended {state:?}"))),
+        state => Err(fail(format!("the task ended {state:?}"))),
     }
 }

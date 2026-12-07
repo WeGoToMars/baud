@@ -55,9 +55,10 @@ fn open_menu(rt: &mut Rt, conn: ConnectionId) {
 }
 
 /// A rule set on a connection in Permissions blocks there, and the agent learns which. A
-/// machine found by the search names that as what applies to it, and its own rule beats it;
-/// it stays listed once it has one. Set here shows only what's set at the place shown, and
-/// Clear the rules here clears only those, in the file too.
+/// machine found by the search names that rule on its row, under one line per heading for
+/// what Default does elsewhere, and its own rule beats it; it stays listed once it has one.
+/// Set here shows only what's set at the place shown, and Clear the rules here clears only
+/// those, in the file too.
 #[test]
 fn permissions_sets_rules_by_place_and_clears_them() {
     let mut lab = Lab::new(WAIT, "");
@@ -80,8 +81,12 @@ fn permissions_sets_rules_by_place_and_clears_them() {
         assert!(row_shows(
             w,
             "perm/power_on",
-            "Write · Default blocks, from a rule on Demo lab"
+            "A rule on Demo lab blocks it"
         ));
+        // Ask every time gives every other row Ask: said once under each of the 8 headings.
+        let lines = w.elements().into_iter();
+        let lines = lines.filter(|e| !e.exiting && e.text.as_deref() == Some("Default asks"));
+        assert_eq!(lines.count(), 8);
         w.click("rule-power_on/segment1");
     });
     let agent = lab.call("vm_power", POWER_ON, "vm-pfsense", Act::Nothing);
@@ -195,9 +200,8 @@ fn a_machines_agents_section_sets_its_console_access() {
         )
     };
     ran(&lab.result(console(&lab)));
-    lab.rt.wait_for("its call", |ui| {
-        shows_part(ui, "See and use the console · Done")
-    });
+    lab.rt
+        .wait_for("its call", |ui| shows_part(ui, "Look at the screen · Done"));
 
     reveal(&mut lab.rt, "inspector-scroll", "console-access-choice");
     lab.rt.click("console-access-choice/segment1");
@@ -288,6 +292,10 @@ fn a_connections_menu_sets_its_agent_access_and_yolo_overrides_it() {
     lab.in_agents(|w| w.click("agents-tab/segment0"));
     lab.wait_in_agents("its card", |w| w.find("ask-deny-open").is_some());
     lab.in_agents(|w| {
+        assert!(
+            shows(w, "A rule on agentbox asks first."),
+            "the rule, not the mode"
+        );
         w.click("ask-deny-open");
         w.click("ask-deny");
     });

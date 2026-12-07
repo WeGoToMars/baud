@@ -27,8 +27,12 @@ pub fn on(name: &str) -> bool {
     var(name).as_deref() == Some("1")
 }
 
+/// A lab step that didn't go as planned, in words the failure shows.
 pub fn fail(message: impl Into<String>) -> Error {
-    Error::Protocol(message.into())
+    Error::Invalid {
+        message: message.into(),
+        ctx: crate::ErrorCtx::new("lab"),
+    }
 }
 
 /// Runs `body` in one session if the switch `opt_in` is on (`None`: always), logs out whatever
@@ -58,8 +62,9 @@ pub async fn run<P: Provider>(
         Err(e) => eprintln!("logout failed: {}", e.user_message()),
     }
     // A session left behind fails the test too.
+    // `Debug`: an unreadable reply's detail, which `user_message` leaves to the log.
     if let Err(e) = settle(outcome.map(|r| r.and(logout)), Ok(())) {
-        panic!("{}", e.user_message());
+        panic!("{e:?}");
     }
 }
 

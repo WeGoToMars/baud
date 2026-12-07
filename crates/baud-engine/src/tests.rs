@@ -200,7 +200,7 @@ async fn interrupted_watches_keep_following_the_task() {
         let watch = futures::stream::iter(items).boxed();
         let mut recorded = Vec::new();
         let result = follow_task(submitted.clone(), Some(watch), |info| recorded.push(info)).await;
-        assert!(result.unwrap().contains("confirm"));
+        assert_eq!(result.unwrap(), "Lost contact before the task finished.");
         let last = recorded.last().unwrap();
         assert_eq!(last.state, TaskState::Unknown);
         assert_eq!(last.operation, submitted.operation);
@@ -674,7 +674,7 @@ fn a_panicking_job_fails_instead_of_running_forever() {
     let id = engine.upload_iso(conn, upload);
     let s = wait_for(&rx, |s| s.transfer(id).is_some_and(|t| !t.is_running()));
     assert!(
-        matches!(&s.transfer(id).unwrap().state, TransferState::Failed(why) if why.contains("Internal error")),
+        matches!(&s.transfer(id).unwrap().state, TransferState::Failed(why) if why.contains("Something went wrong")),
         "{:?}",
         s.transfer(id)
     );
@@ -801,7 +801,7 @@ fn delete_waits_for_a_change_on_its_way() {
     engine.delete_vm(pve.clone(), Seen::default(), |_| {});
     let s = wait_for(&rx, |s| !s.notices.is_empty());
     assert!(
-        s.notices[0].text.contains("wait for the change"),
+        s.notices[0].text.contains("Another change to this VM"),
         "{:?}",
         s.notices
     );
@@ -823,7 +823,7 @@ fn a_panicking_provider_call_still_ends_the_change() {
     engine.install_guest_tools(vm.clone(), Seen::default(), |_| {});
     let s = wait_for(&rx, |s| !s.notices.is_empty());
     assert!(
-        s.notices[0].text.contains("Internal error"),
+        s.notices[0].text.contains("Something went wrong"),
         "{:?}",
         s.notices
     );
@@ -876,7 +876,7 @@ fn a_confirmed_change_needs_an_identity_it_can_read() {
     mock.hide_identity(&pve);
     engine.delete_vm(pve.clone(), seen, |_| {});
     let s = wait_for(&rx, |s| !s.notices.is_empty());
-    let why = "couldn't confirm it's still the same machine; try again";
+    let why = "Couldn't confirm this is still the same VM. Try again.";
     assert!(s.notices[0].text.ends_with(why), "{:?}", s.notices);
     assert!(row(&s, &pve).is_some());
 }

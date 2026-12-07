@@ -78,7 +78,12 @@ impl fmt::Display for DisconnectReason {
             }
             DisconnectReason::Connect(e) => write!(f, "Couldn't connect. {e}"),
             DisconnectReason::Timeout(e) => write!(f, "Timed out. {e}"),
-            DisconnectReason::Protocol(e) => write!(f, "{e}"),
+            DisconnectReason::Protocol(RfbError::Auth(why)) => {
+                write!(f, "The console refused the sign-in. {why}")
+            }
+            // As likely baud's own decoder as the server: the detail goes to the log
+            // ([`Connection::spawn`]).
+            DisconnectReason::Protocol(_) => write!(f, "The console sent data baud can't read."),
             DisconnectReason::Transport(e) => write!(f, "The connection failed. {e}"),
         }
     }
@@ -107,6 +112,9 @@ impl Connection {
         let (tx, rx) = mpsc::unbounded_channel();
         rt.spawn(async move {
             let reason = run(endpoint, input, &mut sink, rx).await;
+            if let DisconnectReason::Protocol(e) = &reason {
+                tracing::warn!(error = %e, "the console ended on a protocol error");
+            }
             sink.disconnected(&reason);
         });
         Connection { tx }
@@ -627,5 +635,22 @@ mod tests {
         let m = scrub(format!("failed on {url} and TICKET+abc"), url);
         assert!(!m.contains("SECRET"), "{m}");
         assert!(!m.contains("TICKET+abc"), "{m}");
+    }
+
+    /// A stream baud can't read ends in one line, whatever went wrong (the log has it); a
+    /// refused sign-in keeps the server's reason.
+    #[test]
+    fn an_unreadable_stream_ends_in_one_line() {
+        let ended = |e| DisconnectReason::Protocol(e).to_string();
+        let plain = "The console sent data baud can't read.";
+        assert_eq!(ended(RfbError::Decode("zlib: bad header".into())), plain);
+        assert_eq!(
+            ended(RfbError::Unsupported("security type 30".into())),
+            plain
+        );
+        assert_eq!(
+            ended(RfbError::Auth("Too many security failures".into())),
+            "The console refused the sign-in. Too many security failures"
+        );
     }
 }

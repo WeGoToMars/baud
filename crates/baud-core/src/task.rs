@@ -54,7 +54,8 @@ pub struct RemoteError {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskInfo {
     pub r#ref: TaskRef,
-    /// Provider label: "Power on", "qmstart", "PowerOnVM_Task".
+    /// What the task does, in plain words for its title ("Power on", "Create snapshot"); never
+    /// the server's code for it.
     pub operation: String,
     pub target: Option<ObjectRef>,
     /// The target's display name, so a task list can say what it acted on.
@@ -86,6 +87,60 @@ impl TaskInfo {
         let elapsed = self.finished_at?.duration_since(self.started_at?).ok()?;
         (elapsed.as_secs() > 0).then(|| crate::span_label(elapsed))
     }
+}
+
+/// Turns an operation code that no label table knows into plain words, so a title never shows
+/// the code. `prefixes` holds the object names a camel-case code may start with, which are
+/// dropped. Returns "Task" when nothing is left. For example:
+///
+/// - `vappUpgradeHwVersion`, with `vapp` in `prefixes`, becomes "Upgrade hw version".
+/// - `ReconfigVM_Task` becomes "Reconfig VM".
+/// - `VirtualMachine.upgradeVirtualHardware` becomes "Upgrade virtual hardware".
+pub fn spell_out(code: &str, prefixes: &[&str]) -> String {
+    let code = code.rsplit('.').next().unwrap_or_default();
+    let code = code.strip_suffix("_Task").unwrap_or(code);
+    let code = (prefixes.iter())
+        .find_map(|p| {
+            code.strip_prefix(p)
+                .filter(|r| r.starts_with(|c: char| c.is_ascii_uppercase()))
+        })
+        .unwrap_or(code)
+        .replace("VApp", "Vapp");
+    // A capital starts a word, except inside a run of capitals (`VM`), whose last capital
+    // starts the next word when lowercase follows (`VMDisks` → `VM`, `Disks`).
+    let mut words: Vec<String> = Vec::new();
+    let mut chars = code.chars().peekable();
+    let mut after_capital = false;
+    while let Some(ch) = chars.next() {
+        let capital = ch.is_ascii_uppercase();
+        let starts =
+            capital && (!after_capital || chars.peek().is_some_and(char::is_ascii_lowercase));
+        match words.last_mut() {
+            Some(w) if !starts => w.push(ch),
+            _ => words.push(ch.to_string()),
+        }
+        after_capital = capital;
+    }
+    let words: Vec<String> = (words.into_iter().enumerate())
+        .map(|(i, w)| match w.to_ascii_lowercase().as_str() {
+            "vm" => "VM".into(),
+            "vapp" => "vApp".into(),
+            "cd" => "CD".into(),
+            // A run of capitals is an acronym: `NMI`.
+            _ if w.len() > 1 && w.bytes().all(|b| b.is_ascii_uppercase()) => w,
+            lower if i == 0 => {
+                let mut c = lower.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().chain(c).collect())
+                    .unwrap_or_default()
+            }
+            lower => lower.to_owned(),
+        })
+        .collect();
+    if words.is_empty() {
+        return "Task".into();
+    }
+    words.join(" ")
 }
 
 /// Every mutation returns one, even when the platform answered synchronously (then
@@ -240,6 +295,31 @@ mod tests {
     use super::*;
 
     const SECOND: Duration = Duration::from_secs(1);
+
+    /// The codes servers send for operations no label covers read as words: Cloud Director's
+    /// object-first camel case, vSphere's method names and its dotted description ids.
+    #[test]
+    fn operation_codes_are_spelled_out() {
+        let (vcd, none): (&[&str], &[&str]) = (&["vapp", "vdc", "vm"], &[]);
+        for (code, prefixes, words) in [
+            ("vappEnterMaintenanceMode", vcd, "Enter maintenance mode"),
+            ("vdcRecomposeVapp", vcd, "Recompose vApp"),
+            ("vappInsertCdFloppyVm", vcd, "Insert CD floppy VM"),
+            ("vmotion", vcd, "Vmotion"),
+            ("ReconfigVM_Task", none, "Reconfig VM"),
+            ("ConsolidateVMDisks_Task", none, "Consolidate VM disks"),
+            ("CloneVApp_Task", none, "Clone vApp"),
+            ("SendNMI", none, "Send NMI"),
+            (
+                "VirtualMachine.upgradeVirtualHardware",
+                none,
+                "Upgrade virtual hardware",
+            ),
+            ("", none, "Task"),
+        ] {
+            assert_eq!(spell_out(code, prefixes), words, "{code}");
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn logout_discards_remaining_changes_from_a_poll() {

@@ -415,7 +415,7 @@ fn opens_the_running_vms_console_and_retries_with_a_fresh_connection() {
     assert!(
         shown_text(&rt, "console-problem-detail")
             .unwrap()
-            .contains("server greeting is not RFB")
+            .contains("The console sent data baud can't read.")
     );
 
     let (endpoint, peer) = fake_console::serve_recorded(&network, 640, 480);

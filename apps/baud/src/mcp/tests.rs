@@ -943,7 +943,7 @@ fn approve(rt: &mut rune::Runtime<crate::State>) -> Option<String> {
 /// then the masked parameters and the result.
 fn calls_shown(s: &crate::State) -> String {
     let calls = s.mcp.calls.list().into_iter().map(|c| {
-        let title = c.action.unwrap_or(c.tool);
+        let title = c.action;
         let how = c.permitted.unwrap_or_default();
         let result = c.result.unwrap_or_default();
         let (status, client, took) = (c.status.label(), c.client, c.took);

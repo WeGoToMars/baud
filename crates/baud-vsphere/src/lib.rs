@@ -122,7 +122,10 @@ pub async fn connect(cfg: VsphereConfig) -> Result<Arc<VsphereProvider>> {
             password: cfg.password,
         },
     )?;
-    let sc = client.service_content().await?;
+    let sc = client
+        .service_content()
+        .await
+        .map_err(|e| e.at_sign_in("vCenter or ESXi"))?;
     let session = client.login().await?;
     let vcenter = sc.about.is_vcenter();
 

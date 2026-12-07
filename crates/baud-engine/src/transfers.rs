@@ -198,7 +198,7 @@ pub(crate) fn probe(
     shared.runtime.spawn(async move {
         done(match task.await {
             Ok(result) => result.map_err(|e| e.user_message()),
-            Err(e) => Err(format!("Reading the file stopped ({e})")),
+            Err(_) => Err(Error::internal().user_message()),
         })
     });
 }

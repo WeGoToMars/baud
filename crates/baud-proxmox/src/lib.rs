@@ -125,7 +125,10 @@ pub async fn connect(cfg: ProxmoxConfig) -> Result<Arc<ProxmoxProvider>> {
         }
     };
     let client = Client::new(&cfg.endpoint, &cfg.tls, creds)?;
-    let version: Version = client.get("version", "get version").await?;
+    let version: Version = client
+        .get("version", "get version")
+        .await
+        .map_err(|e| e.at_sign_in("Proxmox VE"))?;
     let host = cfg.endpoint.host_str().unwrap_or("pve").to_owned();
     let (user, realm) = userid
         .rsplit_once('@')
@@ -205,8 +208,11 @@ impl Inner {
     /// Points the task at the guest listed under its vmid, with its name: a task names only
     /// the vmid, and `vzdump` or `vncproxy` serve VMs and containers alike.
     fn name_task(&self, mut info: TaskInfo) -> TaskInfo {
-        let target = info.target.as_ref();
-        let Some((_, vmid)) = target.and_then(|t| convert::parse_guest_id(t.id.as_str())) else {
+        let vmid = match &info.target {
+            Some(t) => convert::parse_guest_id(t.id.as_str()).map(|(_, vmid)| vmid),
+            None => convert::ha_guest(&info.r#ref.id),
+        };
+        let Some(vmid) = vmid else {
             return info;
         };
         let cache = self.cache();
