@@ -1,0 +1,55 @@
+{
+  "href": "https://vcd.example/api/vAppTemplate/vappTemplate-aaaaaaaa-0000-4000-8000-000000000011",
+  "id": "urn:vcloud:vapptemplate:aaaaaaaa-0000-4000-8000-000000000011",
+  "name": "debian-12-upload-20261203050721",
+  "type": "application/vnd.vmware.vcloud.vAppTemplate+json",
+  "status": 0,
+  "files": {
+    "file": [
+      {
+        "name": "descriptor.ovf",
+        "size": -1,
+        "bytesTransferred": 0,
+        "link": [
+          {
+            "rel": "upload:default",
+            "href": "https://vcd.example/transfer/00000000-0000-4000-8000-000000000000/file"
+          }
+        ]
+      }
+    ]
+  },
+  "tasks": {
+    "task": [
+      {
+        "href": "https://vcd.example/api/task/aaaaaaaa-0000-4000-8000-000000000012",
+        "status": "running",
+        "operationName": "vdcUploadOvfContents",
+        "progress": 1,
+        "link": [
+          {
+            "rel": "task:cancel",
+            "href": "https://vcd.example/api/task/aaaaaaaa-0000-4000-8000-000000000012/action/cancel"
+          }
+        ]
+      }
+    ]
+  },
+  "children": {
+    "otherAttributes": {},
+    "vCloudExtension": [],
+    "vm": []
+  },
+  "link": [
+    {
+      "rel": "up",
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009",
+      "type": "application/vnd.vmware.vcloud.vdc+xml"
+    },
+    {
+      "rel": "up",
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009",
+      "type": "application/vnd.vmware.vcloud.vdc+json"
+    }
+  ]
+}

@@ -1,0 +1,643 @@
+//! Live checks against vCenter, ESXi or vcsim: `#[ignore]`d tests, built only with the `lab`
+//! feature. Each logs in once with the `vsphere-smoke` example's variables, waits its turn,
+//! and always logs out. A test that changes anything also waits for its own opt-in switch:
+//!
+//! ```sh
+//! BAUD_VSPHERE_PROVISION=1 cargo test -p baud-vsphere --features lab -- --ignored lab::
+//! ```
+//!
+//! What they make is named `baud-test-…`, and they delete only what they made.
+
+use std::panic::AssertUnwindSafe;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use baud_console::{ConsoleSession, ConsoleStatus, InputPolicy};
+use baud_core::lab::{self, fail, on, progress, settle, sh, var, wait, write_iso, write_raw_disk};
+use baud_core::{
+    ConnectionId, Error, NewVm, ObjectRef, Phase, Place, PowerOp, PowerState, Progress, Provider,
+    Result, Upload, VmSource, VmSummary,
+};
+use futures::{FutureExt, StreamExt};
+use secrecy::ExposeSecret;
+
+use crate::{VsphereConfig, VsphereProvider};
+
+/// Logs in. The password comes only from `BAUD_VSPHERE_PASSWORD_FILE`; the certificate is
+/// `BAUD_VSPHERE_FINGERPRINT`, else the one the server shows, pinned for the run.
+async fn connect() -> Arc<VsphereProvider> {
+    let file = |name: &str| {
+        let path = var(&format!("{name}_FILE"))?;
+        let s = baud_core::read_secret_file(Path::new(&path));
+        Some(s.unwrap_or_else(|e| panic!("can't read the file {name}_FILE names: {}", e.kind())))
+    };
+    let endpoint: url::Url = var("BAUD_VSPHERE_URL")
+        .expect("set BAUD_VSPHERE_URL")
+        .parse()
+        .expect("BAUD_VSPHERE_URL isn't a URL");
+    let user = match file("BAUD_VSPHERE_USER") {
+        Some(u) => u.expose_secret().trim().to_owned(),
+        None => var("BAUD_VSPHERE_USER").expect("set BAUD_VSPHERE_USER_FILE or _USER"),
+    };
+    let password = file("BAUD_VSPHERE_PASSWORD").expect("set BAUD_VSPHERE_PASSWORD_FILE");
+    let pinned = match var("BAUD_VSPHERE_FINGERPRINT") {
+        Some(f) => f,
+        None => baud_net::probe_fingerprint(&endpoint).await.expect("probe"),
+    };
+    let cfg = VsphereConfig {
+        conn: ConnectionId::new(),
+        endpoint,
+        user,
+        password,
+        tls: baud_core::Trust::PinSha256(pinned),
+    };
+    crate::connect(cfg)
+        .await
+        .unwrap_or_else(|e| panic!("login failed: {}", e.user_message()))
+}
+
+/// Every VM and template whose name starts with `prefix`.
+async fn vms(p: &VsphereProvider, prefix: &str) -> Result<Vec<VmSummary>> {
+    let all = p.inner.all_vms().await?;
+    Ok(all
+        .into_iter()
+        .filter(|v| v.name.starts_with(prefix))
+        .collect())
+}
+
+/// Read-only conformance checks against a real host (summary completeness, actions, missing VM,
+/// and recent task reads).
+#[tokio::test]
+#[ignore = "needs vCenter, ESXi or vcsim"]
+async fn conformance() {
+    use baud_core::{ObjectKind, conformance};
+
+    lab::run(None, connect(), async |p| {
+        let missing = ObjectRef::new(p.info().conn, ObjectKind::Vm, "vm-999999");
+        conformance::read_only(p, &missing).await;
+        for vm in p.list_vms(false).await? {
+            if let Some(g) = p.guest() {
+                let _ = g.status(&vm.r#ref).await?;
+            }
+            if let Some(m) = p.metrics() {
+                let _ = m.current(&vm.r#ref).await?;
+            }
+            if let Some(n) = p.network() {
+                let _ = n.nics(&vm.r#ref).await?;
+            }
+        }
+        let day = std::time::Duration::from_secs(86_400);
+        let recent = p.tasks().recent(std::time::SystemTime::now() - day).await?;
+        if let Some(done) = recent.iter().find(|t| t.state.is_terminal()) {
+            conformance::task_reads(p, &done.r#ref).await;
+        }
+        Ok(())
+    })
+    .await;
+}
+
+/// Ends the server session behind the client's back; the next list must log in again.
+#[tokio::test]
+#[ignore = "needs vCenter, ESXi or vcsim"]
+async fn relogin() {
+    lab::run(None, connect(), async |p| {
+        let before = vms(p, "").await?.len();
+        p.inner.client.end_server_session().await?;
+        let after = vms(p, "").await?.len();
+        println!("listed {before} VMs, ended the session, listed {after} (logged in again)");
+        assert_eq!(before, after);
+        Ok(())
+    })
+    .await;
+}
+
+/// What runs left on the host, as a listing: VMs named `baud-test-…` or `baud-audit-…`, ISOs of
+/// those names on every datastore, and every unfinished upload (`baud-uploads/*.part`), which
+/// `isos_at` never lists. Fails if there are any; changes nothing.
+#[tokio::test]
+#[ignore = "needs vCenter, ESXi or vcsim"]
+async fn leftovers() {
+    lab::run(None, connect(), async |p| {
+        let ours = |n: &str| n.starts_with("baud-test-") || n.starts_with("baud-audit-");
+        let mut left = Vec::new();
+        for prefix in ["baud-test-", "baud-audit-"] {
+            left.extend(vms(p, prefix).await?.into_iter().map(|v| v.name));
+        }
+        let prov = p.provisioning().ok_or_else(|| fail("no provisioning"))?;
+        for place in prov.options().await?.places {
+            let isos = prov.isos_at(&place.r#ref).await?;
+            println!("{}: {} ISOs", place.name, isos.len());
+            left.extend(isos.into_iter().map(|i| i.r#ref.id.to_string()));
+            for store in place.stores.iter().filter(|s| s.isos) {
+                let parts = p.partial_uploads(&store.r#ref).await?;
+                println!("{}: unfinished uploads {parts:?}", store.name);
+                left.extend(parts);
+            }
+        }
+        left.retain(|n| ours(n.rsplit(['/', ' ']).next().unwrap_or(n)));
+        println!("named baud-test-* or baud-audit-*: {left:?}");
+        match left.is_empty() {
+            true => Ok(()),
+            false => Err(fail(format!("left behind: {left:?}"))),
+        }
+    })
+    .await;
+}
+
+/// The ISO in each CD/DVD drive of the VMs named `BAUD_VSPHERE_CDROMS…` (`baud-test-…`), as the
+/// host reads their devices: what a VM made from an uploaded ISO boots. Fails unless each holds
+/// one; changes nothing.
+#[tokio::test]
+#[ignore = "needs vCenter, ESXi or vcsim"]
+async fn cdroms() {
+    use crate::vim::{ObjSpec, PropSpec, filter_spec};
+    lab::run(None, connect(), async |p| {
+        let prefix = var("BAUD_VSPHERE_CDROMS").filter(|n| n.starts_with("baud-test-"));
+        let prefix = prefix.ok_or_else(|| fail("set BAUD_VSPHERE_CDROMS=baud-test-…"))?;
+        let found = vms(p, &prefix).await?;
+        if found.is_empty() {
+            return Err(fail(format!("no VM is named {prefix}…")));
+        }
+        for vm in found {
+            let moref = crate::vm_moref(&vm.r#ref)?;
+            let paths = ["config.hardware.device"];
+            let props = PropSpec {
+                kind: "VirtualMachine",
+                paths: &paths,
+            };
+            let spec = filter_spec(&[props], &[ObjSpec::One(&moref)]);
+            let resp = p.inner.retrieve(&spec, None, "lab").await?;
+            let devices = crate::first_prop(&resp, paths[0]).flatten();
+            let isos: Vec<_> = (devices.iter().flat_map(|d| &d.children))
+                .filter(|d| d.xsi_type() == Some("VirtualCdrom"))
+                .filter_map(|d| d.child("backing")?.text_of("fileName"))
+                .collect();
+            println!("{}: CD/DVD drives hold {isos:?}", vm.name);
+            if isos.is_empty() {
+                return Err(fail(format!("{} has no ISO in a drive", vm.name)));
+            }
+        }
+        Ok(())
+    })
+    .await;
+}
+
+/// The notes (the annotation) on a scratch VM (blank, 1 GB disk, no network, never started):
+/// they round-trip exactly, a change made meanwhile shows, and empty clears them
+/// (`lab::notes`). The VM is deleted afterwards and checked gone from the list.
+#[tokio::test]
+#[ignore = "needs vCenter, ESXi or vcsim"]
+async fn notes() {
+    lab::run(Some("BAUD_VSPHERE_NOTES"), connect(), async |p| {
+        const NAME: &str = "baud-test-notes";
+        if !vms(p, NAME).await?.is_empty() {
+            return Err(fail(format!("a VM named {NAME} exists; not touching it")));
+        }
+        let prov = p.provisioning().ok_or_else(|| fail("no provisioning"))?;
+        let o = prov.options().await?;
+        let place = o.places.first().ok_or_else(|| fail("no place"))?;
+        let spec = NewVm {
+            name: NAME.into(),
+            place: place.r#ref.clone(),
+            storage: place.storages.first().map(|s| s.id.clone()),
+            network: None,
+            cpus: Some(1),
+            memory_mib: Some(256),
+            guest_os: None,
+            firmware: None,
+            source: VmSource::Blank {
+                disk_gib: 1,
+                iso: None,
+            },
+            power_on: false,
+            group: None,
+        };
+        let vm = prov.create_vm(spec, Progress::ignore()).await?;
+        println!("created {NAME}");
+        let outcome = AssertUnwindSafe(lab::notes(p, &vm)).catch_unwind().await;
+        let cleanup = async {
+            wait(p, prov.delete_vm(&vm).await?, "delete").await?;
+            lab::gone(p, NAME).await
+        };
+        settle(outcome, cleanup.await)
+    })
+    .await;
+}
+
+/// Powers `vm` off and deletes it, waiting out a task still running on it.
+async fn remove(p: &VsphereProvider, vm: &ObjectRef) -> Result<()> {
+    let prov = p.provisioning().ok_or_else(|| fail("no provisioning"))?;
+    for _ in 0..12 {
+        let attempt = async {
+            if p.get_vm(vm).await?.summary.power != PowerState::Off {
+                wait(p, p.power(vm, PowerOp::Off).await?, "power off").await?;
+            }
+            wait(p, prov.delete_vm(vm).await?, "delete").await
+        };
+        match attempt.await {
+            Err(e)
+                if e.to_string()
+                    .contains("Another task is already in progress") =>
+            {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+            done => return done,
+        }
+    }
+    Err(fail("the VM stayed busy for a minute"))
+}
+
+/// The Activity list, with `BAUD_VSPHERE_TASKS=1`: a blank scratch VM (no network) powered on,
+/// then a memory snapshot of it, each read while it runs and cancelled if the server allows it,
+/// with the change feed running (a standalone host lists only its recent tasks). Every task
+/// listed is the session user's. The VM is deleted and a listing shows it gone.
+/// `BAUD_VSPHERE_REMOVE=baud-test-tasks` first removes one a failed run left.
+#[tokio::test]
+#[ignore = "needs vCenter, ESXi or vcsim"]
+async fn tasks() {
+    const NAME: &str = "baud-test-tasks";
+    lab::run(Some("BAUD_VSPHERE_TASKS"), connect(), async |p| {
+        let user = p.inner.user.clone();
+        let mine = |u: &str| u.eq_ignore_ascii_case(&user);
+        for v in vms(p, NAME).await?.iter().filter(|v| v.name == NAME) {
+            if var("BAUD_VSPHERE_REMOVE").as_deref() != Some(NAME) {
+                return Err(fail(format!("a VM named {NAME} exists; not touching it")));
+            }
+            remove(p, &v.r#ref).await?;
+            println!("removed the {NAME} a failed run left");
+        }
+        let feed = tokio::spawn(p.changes().collect::<Vec<_>>());
+        let prov = p.provisioning().ok_or_else(|| fail("no provisioning"))?;
+        let place = prov.options().await?.places.into_iter().next();
+        let place = place.ok_or_else(|| fail("nowhere to create VMs"))?;
+        let spec = NewVm {
+            name: NAME.into(),
+            place: place.r#ref,
+            storage: None,
+            network: None,
+            cpus: Some(1),
+            memory_mib: Some(1024),
+            guest_os: Some("otherLinux64Guest".into()),
+            firmware: None,
+            source: VmSource::Blank {
+                disk_gib: 1,
+                iso: None,
+            },
+            power_on: false,
+            group: None,
+        };
+        let vm = prov.create_vm(spec, Progress::ignore()).await?;
+        println!("created {NAME}");
+        let checks = AssertUnwindSafe(async {
+            let on = p.power(&vm, PowerOp::On).await?;
+            lab::cancel_if_allowed(p, on, mine, "power on").await?;
+            let snaps = p.snapshots().ok_or_else(|| fail("no snapshots facet"))?;
+            let spec = baud_core::SnapshotSpec {
+                name: NAME.into(),
+                description: None,
+                memory: true,
+                quiesce: false,
+            };
+            let snap = snaps.create(&vm, spec).await?;
+            let cancelled = lab::cancel_if_allowed(p, snap, mine, "memory snapshot").await?;
+            println!("  the snapshot cancelled: {cancelled}");
+            Ok(())
+        });
+        let outcome = checks.catch_unwind().await;
+        let cleanup = async {
+            remove(p, &vm).await?;
+            feed.abort();
+            let left = vms(p, NAME).await?.len();
+            println!("  VMs named {NAME} left: {left}");
+            match left {
+                0 => Ok(()),
+                _ => Err(fail("the scratch VM is left")),
+            }
+        };
+        settle(outcome, cleanup.await)
+    })
+    .await;
+}
+
+/// An OVA whose disk is the raw image `raw` in `dir` as qcow2 (with `qemu-img`), declared as
+/// one, so the import has to convert it first.
+fn write_ova(dir: &Path, name: &str, raw: &str) -> PathBuf {
+    let capacity = std::fs::metadata(dir.join(raw)).unwrap().len();
+    let qcow2 = format!("{name}.qcow2");
+    sh(Command::new("qemu-img")
+        .args(["convert", "-q", "-f", "raw", "-O", "qcow2"])
+        .arg(dir.join(raw))
+        .arg(dir.join(&qcow2)));
+    let descriptor = baud_image::ovf::single_disk(&baud_image::ovf::SingleDisk {
+        vm_name: name,
+        cpus: 1,
+        memory_mib: 256,
+        os_type: "otherLinux64Guest",
+        firmware: baud_core::Firmware::Bios,
+        disk_href: &qcow2,
+        disk_file_bytes: std::fs::metadata(dir.join(&qcow2)).unwrap().len(),
+        capacity_bytes: capacity,
+        network: Some("appliance-net"),
+    })
+    .replace(
+        baud_image::ovf::STREAM_OPTIMIZED_FORMAT,
+        "http://www.gnome.org/~markmc/qcow-image-format.html",
+    );
+    let ovf = format!("{name}.ovf");
+    std::fs::write(dir.join(&ovf), descriptor).unwrap();
+    let ova = dir.join(format!("{name}.ova"));
+    lab::ova(dir, &ova, &[&ovf, &qcow2]);
+    ova
+}
+
+/// The `*.part` files of this run (named `tag…`) under `baud-uploads/` on `store`.
+async fn partial(p: &VsphereProvider, store: &ObjectRef, tag: &str) -> Result<Vec<String>> {
+    let all = p.partial_uploads(store).await?;
+    Ok(all.into_iter().filter(|f| f.contains(tag)).collect())
+}
+
+/// Opens a view-only console on the running VM `vm` and waits up to 30 s for it to connect and
+/// draw a frame.
+async fn console_frame(p: &VsphereProvider, vm: &ObjectRef) -> Result<()> {
+    let consoles = p.consoles().ok_or_else(|| fail("no consoles"))?;
+    let endpoint = consoles.open(vm).await?;
+    let rt = tokio::runtime::Handle::current();
+    let session = ConsoleSession::connect_on(&rt, endpoint, InputPolicy::ViewOnly);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while session.frames() == 0 && Instant::now() < deadline {
+        if let ConsoleStatus::Disconnected(why) = session.status() {
+            return Err(fail(format!("the console ended: {why:?}")));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let status = session.status();
+    session.close();
+    match (&status, session.frames()) {
+        (ConsoleStatus::Connected { width, height, .. }, n) if n > 0 => {
+            println!("    console {width}x{height}, {n} frame(s)");
+            Ok(())
+        }
+        _ => Err(fail(format!("no console frame in time: {status:?}"))),
+    }
+}
+
+/// `Provisioning`, all named `baud-test-<pid>-…`: an ISO upload, listed by `isos_at` (and one
+/// named `….ISO`, to see the search ignore case); a second upload under the same name and a
+/// cancelled one, both refused without leaving a `.part` file; a blank VM with that ISO
+/// (`BAUD_VSPHERE_POWER=1` powers it on, without a network, and opens its console view-only
+/// until a frame arrives); VMs from a disk image and from an OVA with a qcow2 disk (converted
+/// on the way); and a cancelled import that leaves no VM. `BAUD_VSPHERE_PLACE` and
+/// `BAUD_VSPHERE_NETWORK` (`none` for no NIC) pick by name (default: the first),
+/// `BAUD_VSPHERE_DISK` and `BAUD_VSPHERE_OVA` name images to import too. At the end it deletes
+/// the VMs and ISOs it made and checks nothing of the run is left.
+#[tokio::test]
+#[ignore = "needs vCenter, ESXi or vcsim"]
+async fn provisioning() {
+    lab::run(Some("BAUD_VSPHERE_PROVISION"), connect(), async |p| {
+        let prov = p
+            .provisioning()
+            .ok_or_else(|| fail("no provisioning (read-only host?)"))?;
+        let o = prov.options().await?;
+        let place = match var("BAUD_VSPHERE_PLACE") {
+            Some(n) => o.places.iter().find(|p| p.name == n),
+            None => o.places.first(),
+        };
+        let place: Place = place.ok_or_else(|| fail("no such place"))?.clone();
+        let store = place
+            .stores
+            .first()
+            .ok_or_else(|| fail("no datastore"))?
+            .r#ref
+            .clone();
+        let network = match var("BAUD_VSPHERE_NETWORK").as_deref() {
+            Some("none") => None,
+            Some(n) => Some(
+                place
+                    .networks
+                    .iter()
+                    .find(|x| x.name == n)
+                    .ok_or_else(|| fail("no such network"))?,
+            ),
+            None => place.networks.first(),
+        };
+        let network = network.map(|n| n.id.clone());
+        println!(
+            "using {} / {:?} / network {network:?}",
+            place.name, store.id
+        );
+        // What this run names starts with `ours`; a pid alone also starts longer pids.
+        let tag = format!("baud-test-{}", std::process::id());
+        let ours = format!("{tag}-");
+        let dir = std::env::temp_dir().join(&tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        let spec = |name: &str, network: Option<String>, source| NewVm {
+            name: format!("{ours}{name}"),
+            place: place.r#ref.clone(),
+            storage: place.storages.first().map(|s| s.id.clone()),
+            network,
+            cpus: Some(1),
+            memory_mib: Some(256),
+            guest_os: None,
+            firmware: None,
+            source,
+            power_on: false,
+            group: None,
+        };
+        let (mut isos, mut made) = (Vec::new(), Vec::new());
+        let mut steps = async || {
+            let mut create = async |spec: NewVm, label: &str| {
+                let vm = prov.create_vm(spec, progress(label, None)).await?;
+                made.push(vm.clone());
+                let s = p.get_vm(&vm).await?.summary;
+                println!(
+                    "    {} {} cpus {:?} mem {:?} MiB {:?}",
+                    s.name,
+                    s.power.label(),
+                    s.cpus,
+                    s.memory_mib,
+                    s.guest_os
+                );
+                println!("    nics {:?}", p.network().unwrap().nics(&vm).await?.nics);
+                Ok::<_, Error>(vm)
+            };
+            let iso_path = dir.join("install.iso");
+            write_iso(&iso_path, 24 << 20);
+            let up = Upload {
+                image: baud_image::probe(&iso_path)?,
+                store: store.clone(),
+                name: format!("{ours}install.iso"),
+            };
+            let iso = prov.upload_iso(up.clone(), progress("iso", None)).await?;
+            println!("uploaded {iso:?}");
+            isos.push(iso.clone());
+            match prov.upload_iso(up.clone(), Progress::ignore()).await {
+                Err(e @ Error::InvalidState { .. }) => {
+                    println!("same name again: {}", e.user_message())
+                }
+                other => return Err(fail(format!("a duplicate upload: {other:?}"))),
+            }
+            assert_eq!(
+                partial(p, &store, &ours).await?,
+                Vec::<String>::new(),
+                "after the duplicate"
+            );
+            // The search ignores case, so an upper-case extension is listed too.
+            let upper = Upload {
+                name: format!("{ours}UPPER.ISO"),
+                ..up.clone()
+            };
+            isos.push(prov.upload_iso(upper, Progress::ignore()).await?);
+            let cancelled = Upload {
+                name: format!("{ours}cancelled.iso"),
+                ..up
+            };
+            let cancel_at = Some((Phase::Uploading, 4 << 20));
+            let r = prov
+                .upload_iso(cancelled, progress("cancelled", cancel_at))
+                .await;
+            if let Ok(i) = &r {
+                isos.push(i.clone());
+            }
+            assert!(
+                matches!(r, Err(Error::Cancelled)),
+                "the cancelled upload: {r:?}"
+            );
+            assert_eq!(
+                partial(p, &store, &ours).await?,
+                Vec::<String>::new(),
+                "after the cancel"
+            );
+
+            let started = Instant::now();
+            let listed = prov.isos_at(&place.r#ref).await?;
+            println!("isos_at: {} ISOs in {:?}", listed.len(), started.elapsed());
+            let upper = listed.iter().find(|i| i.name == format!("{ours}UPPER.ISO"));
+            assert!(
+                upper.is_some(),
+                "the upper-case .ISO isn't listed: {listed:?}"
+            );
+            let found = listed.iter().find(|i| i.r#ref == iso.r#ref);
+            let found = found.ok_or_else(|| fail("the ISO isn't in the place's list"))?;
+            assert_eq!((&found.name, found.size_bytes), (&iso.name, iso.size_bytes));
+            let names: Vec<String> = listed.iter().map(|i| i.name.to_lowercase()).collect();
+            assert!(names.is_sorted(), "not sorted by name: {names:?}");
+
+            println!("blank VM with the listed ISO:");
+            let blank = VmSource::Blank {
+                disk_gib: 2,
+                iso: Some(found.clone()),
+            };
+            // Powered on only without a network, so it reaches nothing.
+            let power = on("BAUD_VSPHERE_POWER");
+            let blank = NewVm {
+                power_on: power,
+                ..spec("blank", network.clone().filter(|_| !power), blank)
+            };
+            let blank = create(blank, "blank").await?;
+            if power {
+                println!("console of the powered-on VM, view only:");
+                console_frame(p, &blank).await?;
+            }
+
+            println!("VM from a disk image:");
+            let disk = var("BAUD_VSPHERE_DISK")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    let raw = dir.join("disk.img");
+                    write_raw_disk(&raw, 64 << 20, 8 << 20);
+                    raw
+                });
+            let image = baud_image::probe(&disk)?;
+            let source = VmSource::Disk {
+                image: image.clone(),
+                grow_to_gib: Some(1),
+                store: None,
+            };
+            create(spec("disk", network.clone(), source), "disk").await?;
+
+            println!("cancelled import from a disk image:");
+            let source = VmSource::Disk {
+                image,
+                grow_to_gib: None,
+                store: None,
+            };
+            let cancelled = spec("disk-cancelled", None, source);
+            let cancel_at = Some((Phase::Uploading, 1));
+            match prov
+                .create_vm(cancelled, progress("cancelled disk", cancel_at))
+                .await
+            {
+                Err(Error::Cancelled) => {}
+                Ok(vm) => {
+                    made.push(vm);
+                    return Err(fail("the cancelled import finished anyway"));
+                }
+                Err(e) => return Err(fail(format!("the cancelled import: {e:?}"))),
+            }
+            let left = vms(p, &format!("{ours}disk-cancelled")).await?;
+            assert!(left.is_empty(), "the cancelled import left {left:?}");
+
+            println!("VM from an OVA with a qcow2 disk:");
+            write_raw_disk(&dir.join("appliance.img"), 32 << 20, 2 << 20);
+            let source = VmSource::Appliance {
+                image: baud_image::probe(&write_ova(&dir, &format!("{ours}ova"), "appliance.img"))?,
+                store: None,
+            };
+            let ova = NewVm {
+                cpus: Some(2),
+                memory_mib: None,
+                ..spec("ova", network.clone(), source)
+            };
+            create(ova, "ova").await?;
+
+            if let Some(path) = var("BAUD_VSPHERE_OVA") {
+                println!("VM from {path}:");
+                let source = VmSource::Appliance {
+                    image: baud_image::probe(Path::new(&path))?,
+                    store: None,
+                };
+                let ova = NewVm {
+                    cpus: None,
+                    memory_mib: None,
+                    ..spec("ova2", network.clone(), source)
+                };
+                create(ova, "ova2").await?;
+            }
+            Ok(())
+        };
+        let outcome = AssertUnwindSafe(steps()).catch_unwind().await;
+
+        println!("cleanup:");
+        let cleanup = async {
+            for vm in &made {
+                let s = p.get_vm(vm).await?.summary;
+                if s.power != PowerState::Off {
+                    wait(p, p.power(vm, PowerOp::Off).await?, "power off").await?;
+                }
+                let what = format!("delete {}", s.name);
+                wait(p, prov.delete_vm(vm).await?, &what).await?;
+            }
+            for iso in &isos {
+                prov.delete_iso(iso).await?;
+                println!("  deleted {}", iso.name);
+            }
+            let left = vms(p, &ours).await?;
+            let listed = prov.isos_at(&place.r#ref).await?;
+            let files: Vec<_> = listed
+                .iter()
+                .filter(|i| i.name.starts_with(&ours))
+                .collect();
+            let parts = partial(p, &store, &ours).await?;
+            match left.is_empty() && files.is_empty() && parts.is_empty() {
+                true => Ok(()),
+                false => Err(fail(format!("left behind: {left:?} {files:?} {parts:?}"))),
+            }
+        };
+        let cleanup = cleanup.await;
+        let _ = std::fs::remove_dir_all(&dir);
+        settle(outcome, cleanup)
+    })
+    .await;
+}

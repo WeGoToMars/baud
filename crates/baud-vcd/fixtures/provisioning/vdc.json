@@ -1,0 +1,233 @@
+{
+  "name": "Lab_Default",
+  "id": "urn:vcloud:vdc:aaaaaaaa-0000-4000-8000-000000000009",
+  "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009",
+  "status": 1,
+  "allocationModel": "AllocationVApp",
+  "link": [
+    {
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/action/uploadVAppTemplate",
+      "id": null,
+      "model": null,
+      "name": null,
+      "otherAttributes": {},
+      "rel": "add",
+      "type": "application/vnd.vmware.vcloud.uploadVAppTemplateParams+xml",
+      "vCloudExtension": []
+    },
+    {
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/action/uploadVAppTemplate",
+      "id": null,
+      "model": null,
+      "name": null,
+      "otherAttributes": {},
+      "rel": "add",
+      "type": "application/vnd.vmware.vcloud.uploadVAppTemplateParams+json",
+      "vCloudExtension": []
+    },
+    {
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/action/instantiateVAppTemplate",
+      "id": null,
+      "model": null,
+      "name": null,
+      "otherAttributes": {},
+      "rel": "add",
+      "type": "application/vnd.vmware.vcloud.instantiateVAppTemplateParams+xml",
+      "vCloudExtension": []
+    },
+    {
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/action/instantiateVAppTemplate",
+      "id": null,
+      "model": null,
+      "name": null,
+      "otherAttributes": {},
+      "rel": "add",
+      "type": "application/vnd.vmware.vcloud.instantiateVAppTemplateParams+json",
+      "vCloudExtension": []
+    },
+    {
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/action/composeVApp",
+      "id": null,
+      "model": null,
+      "name": null,
+      "otherAttributes": {},
+      "rel": "add",
+      "type": "application/vnd.vmware.vcloud.composeVAppParams+xml",
+      "vCloudExtension": []
+    },
+    {
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/action/composeVApp",
+      "id": null,
+      "model": null,
+      "name": null,
+      "otherAttributes": {},
+      "rel": "add",
+      "type": "application/vnd.vmware.vcloud.composeVAppParams+json",
+      "vCloudExtension": []
+    },
+    {
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/action/createVm",
+      "id": null,
+      "model": null,
+      "name": null,
+      "otherAttributes": {},
+      "rel": "add",
+      "type": "application/vnd.vmware.vcloud.CreateVmParams+xml",
+      "vCloudExtension": []
+    },
+    {
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/action/createVm",
+      "id": null,
+      "model": null,
+      "name": null,
+      "otherAttributes": {},
+      "rel": "add",
+      "type": "application/vnd.vmware.vcloud.CreateVmParams+json",
+      "vCloudExtension": []
+    },
+    {
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/computePolicies",
+      "id": null,
+      "model": null,
+      "name": null,
+      "otherAttributes": {},
+      "rel": "down",
+      "type": "application/vnd.vmware.vcloud.vdcComputePolicyReferences+xml",
+      "vCloudExtension": []
+    },
+    {
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/computePolicies",
+      "id": null,
+      "model": null,
+      "name": null,
+      "otherAttributes": {},
+      "rel": "down",
+      "type": "application/vnd.vmware.vcloud.vdcComputePolicyReferences+json",
+      "vCloudExtension": []
+    },
+    {
+      "href": "https://vcd.example/cloudapi/2.0.0/vdcs/urn:vcloud:vdc:aaaaaaaa-0000-4000-8000-000000000009/computePolicies",
+      "id": null,
+      "model": "VdcComputePolicies2",
+      "name": null,
+      "otherAttributes": {},
+      "rel": "down",
+      "type": "application/json",
+      "vCloudExtension": []
+    }
+  ],
+  "vdcStorageProfiles": {
+    "otherAttributes": {},
+    "vCloudExtension": [],
+    "vdcStorageProfile": [
+      {
+        "href": "https://vcd.example/api/vdcStorageProfile/aaaaaaaa-0000-4000-8000-000000000010",
+        "id": "urn:vcloud:vdcstorageProfile:aaaaaaaa-0000-4000-8000-000000000010",
+        "name": "Lab-Archive",
+        "otherAttributes": {},
+        "type": "application/vnd.vmware.vcloud.vdcStorageProfile+xml",
+        "vCloudExtension": []
+      },
+      {
+        "href": "https://vcd.example/api/vdcStorageProfile/aaaaaaaa-0000-4000-8000-000000000005",
+        "id": "urn:vcloud:vdcstorageProfile:aaaaaaaa-0000-4000-8000-000000000005",
+        "name": "Lab",
+        "otherAttributes": {},
+        "type": "application/vnd.vmware.vcloud.vdcStorageProfile+xml",
+        "vCloudExtension": []
+      }
+    ]
+  },
+  "availableNetworks": {
+    "network": [
+      {
+        "href": "https://vcd.example/api/network/aaaaaaaa-0000-4000-8000-000000000015",
+        "id": "urn:vcloud:network:aaaaaaaa-0000-4000-8000-000000000015",
+        "name": "Lab_02",
+        "otherAttributes": {},
+        "type": "application/vnd.vmware.vcloud.network+xml",
+        "vCloudExtension": []
+      },
+      {
+        "href": "https://vcd.example/api/network/aaaaaaaa-0000-4000-8000-000000000004",
+        "id": "urn:vcloud:network:aaaaaaaa-0000-4000-8000-000000000004",
+        "name": "Blue_Team",
+        "otherAttributes": {},
+        "type": "application/vnd.vmware.vcloud.network+xml",
+        "vCloudExtension": []
+      },
+      {
+        "href": "https://vcd.example/api/network/aaaaaaaa-0000-4000-8000-000000000016",
+        "id": "urn:vcloud:network:aaaaaaaa-0000-4000-8000-000000000016",
+        "name": "vCloud_Internet",
+        "otherAttributes": {},
+        "type": "application/vnd.vmware.vcloud.network+xml",
+        "vCloudExtension": []
+      }
+    ]
+  },
+  "capabilities": {
+    "supportedHardwareVersions": {
+      "supportedHardwareVersion": [
+        {
+          "_type": "SupportedHardwareVersionType",
+          "content": "vmx-19",
+          "default": null,
+          "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/hwv/vmx-19",
+          "name": "vmx-19",
+          "type": "application/vnd.vmware.vcloud.virtualHardwareVersion+xml"
+        },
+        {
+          "_type": "SupportedHardwareVersionType",
+          "content": "vmx-20",
+          "default": null,
+          "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/hwv/vmx-20",
+          "name": "vmx-20",
+          "type": "application/vnd.vmware.vcloud.virtualHardwareVersion+xml"
+        },
+        {
+          "_type": "SupportedHardwareVersionType",
+          "content": "vmx-21",
+          "default": true,
+          "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009/hwv/vmx-21",
+          "name": "vmx-21",
+          "type": "application/vnd.vmware.vcloud.virtualHardwareVersion+xml"
+        }
+      ]
+    }
+  },
+  "computeCapacity": {
+    "cpu": {
+      "allocated": 0,
+      "limit": 0,
+      "otherAttributes": {},
+      "reservationUsed": 71000,
+      "reserved": null,
+      "units": "MHz",
+      "used": 355000,
+      "vCloudExtension": []
+    },
+    "memory": {
+      "allocated": 0,
+      "limit": 524288,
+      "otherAttributes": {},
+      "reservationUsed": 59169,
+      "reserved": null,
+      "units": "MB",
+      "used": 295936,
+      "vCloudExtension": []
+    },
+    "otherAttributes": {},
+    "vCloudExtension": []
+  },
+  "defaultComputePolicy": {
+    "href": "https://vcd.example/cloudapi/2.0.0/vdcComputePolicies/urn:vcloud:vdcComputePolicy:aaaaaaaa-0000-4000-8000-000000000006",
+    "id": "urn:vcloud:vdcComputePolicy:aaaaaaaa-0000-4000-8000-000000000006",
+    "name": "Default",
+    "otherAttributes": {},
+    "type": "application/json",
+    "vCloudExtension": []
+  },
+  "maxComputePolicy": null,
+  "vmQuota": 0
+}

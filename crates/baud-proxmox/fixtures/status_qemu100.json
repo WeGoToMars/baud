@@ -1,0 +1,31 @@
+{
+ "data": {
+  "maxmem": 536870912,
+  "running-qemu": "8.1.5",
+  "cpu": 0,
+  "netout": 0,
+  "balloon": 536870912,
+  "name": "test-vm-noos",
+  "uptime": 1355,
+  "pid": 1954,
+  "ballooninfo": {
+   "actual": 536870912,
+   "max_mem": 536870912
+  },
+  "qmpstatus": "running",
+  "diskwrite": 0,
+  "diskread": 174592,
+  "netin": 38211763,
+  "maxdisk": 1073741824,
+  "mem": 22274212,
+  "vmid": 100,
+  "cpus": 1,
+  "status": "running",
+  "ha": {
+   "managed": 0
+  },
+  "running-machine": "pc-i440fx-8.1+pve0",
+  "tags": "vcloudy",
+  "disk": 0
+ }
+}

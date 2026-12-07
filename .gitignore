@@ -1,0 +1,5 @@
+target/
+tools/*/out/
+.DS_Store
+*.env
+credentials*.json

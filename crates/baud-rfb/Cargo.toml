@@ -1,0 +1,29 @@
+[package]
+name = "baud-rfb"
+description = "RFB (VNC) and VMware MKS console protocol client: a sans-IO core plus a WebSocket transport"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+baud-core.workspace = true
+baud-net.workspace = true
+des.workspace = true
+flate2.workspace = true
+futures.workspace = true
+png.workspace = true
+secrecy.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+zune-jpeg.workspace = true
+
+[dev-dependencies]
+baud-net = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["net", "io-util", "test-util"] }
+
+[lints]
+workspace = true

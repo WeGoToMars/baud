@@ -1,0 +1,44 @@
+{
+  "href": "https://vcd.example/api/catalogItem/aaaaaaaa-0000-4000-8000-000000000013",
+  "id": "urn:vcloud:catalogitem:aaaaaaaa-0000-4000-8000-000000000013",
+  "name": "debian-12.iso",
+  "type": "application/vnd.vmware.vcloud.catalogItem+json",
+  "entity": {
+    "href": "https://vcd.example/api/media/aaaaaaaa-0000-4000-8000-000000000007",
+    "id": "urn:vcloud:media:aaaaaaaa-0000-4000-8000-000000000007",
+    "name": "debian-12.iso",
+    "type": "application/vnd.vmware.vcloud.media+xml"
+  },
+  "link": [
+    {
+      "rel": "up",
+      "href": "https://vcd.example/api/catalog/aaaaaaaa-0000-4000-8000-000000000003",
+      "type": "application/vnd.vmware.vcloud.catalog+xml"
+    },
+    {
+      "rel": "up",
+      "href": "https://vcd.example/api/catalog/aaaaaaaa-0000-4000-8000-000000000003",
+      "type": "application/vnd.vmware.vcloud.catalog+json"
+    },
+    {
+      "rel": "down",
+      "href": "https://vcd.example/api/catalogItem/aaaaaaaa-0000-4000-8000-000000000013/metadata",
+      "type": "application/vnd.vmware.vcloud.metadata+xml"
+    },
+    {
+      "rel": "down",
+      "href": "https://vcd.example/api/catalogItem/aaaaaaaa-0000-4000-8000-000000000013/metadata",
+      "type": "application/vnd.vmware.vcloud.metadata+json"
+    },
+    {
+      "rel": "edit",
+      "href": "https://vcd.example/api/catalogItem/aaaaaaaa-0000-4000-8000-000000000013",
+      "type": "application/vnd.vmware.vcloud.catalogItem+xml"
+    },
+    {
+      "rel": "edit",
+      "href": "https://vcd.example/api/catalogItem/aaaaaaaa-0000-4000-8000-000000000013",
+      "type": "application/vnd.vmware.vcloud.catalogItem+json"
+    }
+  ]
+}

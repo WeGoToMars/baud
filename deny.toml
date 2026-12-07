@@ -1,0 +1,41 @@
+# `cargo deny check`: advisories, licences, bans and sources for what baud ships.
+
+[graph]
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+
+[advisories]
+# Unmaintained notices count for direct dependencies only (cargo-deny's default); set
+# `unmaintained = "all"` to see the ones under Rune.
+
+[licenses]
+# Only what the tree has. Copyleft (MPL included) is not allowed.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+deny = [
+    # Bundled Mozilla roots: every client trusts only what baud-net gives it.
+    { crate = "webpki-roots", reason = "TLS trust comes from baud-net" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = ["https://github.com/anomalyco/rune"]

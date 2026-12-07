@@ -1,0 +1,265 @@
+//! OVF descriptors from VMware, VirtualBox and OVF 2.0 exports; OVAs built here; the
+//! descriptor `single_disk` writes.
+#![allow(clippy::single_range_in_vec_init)] // byte ranges of test patterns, not arrays
+
+use baud_core::{Compression, Firmware};
+
+use super::*;
+use crate::tar::tests::build;
+
+const VMWARE: &str = include_str!("../../tests/fixtures/vmware.ovf");
+const VIRTUALBOX: &str = include_str!("../../tests/fixtures/virtualbox.ovf");
+
+#[test]
+fn reads_a_vmware_export() {
+    let p = parse(VMWARE).unwrap();
+    assert_eq!(
+        p.files
+            .iter()
+            .map(|f| (f.id.as_str(), f.href.as_str(), f.size))
+            .collect::<Vec<_>>(),
+        [
+            ("file1", "web-01-disk1.vmdk", Some(1024)),
+            ("file2", "web-01-disk2.vmdk", Some(2048)),
+            ("file3", "web-01-file1.nvram", Some(8684)),
+        ]
+    );
+    assert_eq!(
+        p.disks,
+        [
+            PackageDisk {
+                file_id: "file1".into(),
+                capacity_bytes: 16 << 30
+            },
+            PackageDisk {
+                file_id: "file2".into(),
+                capacity_bytes: 512 << 20
+            },
+        ]
+    );
+    assert_eq!(p.appliance.name.as_deref(), Some("web-01"));
+    assert_eq!(
+        p.appliance.vms,
+        [ApplianceVm {
+            name: "web-01".into(),
+            cpus: Some(2),
+            memory_mib: Some(4096),
+            nics: 1,
+            os: Some("ubuntu64Guest".into()),
+            firmware: Some(Firmware::Efi),
+        }]
+    );
+}
+
+#[test]
+fn reads_a_virtualbox_export() {
+    let p = parse(VIRTUALBOX).unwrap();
+    assert_eq!(p.files[0].size, None);
+    assert_eq!(p.disks[0].capacity_bytes, 20 << 30);
+    let vm = &p.appliance.vms[0];
+    assert_eq!(
+        (vm.name.as_str(), vm.cpus, vm.memory_mib, vm.nics),
+        ("debian", Some(1), Some(2048), 1)
+    );
+    assert_eq!(vm.os.as_deref(), Some("Debian_64"));
+    assert_eq!(vm.firmware, Some(Firmware::Efi));
+}
+
+#[test]
+fn reads_ovf_2_collections_and_units() {
+    let xml = r#"<?xml version="1.0"?>
+<ns0:Envelope xmlns:ns0="http://schemas.dmtf.org/ovf/envelope/2" xmlns:rasd="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_ResourceAllocationSettingData" xmlns:sasd="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_StorageAllocationSettingData" xmlns:epasd="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_EthernetPortAllocationSettingData">
+  <ns0:References><ns0:File ns0:id="f1" ns0:href="a.vmdk" ns0:compression="gzip"/></ns0:References>
+  <ns0:DiskSection>
+    <ns0:Disk ns0:diskId="d1" ns0:fileRef="f1" ns0:capacity="10" ns0:capacityAllocationUnits="byte * 10^9"/>
+    <ns0:Disk ns0:diskId="blank" ns0:capacity="1073741824"/>
+  </ns0:DiskSection>
+  <ns0:VirtualSystemCollection ns0:id="pair">
+    <ns0:Name>A &amp; B</ns0:Name>
+    <ns0:VirtualSystem ns0:id="a">
+      <ns0:VirtualHardwareSection>
+        <ns0:Item><rasd:ResourceType>3</rasd:ResourceType><rasd:VirtualQuantity>4</rasd:VirtualQuantity></ns0:Item>
+        <ns0:Item><rasd:AllocationUnits>byte*2^30</rasd:AllocationUnits><rasd:ResourceType>4</rasd:ResourceType><rasd:VirtualQuantity>8</rasd:VirtualQuantity></ns0:Item>
+        <ns0:StorageItem><sasd:HostResource>ovf:/disk/d1</sasd:HostResource><sasd:ResourceType>17</sasd:ResourceType></ns0:StorageItem>
+        <ns0:EthernetPortItem><epasd:ResourceType>10</epasd:ResourceType></ns0:EthernetPortItem>
+        <ns0:EthernetPortItem><epasd:ResourceType>10</epasd:ResourceType></ns0:EthernetPortItem>
+      </ns0:VirtualHardwareSection>
+    </ns0:VirtualSystem>
+    <ns0:VirtualSystem ns0:id="b"><ns0:Name>second</ns0:Name></ns0:VirtualSystem>
+  </ns0:VirtualSystemCollection>
+</ns0:Envelope>"#;
+    let p = parse(xml).unwrap();
+    assert_eq!(p.files[0].compression, Some(Compression::Gzip));
+    assert_eq!(p.disks[0].capacity_bytes, 10_000_000_000);
+    assert_eq!(p.disks[1].file_id, "");
+    assert_eq!(p.appliance.name.as_deref(), Some("A & B"));
+    let a = &p.appliance.vms[0];
+    assert_eq!(
+        (a.name.as_str(), a.cpus, a.memory_mib, a.nics),
+        ("a", Some(4), Some(8192), 2)
+    );
+    assert_eq!(p.appliance.vms[1].name, "second", "probe refuses a pair");
+}
+
+#[test]
+fn single_disk_writes_what_vmware_expects() {
+    let base = SingleDisk {
+        vm_name: "win",
+        cpus: 4,
+        memory_mib: 8192,
+        os_type: "windows2019srv_64Guest",
+        firmware: Firmware::Bios,
+        disk_href: "disk1.vmdk",
+        disk_file_bytes: 1234,
+        capacity_bytes: 40 << 30,
+        network: None,
+    };
+    let x = single_disk(&base);
+    assert!(x.contains(r#"ovf:capacity="40" ovf:capacityAllocationUnits="byte * 2^30""#));
+    assert!(x.contains(&format!(r#"ovf:format="{STREAM_OPTIMIZED_FORMAT}""#)));
+    assert!(x.contains("<rasd:ResourceSubType>lsilogicsas</rasd:ResourceSubType>"));
+    assert!(x.contains("<vssd:VirtualSystemType>vmx-13</vssd:VirtualSystemType>"));
+    assert!(x.contains(r#"vmw:value="bios""#));
+    assert!(!x.contains("NetworkSection") && !x.contains("<rasd:ResourceType>10<"));
+    let p = parse(&x).unwrap();
+    assert_eq!(p.files[0].size, Some(1234));
+    assert_eq!(p.appliance.vms[0].memory_mib, Some(8192));
+
+    let linux = single_disk(&SingleDisk {
+        os_type: "ubuntu64Guest",
+        network: Some("net"),
+        capacity_bytes: 1_000_000_000,
+        ..base
+    });
+    assert!(linux.contains("<rasd:ResourceSubType>lsilogic</rasd:ResourceSubType>"));
+    assert!(linux.contains("<rasd:ResourceSubType>VmxNet3</rasd:ResourceSubType>"));
+    assert!(linux.contains(r#"ovf:capacity="1000000000" ovf:capacityAllocationUnits="byte""#));
+    assert!(linux.contains(r#"<Network ovf:name="net">"#));
+}
+
+#[test]
+fn refuses_broken_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let no_ovf = dir.path().join("x.ova");
+    std::fs::write(&no_ovf, build(&[("disk.img", &[1; 600])])).unwrap();
+    assert!(
+        crate::probe(&no_ovf)
+            .unwrap_err()
+            .to_string()
+            .contains("without an OVF descriptor")
+    );
+    let missing = dir.path().join("y.ova");
+    std::fs::write(&missing, build(&[("y.ovf", VMWARE.as_bytes())])).unwrap();
+    assert!(
+        crate::probe(&missing)
+            .unwrap_err()
+            .to_string()
+            .contains("doesn't contain web-01-disk1.vmdk")
+    );
+    let chunked = VIRTUALBOX.replace(
+        r#"ovf:href="debian-disk001.vmdk""#,
+        r#"ovf:href="debian-disk001.vmdk" ovf:chunkSize="1000""#,
+    );
+    let ovf = dir.path().join("c.ovf");
+    std::fs::write(&ovf, chunked).unwrap();
+    std::fs::write(dir.path().join("debian-disk001.vmdk"), b"x").unwrap();
+    assert!(
+        crate::probe(&ovf)
+            .unwrap_err()
+            .to_string()
+            .contains("chunks")
+    );
+}
+
+/// An href names a file in the OVF's folder on every platform. On Windows `\x` and
+/// `C:x` aren't absolute, yet joining them leaves the folder.
+#[test]
+fn hrefs_stay_in_the_ovfs_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let ovf = dir.path().join("e.ovf");
+    for href in [
+        "../etc/passwd",
+        r"a\..\..\x.vmdk",
+        "/etc/passwd",
+        r"\Windows\win.ini",
+        r"C:Windows\win.ini",
+        "C:/x.vmdk",
+        "http://host/x.vmdk",
+    ] {
+        std::fs::write(&ovf, VIRTUALBOX.replace("debian-disk001.vmdk", href)).unwrap();
+        let e = crate::probe(&ovf).unwrap_err().to_string();
+        assert!(e.contains("OVF's folder"), "{href}: {e}");
+    }
+    // A leading `./` stays in the folder, as it does inside an OVA.
+    std::fs::write(dir.path().join("debian-disk001.vmdk"), b"x").unwrap();
+    std::fs::write(
+        &ovf,
+        VIRTUALBOX.replace("debian-disk001.vmdk", "./debian-disk001.vmdk"),
+    )
+    .unwrap();
+    crate::probe(&ovf).unwrap();
+}
+
+/// Nesting is limited to 64 levels, so building, walking or dropping the tree
+/// can't overflow the stack. 100,000 levels used to abort the app on the 2 MiB stack of the
+/// blocking threads where the engine probes.
+#[test]
+fn a_deeply_nested_descriptor_is_refused_not_a_crash() {
+    let nest = |depth: usize| format!("{}{}", "<a>".repeat(depth), "</a>".repeat(depth));
+    assert!(crate::xml::parse(&nest(64), MAX_DEPTH).is_ok());
+    assert!(crate::xml::parse(&nest(65), MAX_DEPTH).is_err_and(|e| e.contains("nested")));
+    let dir = tempfile::tempdir().unwrap();
+    let ovf = dir.path().join("deep.ovf");
+    let doc = format!(
+        "<?xml version=\"1.0\"?><Envelope xmlns=\"http://schemas.dmtf.org/ovf/envelope/1\">{}</Envelope>",
+        nest(100_000)
+    );
+    std::fs::write(&ovf, doc).unwrap();
+    let result = std::thread::Builder::new()
+        .stack_size(2 << 20) // tokio's default for blocking threads
+        .spawn(move || crate::probe(&ovf).map(|_| ()).map_err(|e| e.to_string()))
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(
+        result.as_ref().is_err_and(|e| e.contains("nested")),
+        "{result:?}"
+    );
+}
+
+/// A package disk over 62 TiB is refused, like a disk image's.
+#[test]
+fn package_disks_over_62_tib_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("debian-disk001.vmdk"), b"x").unwrap();
+    let ovf = dir.path().join("big.ovf");
+    let big = VIRTUALBOX.replace("21474836480", &(63u64 << 40).to_string());
+    std::fs::write(&ovf, big).unwrap();
+    let e = crate::probe(&ovf).unwrap_err().to_string();
+    assert!(e.contains("62 TiB"), "{e}");
+}
+
+/// A package with several VMs is refused when probed (only the first would
+/// be made), as an OVF and as an OVA. One VM inside a collection, as VCD exports a vApp, is
+/// fine.
+#[test]
+fn packages_with_several_vms_are_refused() {
+    let doc = |systems: &str| {
+        format!(
+            r#"<Envelope xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1"><VirtualSystemCollection ovf:id="pair">{systems}</VirtualSystemCollection></Envelope>"#
+        )
+    };
+    let two = doc(r#"<VirtualSystem ovf:id="a"/><VirtualSystem ovf:id="b"/>"#);
+    let dir = tempfile::tempdir().unwrap();
+    let ovf = dir.path().join("pair.ovf");
+    std::fs::write(&ovf, &two).unwrap();
+    let ova = dir.path().join("pair.ova");
+    std::fs::write(&ova, build(&[("pair.ovf", two.as_bytes())])).unwrap();
+    for path in [&ovf, &ova] {
+        let e = crate::probe(path).unwrap_err().to_string();
+        assert!(e.contains("describes 2 VMs"), "{e}");
+    }
+    std::fs::write(&ovf, doc(r#"<VirtualSystem ovf:id="a"/>"#)).unwrap();
+    let one = crate::probe(&ovf).unwrap();
+    assert_eq!(one.appliance.unwrap().name.as_deref(), Some("pair"));
+}

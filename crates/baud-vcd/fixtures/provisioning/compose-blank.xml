@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ComposeVAppParams xmlns="http://www.vmware.com/vcloud/v1.5" xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1" name="baud-test-blank" deploy="false" powerOn="false">
+  <Description>Created with baud</Description>
+  <InstantiationParams>
+    <NetworkConfigSection>
+      <ovf:Info>The VM's network</ovf:Info>
+      <NetworkConfig networkName="Blue_Team">
+        <Configuration>
+          <ParentNetwork href="https://vcd.example/api/network/aaaaaaaa-0000-4000-8000-000000000004"/>
+          <FenceMode>bridged</FenceMode>
+        </Configuration>
+      </NetworkConfig>
+    </NetworkConfigSection>
+  </InstantiationParams>
+  <CreateItem name="baud-test-blank">
+    <NetworkConnectionSection>
+      <ovf:Info>The VM's network adapters</ovf:Info>
+      <PrimaryNetworkConnectionIndex>0</PrimaryNetworkConnectionIndex>
+      <NetworkConnection network="Blue_Team">
+        <NetworkConnectionIndex>0</NetworkConnectionIndex>
+        <IsConnected>true</IsConnected>
+        <IpAddressAllocationMode>DHCP</IpAddressAllocationMode>
+        <NetworkAdapterType>VMXNET3</NetworkAdapterType>
+      </NetworkConnection>
+    </NetworkConnectionSection>
+    <VmSpecSection Modified="true">
+      <ovf:Info>Virtual hardware</ovf:Info>
+      <OsType>ubuntu64Guest</OsType>
+      <NumCpus>2</NumCpus>
+      <NumCoresPerSocket>1</NumCoresPerSocket>
+      <MemoryResourceMb>
+        <Configured>2048</Configured>
+      </MemoryResourceMb>
+      <MediaSection>
+        <MediaSettings>
+          <MediaType>ISO</MediaType>
+          <MediaState>DISCONNECTED</MediaState>
+          <UnitNumber>0</UnitNumber>
+          <BusNumber>1</BusNumber>
+          <AdapterType>1</AdapterType>
+        </MediaSettings>
+      </MediaSection>
+      <DiskSection>
+        <DiskSettings>
+          <SizeMb>16384</SizeMb>
+          <UnitNumber>0</UnitNumber>
+          <BusNumber>0</BusNumber>
+          <AdapterType>5</AdapterType>
+          <ThinProvisioned>true</ThinProvisioned>
+          <overrideVmDefault>false</overrideVmDefault>
+        </DiskSettings>
+      </DiskSection>
+      <HardwareVersion>vmx-21</HardwareVersion>
+    </VmSpecSection>
+    <StorageProfile href="https://vcd.example/api/vdcStorageProfile/aaaaaaaa-0000-4000-8000-000000000005"/>
+  </CreateItem>
+</ComposeVAppParams>

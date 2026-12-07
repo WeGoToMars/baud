@@ -1,0 +1,65 @@
+[package]
+name = "baud"
+description = "Native desktop manager for virtual machines on Cloud Director, Proxmox VE and vSphere"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[features]
+# Scenes (`--scene`, `--list-scenes`), `-- demo` and the fake console in a release build, with
+# Rune's agent tooling (`--snap`, `--tree`, ...). Debug builds always have them.
+tooling = ["rune/tooling"]
+
+[dependencies]
+# `mock` backs the scenes and `-- demo`. A plain release build compiles none of the code that
+# uses it, so none of the mock is linked.
+baud-core = { workspace = true, features = ["mock"] }
+baud-engine.workspace = true
+futures = { workspace = true, features = ["executor"] }
+rune.workspace = true
+rune-kit.workspace = true
+baud-vcd.workspace = true
+baud-proxmox.workspace = true
+baud-vsphere.workspace = true
+baud-console.workspace = true
+baud-net.workspace = true
+# Turns SIGTERM / Ctrl-C into a normal close, so sessions still log out.
+tokio = { workspace = true, features = ["signal", "net"] }
+tokio-tungstenite.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+url.workspace = true
+# Screenshots: encoded as PNG off the UI thread. Agents' screenshots are scaled with `image`,
+# which Rune already builds, and sent as base64.
+png.workspace = true
+image = { version = "0.25", default-features = false }
+base64.workspace = true
+tempfile = "3"
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display", "serde"] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+# The agent server (`mcp.rs`): MCP over Streamable HTTP on 127.0.0.1, served by plain hyper
+# (HTTP/1.1 only: hyper-util's `server-auto` would add HTTP/2 and h2 for loopback clients that
+# never use it).
+rmcp = { version = "3.12", default-features = false, features = ["server", "macros", "schemars", "transport-streamable-http-server", "base64"] }
+hyper = { workspace = true, features = ["server"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+http-body-util = "0.1"
+schemars = "1"
+serde_json.workspace = true
+# The bearer token's comparison, in constant time.
+subtle = "2.6"
+# The bearer token: random from the OS (encoded with `base64`, above).
+ring.workspace = true
+tokio-util = "0.7"
+
+[dev-dependencies]
+baud-image.workspace = true
+baud-net = { workspace = true, features = ["testing"] }
+# The agent server's loopback tests talk to it as a client would.
+rmcp = { version = "3.12", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }
+
+[lints]
+workspace = true

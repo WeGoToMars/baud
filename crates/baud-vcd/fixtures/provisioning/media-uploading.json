@@ -1,0 +1,60 @@
+{
+  "href": "https://vcd.example/api/media/aaaaaaaa-0000-4000-8000-000000000007",
+  "id": "urn:vcloud:media:aaaaaaaa-0000-4000-8000-000000000007",
+  "name": "debian-12.iso",
+  "type": "application/vnd.vmware.vcloud.media+json",
+  "status": 0,
+  "imageType": "iso",
+  "size": 2048,
+  "owner": {
+    "user": {
+      "href": "https://vcd.example/api/admin/user/11111111-2222-4333-8444-555555555555",
+      "name": "student",
+      "type": "application/vnd.vmware.admin.user+xml"
+    }
+  },
+  "files": {
+    "file": [
+      {
+        "name": "file",
+        "size": 2048,
+        "bytesTransferred": 0,
+        "checksum": null,
+        "link": [
+          {
+            "rel": "upload:default",
+            "href": "https://vcd.example/transfer/00000000-0000-4000-8000-000000000000/file"
+          }
+        ]
+      }
+    ]
+  },
+  "tasks": {
+    "task": [
+      {
+        "href": "https://vcd.example/api/task/aaaaaaaa-0000-4000-8000-000000000008",
+        "status": "running",
+        "operationName": "vdcUploadMedia",
+        "progress": 1,
+        "link": [
+          {
+            "rel": "task:cancel",
+            "href": "https://vcd.example/api/task/aaaaaaaa-0000-4000-8000-000000000008/action/cancel"
+          }
+        ]
+      }
+    ]
+  },
+  "link": [
+    {
+      "rel": "up",
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009",
+      "type": "application/vnd.vmware.vcloud.vdc+xml"
+    },
+    {
+      "rel": "up",
+      "href": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009",
+      "type": "application/vnd.vmware.vcloud.vdc+json"
+    }
+  ]
+}

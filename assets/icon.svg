@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Flat copy of assets/baud.icon (the macOS app icon) for the README and other non-Apple uses. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f1f22"/>
+      <stop offset="1" stop-color="#050506"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0.25" x2="0" y2="0.8" gradientUnits="objectBoundingBox">
+      <stop offset="0" stop-color="#ffd978"/>
+      <stop offset="1" stop-color="#e09626"/>
+    </linearGradient>
+    <filter id="bloom" x="-50%" y="-80%" width="200%" height="260%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="3.5" result="a"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="9" result="b"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="18" result="c"/>
+      <feMerge><feMergeNode in="c"/><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="a"/></feMerge>
+    </filter>
+    <clipPath id="tile"><rect width="128" height="128" rx="28"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="128" height="128" fill="url(#bg)"/>
+    <path d="M16 0V128M32 0V128M48 0V128M80 0V128M96 0V128M112 0V128M0 16H128M0 32H128M0 48H128M0 80H128M0 96H128M0 112H128" stroke="#fff" stroke-opacity=".05"/>
+    <path d="M64 0V128M0 64H128" stroke="#fff" stroke-opacity=".1"/>
+    <path d="M23.5 81.6H41.1V46.4H62.2V81.6H76.3V46.4H104.5" fill="none" stroke="#ffa523" stroke-width="9.7" stroke-linecap="round" stroke-linejoin="round" opacity=".7" filter="url(#bloom)"/>
+  </g>
+  <path d="M23.5 81.6H41.1V46.4H62.2V81.6H76.3V46.4H104.5" fill="none" stroke="url(#gold)" stroke-width="9.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

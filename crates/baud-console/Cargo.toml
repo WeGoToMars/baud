@@ -1,0 +1,20 @@
+[package]
+name = "baud-console"
+description = "The VM console view for baud: an RFB/MKS session drawn through Rune's Pixels"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+baud-core.workspace = true
+baud-rfb.workspace = true
+rune.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

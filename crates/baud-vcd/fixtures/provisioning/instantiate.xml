@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<InstantiateVAppTemplateParams xmlns="http://www.vmware.com/vcloud/v1.5" xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1" name="baud-test-disk" deploy="false" powerOn="false">
+  <Description>Created with baud</Description>
+  <InstantiationParams>
+    <NetworkConfigSection>
+      <ovf:Info>The VM's network</ovf:Info>
+      <NetworkConfig networkName="Blue_Team">
+        <Configuration>
+          <ParentNetwork href="https://vcd.example/api/network/aaaaaaaa-0000-4000-8000-000000000004"/>
+          <FenceMode>bridged</FenceMode>
+        </Configuration>
+      </NetworkConfig>
+    </NetworkConfigSection>
+  </InstantiationParams>
+  <Source href="https://vcd.example/api/vAppTemplate/vappTemplate-11111111-2222-4333-8444-555555555555"/>
+  <SourcedItem>
+    <Source href="https://vcd.example/api/vAppTemplate/vm-66666666-7777-4888-9999-000000000000"/>
+    <VmGeneralParams>
+      <Name>baud-test-disk</Name>
+    </VmGeneralParams>
+    <InstantiationParams>
+      <NetworkConnectionSection>
+        <ovf:Info>The VM's network adapters</ovf:Info>
+        <PrimaryNetworkConnectionIndex>0</PrimaryNetworkConnectionIndex>
+        <NetworkConnection network="Blue_Team">
+          <NetworkConnectionIndex>0</NetworkConnectionIndex>
+          <IsConnected>true</IsConnected>
+          <IpAddressAllocationMode>DHCP</IpAddressAllocationMode>
+          <NetworkAdapterType>VMXNET3</NetworkAdapterType>
+        </NetworkConnection>
+        <NetworkConnection network="none">
+          <NetworkConnectionIndex>1</NetworkConnectionIndex>
+          <IsConnected>false</IsConnected>
+          <IpAddressAllocationMode>NONE</IpAddressAllocationMode>
+          <NetworkAdapterType>E1000</NetworkAdapterType>
+        </NetworkConnection>
+      </NetworkConnectionSection>
+    </InstantiationParams>
+  </SourcedItem>
+  <AllEULAsAccepted>true</AllEULAsAccepted>
+</InstantiateVAppTemplateParams>

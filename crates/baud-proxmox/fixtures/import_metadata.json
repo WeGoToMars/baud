@@ -1,0 +1,1 @@
+{"data":{"create-args":{"boot":"order=scsi0","cores":"2","memory":"384","name":"baud-test-probe-ova","ostype":"other"},"disks":{"scsi0":{"size":33554432,"volid":"local:import/baud-test-probe.ova/baud-test-probe-ova-disk1.vmdk"}},"net":{"net0":{"model":"vmxnet3"}},"source":"import/baud-test-probe.ova","type":"vm","warnings":[{"type":"ova-needs-extracting"}]}}

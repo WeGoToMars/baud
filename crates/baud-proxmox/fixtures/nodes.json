@@ -1,0 +1,1 @@
+{"data":[{"ssl_fingerprint":"01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF","type":"node","id":"node/pve-test","maxdisk":27228344320,"node":"pve-test","level":"","uptime":20665,"status":"online","maxmem":8329961472,"mem":1295360000,"cpu":0.0183714001986097,"maxcpu":4,"disk":2697576448}]}

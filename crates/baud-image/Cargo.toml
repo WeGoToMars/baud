@@ -1,0 +1,25 @@
+[package]
+name = "baud-image"
+description = "Local VM images for baud: format detection, conversion to stream-optimized VMDK (reading through imago), OVF/OVA, and streaming upload bodies"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+tracing.workspace = true
+baud-core.workspace = true
+bytes = "1"
+flate2.workspace = true
+http-body = "1"
+imago.workspace = true
+quick-xml.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["fs", "io-util"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "fs", "io-util", "test-util"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,338 @@
+//! The console element: the framebuffer scaled to fit, plus pointer and key capture.
+//!
+//! The frame loop does no I/O and no decoding: the connection's tokio task copies what changed
+//! into the session's `Pixels`, and handlers here only queue input onto a channel.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use baud_rfb::{InputEvent, InputPolicy, buttons, key_for_code};
+use rune::{
+    Color, Drag, El, Phase, PhysicalInput, PointerButton, SurfaceFit, SurfacePlace, Tx, WheelEvent,
+    col, el, text,
+};
+
+use crate::session::{ConsoleMonitor, ConsoleSession, ConsoleStatus};
+
+/// Wheel travel, in points, that counts as one click for a point-precise wheel (a trackpad).
+/// A notched mouse wheel is counted in notches instead: points per notch differ by platform.
+const WHEEL_NOTCH: f32 = 40.0;
+
+/// Builds the console element for one [`ConsoleSession`]. Each key, pointer button and wheel
+/// notch pressed in it counts as the owner's ([`ConsoleSession::owner_input`]); a hover doesn't.
+///
+/// ```no_run
+/// # use baud_console::{ConsoleSession, ConsoleView};
+/// # use rune::{Cx, El};
+/// # struct App { console: ConsoleSession }
+/// fn view(s: &App, _: &mut Cx<App>) -> El {
+///     ConsoleView::new(&s.console).key("console").build::<App>()
+/// }
+/// ```
+pub struct ConsoleView {
+    session: ConsoleSession,
+    key: String,
+    fit_guest: bool,
+    all_keys: bool,
+}
+
+impl ConsoleView {
+    pub fn new(session: &ConsoleSession) -> ConsoleView {
+        ConsoleView {
+            session: session.clone(),
+            key: "console".into(),
+            fit_guest: false,
+            all_keys: false,
+        }
+    }
+
+    /// The element key (scope it if the app shows several consoles).
+    pub fn key(mut self, key: impl Into<String>) -> ConsoleView {
+        self.key = key.into();
+        self
+    }
+
+    /// Keep the guest's resolution matched to this element's size, one guest pixel per point
+    /// ([`ConsoleSession::fit_guest`]). Off by default; turning it off leaves the guest as it is.
+    /// Needs [`InputPolicy::Full`].
+    pub fn fit_guest(mut self, on: bool) -> ConsoleView {
+        self.fit_guest = on;
+        self
+    }
+
+    /// Send the guest every key the window gets, even one the window or a menu would act on if
+    /// nobody took it (⌘W, ⌘M, Alt+F4, Alt+Space's window menu). Off by default: those keys stay
+    /// with the window, as everywhere on the desktop.
+    pub fn all_keys(mut self, on: bool) -> ConsoleView {
+        self.all_keys = on;
+        self
+    }
+
+    /// The element. `S` is the app's state type (Rune routes physical keys through it).
+    pub fn build<S: 'static>(self) -> El {
+        let s = self.session;
+        let key = self.key.clone();
+        let (mut e, live) = screen(self.key, &s.status(), s.frames(), s.pixels());
+        if s.input_policy() == InputPolicy::ViewOnly {
+            return e;
+        }
+        // Keys only reach the guest while the screen has focus, and a key with nowhere to go is
+        // dropped. So a console that appears takes focus, once its screen can (after "Connecting…").
+        e = e.on_mount(move |_: &mut S, tx: &mut Tx| tx.focus_when_shown(key.clone(), false));
+        s.fit_guest(self.fit_guest);
+        // Also while "Connecting…": same element, same size, so the first request can go out as
+        // soon as the server allows it.
+        let fit = s.clone();
+        e = e.on_layout_any(move |[_, _, w, h], tx: &mut Tx| {
+            fit.set_view_size(w, h);
+            tx.live_only();
+        });
+        if !live {
+            return e;
+        }
+
+        let hover = s.clone();
+        e = e.on_pointer_move_any(move |p, tx| {
+            let point = guest_point(hover.size(), [p.x, p.y], [p.w, p.h], tx.scale(), false);
+            if let Some((x, y)) = point {
+                let (_, held) = hover.pointer();
+                hover.input(InputEvent::Pointer {
+                    x,
+                    y,
+                    buttons: held,
+                });
+            }
+            tx.live_only();
+        });
+
+        let drag = s.clone();
+        e = e
+            .pointer_buttons([PointerButton::Secondary, PointerButton::Middle])
+            .on_drag_any(move |d: &mut Drag, tx: &mut Tx| {
+                let bit = match tx.button() {
+                    PointerButton::Primary => buttons::LEFT,
+                    PointerButton::Secondary => buttons::RIGHT,
+                    PointerButton::Middle => buttons::MIDDLE,
+                    _ => 0,
+                };
+                let (_, held) = drag.pointer();
+                let held = match d.phase {
+                    Phase::Down => {
+                        drag.note_owner_input();
+                        held | bit
+                    }
+                    Phase::Move => held | bit,
+                    Phase::Up => held & !bit,
+                };
+                let point = guest_point(drag.size(), [d.x, d.y], [d.w, d.h], tx.scale(), true);
+                if let Some((x, y)) = point {
+                    drag.input(InputEvent::Pointer {
+                        x,
+                        y,
+                        buttons: held,
+                    });
+                }
+                tx.live_only();
+            });
+
+        let wheel = s.clone();
+        let travel = Rc::new(Cell::new((0.0f32, 0.0f32)));
+        e = e.on_wheel_any(move |w: WheelEvent, tx: &mut Tx| {
+            // Wheel events carry no element size, so scroll where the pointer last was.
+            let Some((x, y)) = wheel.pointer().0 else {
+                return false;
+            };
+            // Vertical is the delta before Rune turns Shift+wheel horizontal: the guest has
+            // Shift held already and turns it itself. A mouse wheel counts in notches.
+            let (v, h) = travel.get();
+            let mut axes = [
+                (
+                    v + w
+                        .ticks
+                        .unwrap_or_else(|| w.unrouted_dy.unwrap_or(w.dy) / WHEEL_NOTCH),
+                    buttons::WHEEL_UP,
+                    buttons::WHEEL_DOWN,
+                ),
+                (
+                    h + if w.unrouted_dy.is_some() {
+                        0.0
+                    } else {
+                        w.dx / WHEEL_NOTCH
+                    },
+                    buttons::WHEEL_LEFT,
+                    buttons::WHEEL_RIGHT,
+                ),
+            ];
+            let (_, held) = wheel.pointer();
+            for (n, positive, negative) in &mut axes {
+                while n.abs() >= 1.0 {
+                    let b = if *n > 0.0 { *positive } else { *negative };
+                    *n -= 1.0f32.copysign(*n);
+                    wheel.note_owner_input();
+                    wheel.input(InputEvent::Pointer {
+                        x,
+                        y,
+                        buttons: held | b,
+                    });
+                    wheel.input(InputEvent::Pointer {
+                        x,
+                        y,
+                        buttons: held,
+                    });
+                }
+            }
+            travel.set((axes[0].0, axes[1].0));
+            tx.live_only();
+            true
+        });
+
+        let (keys, all) = (s.clone(), self.all_keys);
+        e.focusable(true)
+            .on_physical_input(move |_: &mut S, ev: &PhysicalInput, tx| {
+                physical(&keys, all, ev, tx)
+            })
+    }
+}
+
+/// A session's screen that can't send input: the guest's screen scaled to fit, with no
+/// pointer, wheel or key handlers. Built from a [`ConsoleMonitor`], which has no way to send.
+///
+/// ```no_run
+/// # use baud_console::{ConsoleSession, MonitorView};
+/// # fn demo(session: &ConsoleSession) {
+/// MonitorView::new(&session.monitor()).key("pip").build()
+/// # ;
+/// # }
+/// ```
+pub struct MonitorView {
+    monitor: ConsoleMonitor,
+    key: String,
+}
+
+impl MonitorView {
+    pub fn new(monitor: &ConsoleMonitor) -> MonitorView {
+        MonitorView {
+            monitor: monitor.clone(),
+            key: "console".into(),
+        }
+    }
+
+    pub fn key(mut self, key: impl Into<String>) -> MonitorView {
+        self.key = key.into();
+        self
+    }
+
+    pub fn build(self) -> El {
+        let m = self.monitor;
+        screen(self.key, &m.status(), m.frames(), m.pixels()).0
+    }
+}
+
+/// The framebuffer scaled to fit (`true`), or a line saying why there's nothing to show yet.
+fn screen(key: String, status: &ConsoleStatus, frames: u64, pixels: &rune::Pixels) -> (El, bool) {
+    let msg = match status {
+        ConsoleStatus::Connected { .. } if frames > 0 => {
+            let e = el()
+                .key(key)
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .fill(Color::BLACK)
+                .pixels_fit(pixels, SurfaceFit::Fit);
+            return (e, true);
+        }
+        ConsoleStatus::Connected { .. } | ConsoleStatus::Connecting => "Connecting…".to_string(),
+        ConsoleStatus::Disconnected(r) => format!("Console disconnected\n{r}"),
+    };
+    let e = col()
+        .key(key)
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .center()
+        .justify_center()
+        .fill(Color::BLACK)
+        .child(text(msg).color(Color::WHITE.alpha(0.7)));
+    (e, false)
+}
+
+/// Forwards a physical key; returns whether the console took it. Attached only with full input.
+/// Unless `all`, a key the window or a menu would act on if nobody took it stays with them, as
+/// everywhere on the desktop: ⌘W and ⌘M on a Mac (or what System Settings maps Close and
+/// Minimize to), Alt+F4 on Windows, and Alt+Space's window menu on Windows and Linux.
+fn physical(s: &ConsoleSession, all: bool, ev: &PhysicalInput, tx: &Tx) -> bool {
+    match ev {
+        // The window's menu, or the window going away, takes the keyboard, so the releases of
+        // keys held with this one (Alt of Alt+Space) may never come back here: the guest lets
+        // go of them now instead of keeping them stuck down.
+        PhysicalInput::Key { .. } if !all && tx.key_fallback().is_some() => {
+            s.input(InputEvent::ReleaseKeys);
+            false
+        }
+        PhysicalInput::Key { key, pressed, .. } => {
+            match rune::dom_code(*key).and_then(key_for_code) {
+                Some(k) => {
+                    if *pressed {
+                        s.note_owner_input();
+                    }
+                    s.input(InputEvent::Key(k.input(*pressed)));
+                    true
+                }
+                None => false,
+            }
+        }
+        PhysicalInput::FocusLost => {
+            s.input(InputEvent::ReleaseKeys);
+            false
+        }
+        PhysicalInput::Modifiers(_) => false,
+    }
+}
+
+/// The guest pixel under `point` in an element `element` points big, where `El::pixels_fit`
+/// letterboxes a guest screen of `size` at `scale` device pixels per point. A point in the
+/// letterbox gives `None` unless `clamp` (a drag that wanders off keeps tracking the edge).
+fn guest_point(
+    size: Option<(u16, u16)>,
+    point: [f32; 2],
+    element: [f32; 2],
+    scale: f32,
+    clamp: bool,
+) -> Option<(u16, u16)> {
+    let (w, h) = size?;
+    let (fit, place, image) = (SurfaceFit::Fit, SurfacePlace::CENTRED, (w.into(), h.into()));
+    let [x, y] = if clamp {
+        fit.source_point_clamped_scaled(place, element, image, point, scale)
+    } else {
+        fit.source_point_scaled(place, element, image, point, scale)
+    }?;
+    // The right and bottom edges come back as `w` and `h`: they're in the last pixel.
+    let px = |v: f32, n: u16| (v as u16).min(n - 1);
+    Some((px(x, w), px(y, h)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::guest_point;
+
+    #[test]
+    fn letterboxed_mapping() {
+        // 1280x800 in a 640x600 element: image 640x400, 100 pt bars top and bottom; the same
+        // in points on a 2x display.
+        let at = |x, y, scale, clamp| {
+            guest_point(Some((1280, 800)), [x, y], [640.0, 600.0], scale, clamp)
+        };
+        for scale in [1.0, 2.0] {
+            assert_eq!(at(0.0, 100.0, scale, false), Some((0, 0)));
+            assert_eq!(at(320.0, 300.0, scale, false), Some((640, 400)));
+            assert_eq!(at(639.9, 499.9, scale, false), Some((1279, 799)));
+            assert_eq!(
+                at(640.0, 500.0, scale, false),
+                Some((1279, 799)),
+                "the far edge"
+            );
+            assert_eq!(at(320.0, 50.0, scale, false), None, "top bar");
+            assert_eq!(at(320.0, 50.0, scale, true), Some((640, 0)));
+        }
+    }
+}

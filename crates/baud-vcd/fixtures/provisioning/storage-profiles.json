@@ -1,0 +1,26 @@
+{
+  "record": [
+    {
+      "_type": "QueryResultOrgVdcStorageProfileRecordType",
+      "href": "https://vcd.example/api/vdcStorageProfile/aaaaaaaa-0000-4000-8000-000000000010",
+      "name": "Lab-Archive",
+      "vdc": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009",
+      "vdcName": "Lab_Default",
+      "isDefaultStorageProfile": false,
+      "isEnabled": true,
+      "storageLimitMB": 0,
+      "storageUsedMB": 9911425
+    },
+    {
+      "_type": "QueryResultOrgVdcStorageProfileRecordType",
+      "href": "https://vcd.example/api/vdcStorageProfile/aaaaaaaa-0000-4000-8000-000000000005",
+      "name": "Lab",
+      "vdc": "https://vcd.example/api/vdc/aaaaaaaa-0000-4000-8000-000000000009",
+      "vdcName": "Lab_Default",
+      "isDefaultStorageProfile": true,
+      "isEnabled": true,
+      "storageLimitMB": 0,
+      "storageUsedMB": 98096222
+    }
+  ]
+}

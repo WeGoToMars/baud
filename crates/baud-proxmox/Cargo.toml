@@ -1,0 +1,40 @@
+[package]
+name = "baud-proxmox"
+description = "Proxmox VE provider for baud (PVE 8.x, /api2/json)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+tracing.workspace = true
+async-trait.workspace = true
+baud-core.workspace = true
+baud-image.workspace = true
+baud-net.workspace = true
+futures.workspace = true
+hyper.workspace = true
+reqwest.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[features]
+# Live checks against a Proxmox VE lab (`src/lab.rs`): ignored tests.
+lab = ["baud-core/lab"]
+
+[dev-dependencies]
+baud-core = { workspace = true, features = ["mock"] }
+baud-net = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util"] }
+
+# A distinct name: example binaries share `target/debug/examples/`, and baud-vcd has a `smoke` too.
+[[example]]
+name = "pve-smoke"
+path = "examples/smoke.rs"
+
+[lints]
+workspace = true

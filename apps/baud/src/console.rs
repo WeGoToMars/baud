@@ -1,0 +1,365 @@
+//! Consoles: asks the engine for a ticket, connects on the engine's runtime (never the UI
+//! thread) and shows the guest's screen in the main pane, a pop-out window or a
+//! picture-in-picture window (`console_window`). The ticket in the endpoint is a secret: it goes
+//! straight from the provider into the connection and is never shown or logged.
+//!
+//! One console per machine, in exactly one place; moving it between places keeps its
+//! connection.
+
+mod capture;
+mod menu;
+pub mod record;
+mod screen;
+mod toolbar;
+mod typing;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use baud_console::{ConsoleSession, ConsoleStats, ConsoleStatus, InputPolicy};
+use baud_core::{ConnectionId, Error, ObjectRef, Provider};
+use baud_engine::Seen;
+use rune::Tx;
+
+use crate::console_window::{self, Mode};
+use crate::{Modal, Popup, State};
+
+pub use capture::{CaptureUi, create_file, note_toast, png, poll as poll_clipboard};
+pub use record::{CustomSize, RecordUi};
+pub use screen::{pane, pane_at};
+pub use toolbar::{POP_OUT, TO_MAIN, toolbar};
+pub use typing::{TypeText, open_type_text, type_text_dialog};
+
+pub struct Console {
+    pub vm: ObjectRef,
+    pub name: String,
+    pub link: Link,
+    /// What the status bar shows, sampled at most once a second.
+    pub readout: Readout,
+    /// The user hid the "no mouse in this guest" hint.
+    pub mouse_hint_hidden: bool,
+    /// The size the user hid the "didn't grow to fit" hint for.
+    pub fit_hint_hidden: Option<(u16, u16)>,
+    /// What the last screenshot or recording came to, shown in the console's window.
+    pub note: Option<capture::Note>,
+    /// The recording on its way, if it records. Dropping it stops it.
+    pub recording: Option<crate::ffmpeg::Recorder>,
+    /// The view options' "Send all keys to the machine": even keys this window acts on go to the
+    /// guest. Off for a new console and never saved; it moves with the console between windows.
+    pub all_keys: bool,
+    /// Whether an agent opened it, and its agent's batch while one runs (`mcp::console`).
+    pub agent: crate::mcp::console::Agent,
+}
+
+/// Where a console's connection is.
+pub enum Link {
+    /// Waiting for the ticket asked for as this attempt: the reply finds its console wherever
+    /// it moved since, and a reply for an older one is dropped.
+    Requesting(rune::machine::Attempt),
+    /// The ticket request failed, and why.
+    Failed(String),
+    Open(ConsoleSession),
+}
+
+/// The status bar's numbers: the session's totals at the last two samples, about a second
+/// apart. They change once a second, not with every rebuild, and each rate is the average
+/// between the two.
+#[derive(Default)]
+pub struct Readout {
+    last: Option<ConsoleStats>,
+    before: Option<ConsoleStats>,
+}
+
+/// How often the status bar's numbers change.
+const READOUT_EVERY: Duration = Duration::from_secs(1);
+
+impl Readout {
+    /// Takes a sample of the session's `stats` if the last is a second old, or there's none yet.
+    /// Says whether it did, and how long until the next is due.
+    fn sample(&mut self, stats: ConsoleStats) -> (bool, Duration) {
+        let at = |s: &ConsoleStats| s.connected_for.unwrap_or_default();
+        let age = self
+            .last
+            .as_ref()
+            .map_or(READOUT_EVERY, |l| at(&stats).saturating_sub(at(l)));
+        // A little early still counts: a wake's second isn't exact.
+        if age < READOUT_EVERY.mul_f64(0.9) {
+            return (false, READOUT_EVERY - age);
+        }
+        self.before = self.last.replace(stats);
+        (true, READOUT_EVERY)
+    }
+
+    /// Per second between the last two samples, of the total `of` picks.
+    fn rate(&self, of: fn(&ConsoleStats) -> u64) -> Option<f64> {
+        let (now, then) = (self.last.as_ref()?, self.before.as_ref()?);
+        let secs = now.connected_for?.saturating_sub(then.connected_for?);
+        Some(of(now).saturating_sub(of(then)) as f64 / secs.as_secs_f64())
+    }
+}
+
+/// A menu of a console's toolbar ([`Popup::ConsoleMenu`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolMenu {
+    /// Ctrl+Alt+Del's other chords.
+    Keys,
+    Capture,
+    View,
+}
+
+/// Where a console is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Main,
+    /// A pop-out or picture-in-picture window (`console_window`).
+    Slot(usize),
+}
+
+impl Console {
+    /// A console for `vm` that has yet to ask for its ticket ([`reconnect`]).
+    pub fn new(vm: ObjectRef, name: String) -> Console {
+        Console {
+            vm,
+            name,
+            link: Link::Requesting(Default::default()),
+            readout: Readout::default(),
+            mouse_hint_hidden: false,
+            fit_hint_hidden: None,
+            note: None,
+            recording: None,
+            all_keys: false,
+            agent: Default::default(),
+        }
+    }
+
+    /// A console already connected, for headless scenes and tests.
+    #[cfg(any(test, debug_assertions, feature = "tooling"))]
+    pub fn preview(vm: ObjectRef, name: String, session: ConsoleSession) -> Console {
+        let mut c = Console {
+            link: Link::Open(session),
+            ..Console::new(vm, name)
+        };
+        c.sample();
+        c
+    }
+
+    pub fn session(&self) -> Option<&ConsoleSession> {
+        match &self.link {
+            Link::Open(session) => Some(session),
+            _ => None,
+        }
+    }
+
+    /// Updates the status bar's numbers, if a second has passed and the console is connected.
+    /// Says whether it did, and how long until it next may.
+    fn sample(&mut self) -> (bool, Duration) {
+        match &self.link {
+            Link::Open(session) if matches!(session.status(), ConsoleStatus::Connected { .. }) => {
+                self.readout.sample(session.stats())
+            }
+            _ => (false, READOUT_EVERY),
+        }
+    }
+
+    /// Connected, or connecting with a ticket: its session hasn't dropped.
+    pub fn live(&self) -> bool {
+        self.session()
+            .is_some_and(|s| !matches!(s.status(), ConsoleStatus::Disconnected(_)))
+    }
+
+    fn connected(&self) -> bool {
+        self.session()
+            .is_some_and(|s| matches!(s.status(), ConsoleStatus::Connected { .. }))
+    }
+
+    /// Ends the connection (logging the console out); the console stays to say so.
+    pub fn end(self) {
+        if let Link::Open(session) = self.link {
+            session.close();
+        }
+    }
+}
+
+/// Where the console for `vm` is, if one is open.
+pub fn find(s: &State, vm: &ObjectRef) -> Option<Place> {
+    if s.ui.console.as_ref().is_some_and(|c| &c.vm == vm) {
+        return Some(Place::Main);
+    }
+    console_window::find(s, vm).map(Place::Slot)
+}
+
+pub fn at(s: &State, place: Place) -> Option<&Console> {
+    match place {
+        Place::Main => s.ui.console.as_ref(),
+        Place::Slot(i) => console_window::console(s, i),
+    }
+}
+
+fn at_mut(s: &mut State, place: Place) -> Option<&mut Console> {
+    match place {
+        Place::Main => s.ui.console.as_mut(),
+        Place::Slot(i) => console_window::console_mut(s, i),
+    }
+}
+
+/// Every open console, wherever it is.
+pub fn all(s: &State) -> impl Iterator<Item = (Place, &Console)> {
+    let main = s.ui.console.iter().map(|c| (Place::Main, c));
+    main.chain(console_window::consoles(s).map(|(i, c)| (Place::Slot(i), c)))
+}
+
+/// Shows the console for `vm`: brings its window to the front if it's in one, else opens it in
+/// the main pane (closing another machine's console there).
+pub fn open(s: &mut State, vm: ObjectRef, name: String) {
+    match find(s, &vm) {
+        Some(Place::Slot(i)) => console_window::focus(&s.ui.console_windows, i),
+        Some(Place::Main)
+            if s.ui
+                .console
+                .as_ref()
+                .is_some_and(|c| c.live() || matches!(c.link, Link::Requesting(_))) => {}
+        Some(Place::Main) => reconnect(s, Place::Main, Seen::default()),
+        None => {
+            close(s);
+            s.ui.console = Some(Console::new(vm, name));
+            reconnect(s, Place::Main, Seen::default());
+        }
+    }
+}
+
+/// Asks for a fresh ticket and connects the console at `place`, which stays where it is. The
+/// ticket is asked for only while the VM is still the machine `seen` names
+/// (`Engine::ask_about`): an agent's grant for one machine doesn't reach another made since
+/// under its id. The owner's own clicks pass `Seen::default()`: they see what they open.
+pub fn reconnect(s: &mut State, place: Place, seen: Seen) {
+    let attempt = s.ui.seq.next();
+    let Some(c) = at_mut(s, place) else { return };
+    // A recording ends with its connection: a new one doesn't carry on with it.
+    c.recording = None;
+    // Dropping the old session closes its connection.
+    if let Link::Open(old) = std::mem::replace(&mut c.link, Link::Requesting(attempt)) {
+        old.close();
+    }
+    let vm = c.vm.clone();
+    let about = vm.clone();
+    let (Some(engine), Some(post)) = (&s.engine, s.post.clone()) else {
+        return;
+    };
+    let rt = engine.runtime_handle();
+    let ticket = |p: Arc<dyn Provider>| async move {
+        let no = Error::Unsupported { what: "consoles" };
+        p.consoles().ok_or(no)?.open(&vm).await
+    };
+    engine.ask_about(about, seen, ticket, move |result| {
+        let opened = result.map(|endpoint| {
+            // The user's own console: keyboard and mouse go to the guest.
+            let session = ConsoleSession::connect_on(&rt, endpoint, InputPolicy::Full);
+            // Status, size and LED changes rebuild the view; frames reach the screen without it.
+            let p = post.clone();
+            session.on_change(move || p(Box::new(|_| {})));
+            session
+        });
+        post(Box::new(move |s: &mut State| {
+            let asked = |c: &Console| matches!(c.link, Link::Requesting(a) if a == attempt);
+            let place = all(s).find(|(_, c)| asked(c)).map(|(p, _)| p);
+            match (place.and_then(|p| at_mut(s, p)), opened) {
+                (Some(c), Ok(session)) => {
+                    c.link = Link::Open(session);
+                    c.readout = Readout::default();
+                }
+                (Some(c), Err(why)) => c.link = Link::Failed(why),
+                // The console was closed while its ticket was on the way.
+                (None, Ok(session)) => session.close(),
+                (None, Err(_)) => {}
+            }
+        }));
+    });
+}
+
+/// Closes the main pane's console.
+pub fn close(s: &mut State) {
+    leaving(s, Place::Main);
+    if let Some(c) = s.ui.console.take() {
+        c.end();
+    }
+}
+
+/// Closes the menu and dialog that belong to the console at `place`: it's closing or moving.
+pub fn leaving(s: &mut State, place: Place) {
+    if matches!(s.ui.popup, Popup::ConsoleMenu(p, _) if p == place) {
+        s.ui.popup = Popup::None;
+    }
+    if matches!(&s.ui.modal, Modal::TypeText(t) if t.place == place) {
+        s.ui.modal = Modal::None;
+    }
+}
+
+/// Closes the console at `place`, and its window if it has one.
+pub fn close_at(s: &mut State, place: Place) {
+    match place {
+        Place::Main => close(s),
+        Place::Slot(i) => console_window::close(s, i),
+    }
+}
+
+/// Closes every console and console window (the main window is closing).
+pub fn close_all(s: &mut State) {
+    close(s);
+    for i in 0..console_window::SLOTS {
+        console_window::close(s, i);
+    }
+}
+
+/// Closes the consoles of one connection's machines (it's being removed).
+pub fn close_connection(s: &mut State, conn: ConnectionId) {
+    let places: Vec<Place> = all(s)
+        .filter(|(_, c)| c.vm.conn == conn)
+        .map(|(p, _)| p)
+        .collect();
+    for p in places {
+        close_at(s, p);
+    }
+}
+
+/// Turns fitting the guest's resolution to the console on or off, for every console. Off leaves
+/// each guest at the resolution it has.
+pub fn toggle_fit(s: &mut State) {
+    s.ui.console_fit = !s.ui.console_fit;
+}
+
+/// Shows or hides the status bar under the console.
+pub fn toggle_stats(s: &mut State) {
+    s.ui.console_stats = !s.ui.console_stats;
+}
+
+/// From `poll`: samples the status bars' numbers once a second while one shows them live. The
+/// view only draws the samples, so it doesn't change in between. True when one changed.
+pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let shown = s.ui.console_stats;
+    let slots = s.ui.console_windows.slots.iter_mut().flatten();
+    let popped = slots
+        .filter(|f| f.mode == Mode::PopOut)
+        .map(|f| &mut f.console);
+    let (mut next, mut changed) = (None::<Duration>, false);
+    for c in
+        s.ui.console
+            .iter_mut()
+            .chain(popped)
+            .filter(|c| shown && c.live())
+    {
+        let (took, left) = c.sample();
+        changed |= took;
+        next = Some(next.map_or(left, |n| n.min(left)));
+    }
+    // When the next sample is due, not a second after this frame: after a burst of frames
+    // that would hold back a sample due just after it by up to a second.
+    crate::wake(tx, crate::Wake::Stats, next);
+    changed
+}
+
+/// Closes the "Type text" dialog. Dropping its `TextEdit` wipes what was in it.
+pub fn close_type_text(s: &mut State) {
+    if let Modal::TypeText(_) = s.ui.modal {
+        s.ui.modal = Modal::None;
+    }
+}

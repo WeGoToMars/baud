@@ -1,0 +1,8 @@
+{
+  "href": "https://vcd.example/api/catalogItem/aaaaaaaa-0000-4000-8000-000000000014",
+  "name": "debian-12-upload-20261203050721",
+  "entity": {
+    "href": "https://vcd.example/api/vAppTemplate/vappTemplate-aaaaaaaa-0000-4000-8000-000000000011",
+    "name": "debian-12-upload-20261203050721"
+  }
+}

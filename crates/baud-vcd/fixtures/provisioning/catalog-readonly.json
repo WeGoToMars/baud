@@ -1,0 +1,48 @@
+{
+  "name": "Shared",
+  "id": "urn:vcloud:catalog:aaaaaaaa-0000-4000-8000-000000000001",
+  "href": "https://vcd.example/api/catalog/aaaaaaaa-0000-4000-8000-000000000001",
+  "type": "application/vnd.vmware.vcloud.catalog+json",
+  "link": [
+    {
+      "rel": "up",
+      "href": "https://vcd.example/api/org/aaaaaaaa-0000-4000-8000-000000000002",
+      "type": "application/vnd.vmware.vcloud.org+xml"
+    },
+    {
+      "rel": "up",
+      "href": "https://vcd.example/api/org/aaaaaaaa-0000-4000-8000-000000000002",
+      "type": "application/vnd.vmware.vcloud.org+json"
+    },
+    {
+      "rel": "down",
+      "href": "https://vcd.example/api/catalog/aaaaaaaa-0000-4000-8000-000000000001/metadata",
+      "type": "application/vnd.vmware.vcloud.metadata+xml"
+    },
+    {
+      "rel": "down",
+      "href": "https://vcd.example/api/catalog/aaaaaaaa-0000-4000-8000-000000000001/metadata",
+      "type": "application/vnd.vmware.vcloud.metadata+json"
+    },
+    {
+      "rel": "self",
+      "href": "https://vcd.example/api/catalog/aaaaaaaa-0000-4000-8000-000000000001",
+      "type": "application/vnd.vmware.vcloud.catalog+xml"
+    },
+    {
+      "rel": "self",
+      "href": "https://vcd.example/api/catalog/aaaaaaaa-0000-4000-8000-000000000001",
+      "type": "application/vnd.vmware.vcloud.catalog+json"
+    },
+    {
+      "rel": "down",
+      "href": "https://vcd.example/api/catalog/aaaaaaaa-0000-4000-8000-000000000001/controlAccess/",
+      "type": "application/vnd.vmware.vcloud.controlAccess+xml"
+    },
+    {
+      "rel": "down",
+      "href": "https://vcd.example/api/catalog/aaaaaaaa-0000-4000-8000-000000000001/controlAccess/",
+      "type": "application/vnd.vmware.vcloud.controlAccess+json"
+    }
+  ]
+}

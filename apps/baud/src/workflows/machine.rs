@@ -1,0 +1,264 @@
+use baud_core::{Boot, Hardware, IpMode, Networking, PowerState, Provider, Snapshots};
+use futures::executor::block_on;
+use rune::{Ime, Key, KeyEvent, Mods};
+
+use super::select_vm;
+use crate::testing::{Rt, demo, states};
+
+const TALL: (f32, f32) = (1240.0, 1800.0);
+
+#[test]
+fn edits_a_machines_boot_delay_and_cpus() {
+    let (mut rt, provider) = demo(TALL);
+    let pve = baud_core::ObjectRef::new(
+        provider.info().conn,
+        baud_core::ObjectKind::Vm,
+        "vm-pve-test",
+    );
+    provider.panic_on(baud_core::mock::Call::AllowedActions, Some(&pve));
+    let vm = select_vm(&mut rt, &*provider, "pve-test");
+    rt.wait_for("Retry after the failed permissions read", |ui| {
+        ui.find("permissions-retry").is_some()
+    });
+    rt.click("permissions-retry");
+    rt.wait_for("the recovered permissions", |ui| {
+        ui.find("permissions-failed").is_none() && ui.find("power/On").is_some()
+    });
+    rt.wait_for("the boot summary", |ui| ui.find("boot-summary").is_some());
+    rt.click("edit-boot");
+    rt.wait_for("the boot delay control", |ui| {
+        ui.find("boot-delay").is_some()
+    });
+    for _ in 0..2 {
+        rt.click("boot-delay/stepper/increment");
+    }
+    rt.click("boot-submit");
+    rt.wait_for("the boot dialog to close", |ui| {
+        ui.find("boot-submit").is_none()
+    });
+    assert_eq!(
+        block_on(Boot::get(&*provider, &vm)).unwrap().delay_ms,
+        Some(2000)
+    );
+
+    rt.click("edit-hardware");
+    rt.wait_for("the CPU control", |ui| ui.find("hw-cpus").is_some());
+    rt.click("hw-cpus/stepper/increment");
+    let original = block_on(provider.list_vms(false))
+        .unwrap()
+        .into_iter()
+        .find(|candidate| candidate.r#ref == vm)
+        .unwrap();
+    let mut running = original.clone();
+    running.power = PowerState::On;
+    provider.set_vm(running.clone());
+
+    let late = provider.hold(baud_core::mock::Call::HardwareApply, Some(&vm));
+    rt.click("hw-submit");
+    late.wait_entered();
+    rt.click("hw-cancel");
+    assert!(rt.find("hw-submit").is_none());
+    late.open();
+    // The headline alone is the toast's title; the reason goes on the line under it.
+    rt.wait_for("the late refusal to appear in a notice", |ui| {
+        ui.elements()
+            .iter()
+            .any(|el| !el.exiting && el.text.as_deref() == Some("Edit hardware of pve-test failed"))
+    });
+
+    let restore = || {
+        let mut stopped = original.clone();
+        stopped.fetched_at = std::time::SystemTime::now();
+        provider.put_vm(stopped);
+    };
+    restore();
+    rt.wait_for("the stopped VM's controls", |ui| {
+        ui.find("power/On").is_some()
+    });
+    rt.click("edit-hardware");
+    rt.wait_for("the reopened CPU control", |ui| {
+        ui.find("hw-cpus").is_some()
+    });
+    rt.click("hw-cpus/stepper/increment");
+    provider.set_vm(running);
+    rt.click("hw-submit");
+    rt.wait_for("the provider's refusal in the editor", |ui| {
+        ui.find("hw-failure").is_some()
+    });
+    assert_eq!(block_on(Hardware::get(&*provider, &vm)).unwrap().cpus, 4);
+
+    restore();
+    rt.wait_for("the CPU edit to be available again", |ui| {
+        ui.find("hw-submit").is_some() && !states(ui, "hw-submit").iter().any(|s| s == "disabled")
+    });
+    rt.click("hw-submit");
+    rt.wait_for("the hardware dialog to close", |ui| {
+        ui.find("hw-submit").is_none()
+    });
+    assert_eq!(block_on(Hardware::get(&*provider, &vm)).unwrap().cpus, 5);
+}
+
+#[test]
+fn rejects_an_invalid_address_then_updates_the_selected_adapter() {
+    let (mut rt, provider) = demo(TALL);
+    let vm = select_vm(&mut rt, &*provider, "pfsense-edge");
+    rt.wait_for("the network adapters", |ui| ui.find("nic-edit/2").is_some());
+    let adapters = || block_on(Networking::nics(&*provider, &vm)).unwrap().nics;
+    let original = adapters();
+
+    rt.click("nic-edit/2");
+    rt.wait_for("the network picker", |ui| {
+        ui.find("nic-network-trigger").is_some()
+    });
+    rt.click("nic-network-trigger");
+    rt.click("nic-network-option-Lessons");
+    rt.click("nic-mode/segment2");
+    rt.click("nic-ip");
+    rt.ime(Ime::Commit("10.1.1.300".into()));
+    rt.frame(0.0);
+    assert!(states(&rt, "nic-submit").iter().any(|s| s == "disabled"));
+    assert_eq!(adapters(), original);
+
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    });
+    rt.ime(Ime::Commit("fe80::1".into()));
+    rt.click("nic-submit");
+    rt.wait_for("the manual address to save", |ui| {
+        ui.find("nic-submit").is_none()
+    });
+    let manual = adapters().into_iter().find(|nic| nic.id == "2").unwrap();
+    assert_eq!(
+        (manual.ip_mode, manual.ip.as_deref()),
+        (Some(IpMode::Manual), Some("fe80::1"))
+    );
+    rt.click("nic-edit/2");
+    rt.wait_for("the adapter to reopen", |ui| {
+        ui.find("nic-mode/segment0").is_some()
+    });
+    rt.click("nic-mode/segment0");
+    rt.click("nic-submit");
+    rt.wait_for("the NIC editor to close", |ui| {
+        ui.find("nic-submit").is_none()
+    });
+    let changed = adapters();
+    assert_eq!(&changed[..2], &original[..2]);
+    let edited = changed.iter().find(|n| n.id == "2").unwrap();
+    assert_eq!(
+        (edited.network.as_deref(), edited.ip_mode, edited.connected),
+        (Some("Lessons"), Some(IpMode::Dhcp), true)
+    );
+
+    rt.click("nic-edit/1");
+    rt.click("nic-remove");
+    rt.wait_for("the remove confirmation", |ui| {
+        ui.find("nic-remove-ok").is_some()
+    });
+    assert_eq!(adapters(), changed);
+    rt.click("nic-remove-ok");
+    rt.wait_for("the removed adapter to disappear", |ui| {
+        ui.find("nic-edit/1").is_none()
+    });
+    assert!(adapters().iter().all(|n| n.id != "1"));
+
+    rt.click("nic-add");
+    rt.wait_for("the add-adapter network picker", |ui| {
+        ui.find("nic-network-trigger").is_some()
+    });
+    rt.click("nic-network-trigger");
+    rt.click("nic-network-option-lab-isolated");
+    rt.click("nic-submit");
+    rt.wait_for("the add-adapter dialog to close", |ui| {
+        ui.find("nic-submit").is_none()
+    });
+    let added = adapters();
+    assert_eq!(added.len(), original.len());
+    let new = added
+        .iter()
+        .find(|n| !original.iter().any(|old| old.id == n.id))
+        .expect("a newly added adapter");
+    assert_eq!(new.network.as_deref(), Some("lab-isolated"));
+}
+
+#[test]
+fn takes_reverts_and_deletes_a_named_snapshot() {
+    let (mut rt, provider) = demo(TALL);
+    let vm = select_vm(&mut rt, &*provider, "agentbox");
+    let snapshots = || block_on(Snapshots::list(&*provider, &vm)).unwrap();
+    let before = snapshots();
+    let old = before
+        .iter()
+        .find(|s| s.includes_memory == Some(false))
+        .unwrap();
+    rt.wait_for("snapshot actions", |ui| ui.find("snapshot-take").is_some());
+    rt.click("snapshot-take");
+    rt.click("snapshot-name");
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    });
+    rt.ime(Ime::Commit("Before patch".into()));
+    rt.click("snapshot-submit");
+    rt.wait_for("the named snapshot", |ui| {
+        ui.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Before patch"))
+    });
+    let made = snapshots()
+        .into_iter()
+        .find(|s| s.name == "Before patch")
+        .unwrap();
+    assert!(made.is_current);
+
+    menu(&mut rt, old);
+    rt.click("snapshot-revert");
+    let power = || {
+        block_on(provider.list_vms(false))
+            .unwrap()
+            .into_iter()
+            .find(|r| r.r#ref == vm)
+            .unwrap()
+            .power
+    };
+    assert_eq!(power(), PowerState::On, "reverting waits for confirmation");
+    rt.click("snapshot-confirm-ok");
+    rt.wait_for("the guest to be powered off", |_| {
+        power() == PowerState::Off
+    });
+    assert!(
+        snapshots()
+            .iter()
+            .any(|s| s.r#ref == old.r#ref && s.is_current)
+    );
+
+    menu(&mut rt, &made);
+    rt.click("snapshot-delete");
+    assert!(snapshots().iter().any(|s| s.r#ref == made.r#ref));
+    rt.click("snapshot-confirm-ok");
+    rt.wait_for("the snapshot to disappear", |ui| {
+        ui.find(&format!("snapshot/{}", made.r#ref.id)).is_none()
+    });
+    assert_eq!(snapshots().len(), before.len());
+    assert!(snapshots().iter().all(|s| s.r#ref != made.r#ref));
+}
+
+fn menu(rt: &mut Rt, snapshot: &baud_core::Snapshot) {
+    let row = format!("snapshot/{}", snapshot.r#ref.id);
+    let (x, y) = rt.find(&row).expect("the snapshot row");
+    rt.pointer_move(x, y);
+    rt.frame(0.0);
+    let label = format!("Actions for {}", snapshot.name);
+    let trigger = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "button" && e.label.as_deref() == Some(&label))
+        .expect("the snapshot actions button");
+    rt.click(&trigger.path);
+}

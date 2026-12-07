@@ -1,0 +1,1 @@
+{"data":[{"iface":"vmbr0","bridge_ports":"ens192","priority":4,"method6":"manual","families":["inet"],"autostart":1,"bridge_fd":"0","method":"dhcp","bridge_stp":"off","type":"bridge","active":1,"options":["hwaddress 00:50:56:01:06:4d"]}]}

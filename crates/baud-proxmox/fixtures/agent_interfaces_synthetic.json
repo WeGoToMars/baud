@@ -1,0 +1,14 @@
+{
+ "data": {
+  "result": [
+   {"name": "lo", "hardware-address": "00:00:00:00:00:00", "ip-addresses": [
+     {"ip-address-type": "ipv4", "ip-address": "127.0.0.1", "prefix": 8},
+     {"ip-address-type": "ipv6", "ip-address": "::1", "prefix": 128}]},
+   {"name": "eth0", "hardware-address": "bc:24:11:d2:5e:5c", "ip-addresses": [
+     {"ip-address-type": "ipv4", "ip-address": "192.0.2.10", "prefix": 24},
+     {"ip-address-type": "ipv6", "ip-address": "2001:db8::10", "prefix": 64},
+     {"ip-address-type": "ipv6", "ip-address": "fe80::be24:11ff:fed2:5e5c", "prefix": 64}]},
+   {"name": "docker0", "hardware-address": "02:42:ac:11:00:01"}
+  ]
+ }
+}
