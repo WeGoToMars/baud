@@ -140,11 +140,14 @@ impl Default for Mcp {
         let redraw: Arc<OnceLock<AppHandle<State>>> = Arc::default();
         let app = redraw.clone();
         let again = move || _ = app.get().map(|app| app.update(|_, _| {}));
+        // A new ask also flashes the main window while baud is in the background.
+        let app = redraw.clone();
+        let asked = move || _ = app.get().map(|app| app.update(crate::attention::on_asks));
         Self {
             settings: Default::default(),
             feed: None,
             running: None,
-            asks: Arc::new(Asks::new(asks::WAIT, again.clone())),
+            asks: Arc::new(Asks::new(asks::WAIT, asked)),
             calls: Arc::new(Calls::new(again)),
             redraw,
             token: None,

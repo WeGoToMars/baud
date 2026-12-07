@@ -113,9 +113,13 @@ pub fn menu_item() -> MenuItem<State> {
 pub fn spec() -> SharedWindowSpec<State> {
     SharedWindowSpec::new(KEY, "Agents", (860.0, 600.0), view)
         .min_size((620.0, 420.0))
-        .on_focus(|s: &mut State, focused, _| s.mcp.window.focused = focused)
+        .on_focus(|s: &mut State, focused, tx: &mut Tx| {
+            s.mcp.window.focused = focused;
+            crate::attention::on_focus(s, KEY, focused, tx);
+        })
         .poll(|s: &mut State, now, tx| calls::poll(s, now, tx) | setup::poll(s, now, tx))
         .on_close(|s: &mut State, _| {
+            crate::attention::on_close(s, KEY);
             let w = &mut s.mcp.window;
             w.handle = None;
             w.focused = false;

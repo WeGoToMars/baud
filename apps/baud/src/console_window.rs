@@ -316,6 +316,7 @@ fn pip_spec(
     let options = options.macos(mac).windows(|w| w.skip_taskbar(true));
     let spec = SharedWindowSpec::new(format!("console-pip-{i}"), name, size, pip_view)
         .configured_options(options)
+        .on_focus(pip_focus)
         .on_close(on_close)
         // Where a PiP window last went, for the next one, however this one closes.
         .on_placement(|s: &mut State, p, _| {
@@ -332,6 +333,9 @@ fn pip_spec(
 /// A console window closed by the user (a pop-out's close button or ⌘W) closes its console. One
 /// closed because its console moved shows no slot any more, and does nothing.
 fn on_close(s: &mut State, tx: &mut Tx) {
+    if let Some(key) = tx.window_key() {
+        crate::attention::on_close(s, key);
+    }
     let Some((i, _)) = shown(s, tx.window_key()) else {
         return;
     };
@@ -358,9 +362,17 @@ fn popout_poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
 }
 
 /// Keys typed in a pop-out go to the guest: focus its screen whenever the window comes forward.
-fn popout_focus(_: &mut State, focused: bool, tx: &mut Tx) {
+fn popout_focus(s: &mut State, focused: bool, tx: &mut Tx) {
+    pip_focus(s, focused, tx);
     if focused {
         tx.focus("console", false);
+    }
+}
+
+/// A console window in front holds off the main window's flash (`attention.rs`).
+fn pip_focus(s: &mut State, focused: bool, tx: &mut Tx) {
+    if let Some(key) = tx.window_key().map(str::to_owned) {
+        crate::attention::on_focus(s, &key, focused, tx);
     }
 }
 

@@ -10,6 +10,7 @@
 mod about;
 mod activity;
 mod agents;
+mod attention;
 mod boot;
 mod config;
 mod connect_form;
@@ -117,6 +118,8 @@ pub struct Ui {
     pub console_fit: bool,
     /// Consoles in pop-out and picture-in-picture windows.
     pub console_windows: console_window::ConsoleWindows,
+    /// Flashing the main window when work ends or an agent asks (`attention.rs`).
+    pub attention: attention::Attention,
     /// The "Type text" dialog's delay between keys, in milliseconds, as last used.
     pub type_delay_ms: u32,
     /// The screenshot settings, and a screenshot on its way to the clipboard.
@@ -290,6 +293,7 @@ impl Default for Ui {
             console_stats: true,
             console_fit: true,
             console_windows: Default::default(),
+            attention: Default::default(),
             type_delay_ms: baud_console::TYPE_INTERVAL.as_millis() as u32,
             capture: Default::default(),
             iso_uploads: Default::default(),
@@ -344,6 +348,7 @@ impl State {
         let inventory_changed = !Arc::ptr_eq(&self.app.inventory, &app.inventory);
         favorites::on_snapshot(self, &app);
         agents::on_snapshot(self, &app);
+        attention::on_snapshot(self, &app);
         self.app = app;
         self.ui.now = SystemTime::now();
         if inventory_changed {
@@ -623,6 +628,7 @@ fn app(
         )
     });
     let on_change = app.handle();
+    let windows = app.handle();
     // rune-kit's SplitView draws a 48 point title band; with the toolbar inside the framed
     // pane (8 points down) the traffic lights centre on it at y = 8 + 17.
     app.chrome(Chrome {
@@ -660,7 +666,11 @@ fn app(
         s
     })
     // The guest thumbnail stops refreshing while the window is in the background.
-    .on_focus(guest::on_focus)
+    .on_focus(|s: &mut State, focused, tx: &mut Tx| {
+        guest::on_focus(s, focused, tx);
+        attention::on_focus(s, attention::MAIN, focused, tx);
+    })
+    .on_window(attention::on_window(windows))
     // In the app menu on macOS; Windows has no menu bar here and Linux no native menu.
     .menu_item(agents::menu_item())
     .menu_item(logging::open_folder_item())
