@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use baud_console::untypable;
+use baud_core::tuning::TYPE_DELAY_MOST_MS;
 use rune::{El, TextEdit, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, NumberField, NumberFieldState, TextArea};
 
@@ -19,9 +20,6 @@ pub struct TypeText {
     pub failure: Option<String>,
 }
 
-/// The longest delay between keys the dialog offers, in milliseconds.
-const MAX_TYPE_DELAY_MS: u32 = 200;
-
 impl TypeText {
     /// The delay typed, if it's a whole number of milliseconds in range.
     fn delay(&self) -> Option<Duration> {
@@ -29,7 +27,7 @@ impl TypeText {
             return None;
         }
         let ms = self.delay.as_i64()?;
-        (0..=MAX_TYPE_DELAY_MS as i64)
+        (0..=TYPE_DELAY_MOST_MS as i64)
             .contains(&ms)
             .then(|| Duration::from_millis(ms as u64))
     }
@@ -132,7 +130,7 @@ pub fn type_text_dialog(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) {
     let delay = NumberField::new(&t.delay)
         .label("Delay between keys")
         .integer()
-        .range(0.0..=f64::from(MAX_TYPE_DELAY_MS))
+        .range(0.0..=f64::from(TYPE_DELAY_MOST_MS))
         .step(5.0)
         .allow_empty(false)
         .suffix("ms")
@@ -156,7 +154,7 @@ pub fn type_text_dialog(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) {
         .child(delay);
     if every.is_none() {
         speed = speed.child(
-            text(format!("0 to {MAX_TYPE_DELAY_MS} ms"))
+            text(format!("0 to {TYPE_DELAY_MOST_MS} ms"))
                 .key("type-text-range")
                 .font(k.ty.small)
                 .color(k.c.danger.fg),

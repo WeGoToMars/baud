@@ -2,6 +2,7 @@
 
 use std::time::SystemTime;
 
+use baud_core::tuning::SERVER_TASK_LIMIT;
 use baud_core::{
     Error, Firmware, HardwareChange, ImageClass, IsoImage, LocalImage, Media, NewVm, ObjectKind,
     ObjectRef, Phase, Progress, Result, VmSource, clean_name,
@@ -11,7 +12,7 @@ use baud_image::{Outgoing, Package, Staging};
 use serde_json::{Value, json};
 
 use super::bodies::{BlankVm, NewItem, SourcedVm, compose_xml, instantiate_xml, nics};
-use super::{Job, NAME_MAX, Placement, TASK_LIMIT, list};
+use super::{Job, NAME_MAX, Placement, list};
 use crate::facet::text;
 use crate::model::TaskJson;
 use crate::{VcdProvider, convert, ctx};
@@ -222,7 +223,7 @@ impl VcdProvider {
                 drive.ok_or_else(|| Error::Protocol("the new VM has no CD drive".into()))?;
             let inserted = Media::insert(self, &vm, &drive, iso).await?.info;
             let step = Some((progress, Phase::Creating));
-            self.inner.wait(inserted, TASK_LIMIT, step).await?;
+            self.inner.wait(inserted, SERVER_TASK_LIMIT, step).await?;
         }
         Ok(vm_href)
     }

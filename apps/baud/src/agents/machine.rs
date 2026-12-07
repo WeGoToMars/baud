@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::CONSOLE_GRANT;
 use baud_core::{ObjectRef, PowerOp};
 use baud_engine::{AppState, VmRow};
 use rune::{El, col, row, text};
@@ -15,7 +16,7 @@ use rune_kit::{
 use super::permissions::{Shown, rule_at};
 use crate::State;
 use crate::mcp::permit::{act_label, source_label};
-use crate::mcp::policy::{CONSOLE_GRANT, Key, Machine, Policy, Scope, Value};
+use crate::mcp::policy::{Key, Machine, Policy, Scope, Value};
 use crate::view::{Section, facts};
 
 /// The Agents section of `r`'s inspector, while the agent server is on.

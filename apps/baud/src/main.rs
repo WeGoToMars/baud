@@ -59,7 +59,7 @@ pub use ui::{Confirm, Exit, Modal, Popup, Ui};
 
 use baud_core::tuning::{
     ABOUT_STALE, GUEST_STATUS_STALE, HISTORY_STALE, MINUTE_TICK, NETWORK_STALE, PERMISSIONS_FRESH,
-    SNAPSHOTS_FRESH,
+    QUIT_CLEANUP, RECORDING_QUIT_WAIT, SNAPSHOTS_FRESH,
 };
 
 /// Hands a change to the UI thread. The window and the tests wire it to `AppHandle::update`; a
@@ -461,13 +461,6 @@ fn app(
     .on_quit_cleanup(QUIT_CLEANUP, quit_cleanup)
 }
 
-/// How long a quit waits for [`sign_out`] before Rune ends the process anyway: the sum of its
-/// own bounds. Recordings get 3 s ([`console::record::QUIT_WAIT`]); cancelled uploads and new
-/// VMs get 60 s to remove what they made, then each logout 5 s, in the engine's
-/// `shutdown` (which also lets sign-ins finish for 5 s meanwhile, and the runtime 1 s). A hung
-/// server or keychain can't hold the quit longer.
-const QUIT_CLEANUP: Duration = Duration::from_secs(75);
-
 /// A logout or shutdown signs out here, before the OS ends the session: Rune skips
 /// [`quit_cleanup`] then, and a process that is still waiting is cut off. Every other quit
 /// signs out in the cleanup, with the windows hidden.
@@ -496,7 +489,7 @@ fn sign_out(s: &mut State) -> impl FnOnce() + Send + use<> {
     let recordings = console::record::stop_all(s);
     let engine = s.engine.take();
     move || {
-        ffmpeg::wait(recordings, console::record::QUIT_WAIT);
+        ffmpeg::wait(recordings, RECORDING_QUIT_WAIT);
         if let Some(engine) = engine {
             engine.shutdown();
         }

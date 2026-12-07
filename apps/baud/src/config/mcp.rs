@@ -31,6 +31,7 @@
 
 use std::path::{Path, PathBuf};
 
+use baud_core::tuning::PORT;
 use baud_core::{ConnectionId, ObjectKind, ObjectRef};
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
@@ -38,9 +39,6 @@ use toml_edit::{DocumentMut, Item, Table, TableLike, Value as Toml, value};
 
 use super::write;
 use crate::mcp::policy::{Key, Mode, Policy, Rule, Scope, Value};
-
-/// The default port: "BAUD" on a phone keypad.
-pub const PORT: u16 = 2283;
 
 /// The `[mcp]` settings, their defaults where the file has none.
 #[derive(Clone, Debug, PartialEq, Eq)]

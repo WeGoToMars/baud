@@ -19,6 +19,7 @@ use std::io::{BufWriter, Write};
 use std::ops::Range;
 use std::path::Path;
 
+use baud_core::tuning::IO_CHUNK;
 use baud_core::{ImageClass, ImageKind, LocalImage, Phase, Progress, Result, VmdkVariant};
 
 use crate::Meter;
@@ -154,7 +155,7 @@ fn write_stream(disk: &mut Disk, out: &Path, progress: &Progress) -> Result<u64>
     let meter = Meter::new(progress.clone(), Phase::Converting, Some(total));
     let file = File::create(out).map_err(|e| crate::io(out, e))?;
     let mut w = Out {
-        w: BufWriter::with_capacity(1 << 20, file),
+        w: BufWriter::with_capacity(IO_CHUNK, file),
         sector: 0,
     };
     w.write(&header.write(), out)?;

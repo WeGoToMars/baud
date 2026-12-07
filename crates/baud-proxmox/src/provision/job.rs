@@ -3,8 +3,9 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Instant, SystemTime};
 
+use baud_core::tuning::PROXMOX_STOP_WAIT;
 use baud_core::{
     Error, Firmware, ImageKind, IsoImage, LocalImage, NewVm, ObjectKind, ObjectRef, Phase,
     Progress, Result, TaskRef, TaskState, Upload, VmSource, VmdkVariant,
@@ -27,8 +28,6 @@ use crate::model::{ContentItem, GuestStatus, ImportMetadata, StorageEntry, TaskL
 use crate::multipart::{self, UploadBody};
 
 const GIB: u64 = 1 << 30;
-/// How long a task gets to end after it was told to stop.
-const STOP_WAIT: Duration = Duration::from_secs(60);
 
 /// One long call: what it made on the server, so a failure can take it away again.
 pub(super) struct Job<'a> {
@@ -98,7 +97,7 @@ impl<'a> Job<'a> {
                     }),
                 };
             }
-            if stopped_at.is_some_and(|at| at.elapsed() > STOP_WAIT) {
+            if stopped_at.is_some_and(|at| at.elapsed() > PROXMOX_STOP_WAIT) {
                 return Err(Error::Cancelled);
             }
             if phase == Phase::Importing {

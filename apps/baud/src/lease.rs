@@ -2,8 +2,9 @@
 //! takes as it nears, and the notice once one has less than a day left.
 
 use std::collections::HashSet;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
+use baud_core::tuning::LEASE_NOTICE;
 use baud_core::{Action, ExpiryKind, LeaseInfo, ObjectRef};
 use baud_engine::{AppState, Op, VmRow};
 use rune::{Color, El, Tx, icon};
@@ -144,7 +145,7 @@ pub fn poll(s: &mut State, wall: SystemTime, tx: &mut Tx) -> bool {
         let Some(e) = &r.vm.expiry else { continue };
         // This runs every frame: the far-off leases, most of them, cost no lookup.
         if format::urgency(e.at, wall) == Urgency::Later {
-            let due = e.at - Duration::from_secs(24 * 3600);
+            let due = e.at - LEASE_NOTICE;
             next = Some(next.map_or(due, |n| n.min(due)));
             continue;
         }

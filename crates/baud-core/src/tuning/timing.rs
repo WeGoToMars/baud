@@ -43,6 +43,12 @@ pub const IMPORT_LEASE_PROGRESS: Duration = Duration::from_secs(5);
 /// Also the step of a usage graph made of these reads; on a coarser one, a read replaces the
 /// last point (`usage::append`).
 pub const USAGE_POLL: Duration = Duration::from_secs(20);
+/// How often a one-hour usage graph on screen is read again from the platform's history. This
+/// is about one step of the graph.
+pub const USAGE_HOUR_REREAD: Duration = Duration::from_secs(300);
+/// How often a one-day usage graph on screen is read again from the platform's history. This
+/// is about one step of the graph.
+pub const USAGE_DAY_REREAD: Duration = Duration::from_secs(1800);
 /// How long a machine's permissions are trusted before they're read again: verdicts also use
 /// what no summary shows (privileges, vSphere's disabled methods, snapshot counts).
 pub const PERMISSIONS_FRESH: Duration = Duration::from_secs(60);

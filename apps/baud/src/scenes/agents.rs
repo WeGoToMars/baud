@@ -3,13 +3,14 @@
 
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::CONSOLE_GRANT;
 use baud_core::{ObjectKind, ObjectRef, PowerOp};
 use rune::{PointerPress, TextEdit};
 
 use super::{fill, select};
 use crate::State;
 use crate::agents::{Shown, Tab};
-use crate::mcp::policy::{CONSOLE_GRANT, Call, Key, Machine, Mode, Scope, Target, Value};
+use crate::mcp::policy::{Call, Key, Machine, Mode, Scope, Target, Value};
 
 /// `agent-ask`: an agent asks to hard power off agentbox, in a dialog over the main window.
 pub fn fill_agent_ask(s: &mut State) {

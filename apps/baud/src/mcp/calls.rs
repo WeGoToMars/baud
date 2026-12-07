@@ -9,19 +9,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use baud_core::ObjectRef;
+use baud_core::tuning::{LOG_CALLS, LOG_SHOTS, LOG_TEXT_CHARS};
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
 use super::policy::Machine;
-
-/// How many calls the log keeps; older ones drop off.
-const KEPT: usize = 500;
-
-/// Parameters and results are kept up to here: more would only weigh on memory and the window.
-const SHOWN: usize = 4000;
-
-/// How many calls keep their screenshots, the newest; older calls drop theirs.
-const SHOTS: usize = 50;
 
 /// A screenshot as the PNG the agent got, shared by the calls that show it.
 pub type Png = Arc<[u8]>;
@@ -161,7 +153,7 @@ impl Calls {
             stopped_by_owner: false,
         };
         let mut list = self.list_mut();
-        if list.len() == KEPT {
+        if list.len() == LOG_CALLS {
             list.pop_front();
         }
         list.push_back(call);
@@ -228,7 +220,7 @@ impl Calls {
             .unwrap_or_default()
     }
 
-    /// Changes call `id`'s screenshots, then drops those of calls older than the [`SHOTS`]
+    /// Changes call `id`'s screenshots, then drops those of calls older than the [`LOG_SHOTS`]
     /// newest that hold one.
     fn keep(&self, id: u64, f: impl FnOnce(&mut Call)) {
         let mut list = self.list_mut();
@@ -236,7 +228,7 @@ impl Calls {
             f(c);
         }
         let holding = |c: &&mut Call| c.screenshot.is_some() || c.before.is_some();
-        for c in list.iter_mut().rev().filter(holding).skip(SHOTS) {
+        for c in list.iter_mut().rev().filter(holding).skip(LOG_SHOTS) {
             (c.screenshot, c.before) = (None, None);
         }
         drop(list);
@@ -431,9 +423,9 @@ pub fn title(tool: &str) -> &'static str {
     }
 }
 
-/// `text` up to [`SHOWN`] characters, marked where it was cut.
+/// `text` up to [`LOG_TEXT_CHARS`] characters, marked where it was cut.
 fn cut(text: &str) -> String {
-    let mut kept: String = text.chars().take(SHOWN).collect();
+    let mut kept: String = text.chars().take(LOG_TEXT_CHARS).collect();
     if kept.len() < text.len() {
         kept.push_str("\n… (cut here)");
     }

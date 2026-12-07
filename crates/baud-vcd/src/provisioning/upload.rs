@@ -3,7 +3,9 @@
 
 use std::time::{Duration, Instant};
 
-use baud_core::tuning::TASK_POLL;
+use baud_core::tuning::{
+    TASK_POLL, VCD_CANCEL_SETTLE, VCD_CANCEL_WAIT, VCD_FILL_LIMIT, VCD_LINK_WAIT,
+};
 use baud_core::{
     Error, IsoImage, LocalImage, ObjectKind, ObjectRef, Phase, Progress, Result, TaskState,
 };
@@ -23,15 +25,6 @@ const UPLOAD_TEMPLATE_TYPE: &str = "application/vnd.vmware.vcloud.uploadVAppTemp
 const UPLOAD_REL: &str = "upload:default";
 /// What VCD names an OVF's descriptor among a template's files.
 const DESCRIPTOR: &str = "descriptor.ovf";
-/// How long VCD may take to list a new entity's upload links.
-const LINK_WAIT: Duration = Duration::from_secs(3 * 60);
-/// How long cleanup gives a cancelled task to end.
-pub(super) const CANCEL_SETTLE: Duration = Duration::from_secs(20);
-/// How long cleanup waits for an upload it finished off to be taken in.
-const CANCEL_WAIT: Duration = Duration::from_secs(5 * 60);
-/// The most cleanup sends as zeros to finish an upload VCD is still waiting for (it can't be
-/// deleted before); past this the leftover is reported instead.
-const FILL_LIMIT: u64 = 256 << 20;
 
 /// The href of what a catalog `action/upload` made: the catalog item's entity.
 pub(crate) fn entity_href(reply: &Value) -> Option<String> {
@@ -115,7 +108,7 @@ impl VcdProvider {
             if let Some(t) = tasks(&entity).iter().find(|t| failed(t)) {
                 return Err(task_failed(self.inner.reading(t)));
             }
-            if creation_failed(&entity) || started.elapsed() > LINK_WAIT {
+            if creation_failed(&entity) || started.elapsed() > VCD_LINK_WAIT {
                 return Err(Error::InvalidState {
                     message: "Cloud Director didn't get ready for the upload.".into(),
                     ctx: ctx("upload"),
@@ -170,8 +163,8 @@ impl VcdProvider {
 
     /// Removes an entity this call made, which may still be uploading. Its tasks are
     /// cancelled, but an upload VCD still waits for bytes keeps waiting (live, past
-    /// [`CANCEL_SETTLE`]) and can't be deleted, so the rest is sent as zeros (up to
-    /// [`FILL_LIMIT`]); VCD then drops the cancelled entity. What's left is deleted. Gone, at
+    /// [`VCD_CANCEL_SETTLE`]) and can't be deleted, so the rest is sent as zeros (up to
+    /// [`VCD_FILL_LIMIT`]); VCD then drops the cancelled entity. What's left is deleted. Gone, at
     /// any point, counts as done.
     pub(super) async fn remove(&self, href: &str, progress: &Progress) -> Result<()> {
         let Some(entity) = self.leftover(href).await? else {
@@ -182,7 +175,7 @@ impl VcdProvider {
             let cancelled = self.client().post_empty(&path, "cancel task").await;
             baud_net::warn_cleanup(cancelled, "cancel Cloud Director upload");
         }
-        let Some(entity) = self.settle(href, CANCEL_SETTLE).await? else {
+        let Some(entity) = self.settle(href, VCD_CANCEL_SETTLE).await? else {
             return Ok(());
         };
         let pending: Vec<Expected> = expected_files(&entity)
@@ -191,7 +184,7 @@ impl VcdProvider {
             .collect();
         if tasks(&entity).iter().any(running) && !pending.is_empty() {
             let rest: u64 = pending.iter().map(|f| f.size.unwrap_or(0) - f.sent).sum();
-            if rest > FILL_LIMIT {
+            if rest > VCD_FILL_LIMIT {
                 let name = text(&entity, "name").unwrap_or("upload");
                 return Err(Error::InvalidState {
                     message: format!(
@@ -209,7 +202,7 @@ impl VcdProvider {
                     return self.leftover(href).await?.map_or(Ok(()), |_| Err(e));
                 }
             }
-            if self.settle(href, CANCEL_WAIT).await?.is_none() {
+            if self.settle(href, VCD_CANCEL_WAIT).await?.is_none() {
                 return Ok(());
             }
         }

@@ -12,9 +12,9 @@
 //! as it was before any ask ([`Leave::seen`]): the engine's change, or a console's ticket, is
 //! refused once the platform has made another machine under its id.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use baud_core::tuning::PERMISSIONS_FRESH;
+use baud_core::tuning::{PERMISSIONS_FRESH, PERMISSIONS_WAIT};
 use baud_core::{ObjectKind, ObjectRef};
 use baud_engine::{AppState, Command, Facet, Seen};
 use serde_json::json;
@@ -24,9 +24,6 @@ use super::asks::{Ask, Fingerprint, Outcome, TOO_MANY};
 use super::bridge::{self, Bridge};
 use super::calls::Status;
 use super::policy::{Call, Check, Decision, Key, Mode, Scope, Source, Target, Value, decide};
-
-/// How long a call waits for a machine's permissions before deciding without its identity.
-const LOAD: Duration = Duration::from_secs(15);
 
 /// What a call needs leave for: its action key, and the machine or group it acts on, or where
 /// a new machine or an upload goes.
@@ -271,7 +268,7 @@ impl Bridge {
         let load = Command::Load(vm.clone(), Facet::Permissions);
         self.on_ui(move |s, _| s.dispatch(load)).await?;
         let say = |_: &AppState| "Reading what may be done to the machine".to_owned();
-        self.wait(LOAD, read, say).await.map(drop)
+        self.wait(PERMISSIONS_WAIT, read, say).await.map(drop)
     }
 
     /// Reads `group`'s details, its machines and what may be done to it among them, unless
@@ -289,7 +286,7 @@ impl Bridge {
             app.revision >= asked_at && app.group(group).is_some_and(read)
         };
         let say = |_: &AppState| "Reading the group".to_owned();
-        self.wait(LOAD, read, say).await.map(drop)
+        self.wait(PERMISSIONS_WAIT, read, say).await.map(drop)
     }
 }
 

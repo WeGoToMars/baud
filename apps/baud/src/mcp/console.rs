@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use baud_console::{ConsoleSession, ConsoleStatus};
+use baud_core::tuning::{CONSOLE_LOOK_EVERY, CONSOLE_OPEN_WAIT, SCREEN_SETTLE, SCREEN_SETTLE_MORE};
 use baud_core::{ObjectRef, PowerState};
 use baud_engine::Seen;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -36,17 +37,6 @@ use crate::console::{self, Link, Place};
 use crate::console_window;
 
 pub use act::{ActParams, console_act};
-
-/// How long opening a console waits for its connection and first picture.
-const OPEN_WAIT: Duration = Duration::from_secs(20);
-
-/// How often a wait on the console looks again.
-const LOOK_EVERY: Duration = Duration::from_millis(50);
-
-/// A screenshot waits for the screen to be still this long, unless the call says otherwise…
-const SETTLE: Duration = Duration::from_millis(500);
-/// …and at most this much longer while it keeps changing.
-const SETTLE_MORE: Duration = Duration::from_secs(2);
 
 /// A console ready for an agent, and its batch lock.
 type Ready = (ConsoleSession, Arc<Mutex<()>>);
@@ -95,7 +85,7 @@ pub async fn console_screenshot(
     let g = access(b, &p.vm).await?;
     let (session, _) = open(b, &g).await?;
     let pointer = p.include_pointer.unwrap_or(true);
-    let (screen, png) = shoot(b, &g, &session, SETTLE, pointer).await?;
+    let (screen, png) = shoot(b, &g, &session, SCREEN_SETTLE, pointer).await?;
     let typing = session.typing();
     let looked = json!({
         "screen": screen.label(),
@@ -179,20 +169,20 @@ async fn access(b: &Bridge, vm: &str) -> Result<Grant, ToolError> {
 }
 
 /// The console agents use for the machine once it shows a picture, and its batch lock: the
-/// console open anywhere, or else a new pop-out window. Waits up to [`OPEN_WAIT`].
+/// console open anywhere, or else a new pop-out window. Waits up to [`CONSOLE_OPEN_WAIT`].
 async fn open(b: &Bridge, g: &Grant) -> Result<Ready, ToolError> {
     let (vm, name, seen) = (g.vm.clone(), g.name.clone(), g.leave.seen);
     if b.on_ui(move |s, tx| show(s, tx, vm, name, seen)).await?? {
         same_machine(b, g).await?;
     }
-    let deadline = Instant::now() + OPEN_WAIT;
+    let deadline = Instant::now() + CONSOLE_OPEN_WAIT;
     loop {
         let vm = g.vm.clone();
         match b.on_ui(move |s, _| look(s, &vm)).await? {
             Ok(Some(ready)) => return Ok(ready),
-            Ok(None) if Instant::now() < deadline => sleep(b, LOOK_EVERY).await?,
+            Ok(None) if Instant::now() < deadline => sleep(b, CONSOLE_LOOK_EVERY).await?,
             Ok(None) => {
-                let secs = OPEN_WAIT.as_secs();
+                let secs = CONSOLE_OPEN_WAIT.as_secs();
                 let why = format!("showed no picture within {secs} s; try again.");
                 return Err(ToolError(format!("{}'s console {why}", g.name)));
             }
@@ -301,10 +291,10 @@ async fn shoot(
     Ok((screen, png))
 }
 
-/// Waits until no frame has come for `quiet`, or [`SETTLE_MORE`] past that at most.
+/// Waits until no frame has come for `quiet`, or [`SCREEN_SETTLE_MORE`] past that at most.
 async fn settled(b: &Bridge, session: &ConsoleSession, quiet: Duration) -> Result<(), ToolError> {
     let mut changes = session.monitor().changes();
-    let deadline = tokio::time::Instant::now() + quiet + SETTLE_MORE;
+    let deadline = tokio::time::Instant::now() + quiet + SCREEN_SETTLE_MORE;
     loop {
         let until = (tokio::time::Instant::now() + quiet).min(deadline);
         let changed = tokio::time::timeout_at(until, changes.changed());

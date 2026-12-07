@@ -1,6 +1,7 @@
 //! Where new VMs go: VDCs as places, the vApps there that take more VMs, and the catalogs that
 //! take uploads.
 
+use baud_core::tuning::VCD_PAGE;
 use baud_core::{Choice, Error, ImageStore, NewVm, ObjectKind, ObjectRef, Place, Result};
 use serde_json::Value;
 
@@ -173,7 +174,7 @@ pub(crate) fn network_of(vdc: &Value, id: Option<&str>) -> Result<Option<(String
 pub(crate) async fn joinable(client: &Client, vdc: &str, me: &str) -> Result<Vec<Choice>> {
     let mut out = Vec::new();
     for page in 1.. {
-        let size = crate::PAGE_SIZE;
+        let size = VCD_PAGE;
         let path = format!(
             "api/query?type=vApp&format=records&links=true&pageSize={size}&page={page}&filter=vdc=={vdc}"
         );
@@ -250,7 +251,7 @@ pub(super) fn store_of(c: &Catalog, conn: baud_core::ConnectionId) -> Option<Ima
 pub(crate) async fn upload_catalogs(client: &Client, org: Option<&str>) -> Result<Vec<Catalog>> {
     let q: Value = client
         .get(
-            "api/query?type=catalog&format=records&pageSize=128",
+            &format!("api/query?type=catalog&format=records&pageSize={VCD_PAGE}"),
             "get catalog query",
         )
         .await?;

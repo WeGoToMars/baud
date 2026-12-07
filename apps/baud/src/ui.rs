@@ -3,6 +3,7 @@
 
 use std::time::SystemTime;
 
+use baud_core::tuning::TYPE_INTERVAL;
 use baud_core::{ConnectionId, ObjectRef, PowerOp};
 use rune::AppHandle;
 use rune_kit::TableState;
@@ -232,7 +233,7 @@ impl Default for Ui {
             console_windows: Default::default(),
             conn_edit: None,
             attention: Default::default(),
-            type_delay_ms: baud_console::TYPE_INTERVAL.as_millis() as u32,
+            type_delay_ms: TYPE_INTERVAL.as_millis() as u32,
             capture: Default::default(),
             iso_uploads: Default::default(),
             record: Default::default(),

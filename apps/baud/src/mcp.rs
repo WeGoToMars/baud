@@ -40,7 +40,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use baud_core::tuning::{MCP_DISCOVERY_TTL, MCP_SSE_KEEP_ALIVE};
+use baud_core::tuning::{CALL_WAIT, MCP_DISCOVERY_TTL, MCP_SSE_KEEP_ALIVE, REQUEST_BYTES};
 use baud_engine::{AppState, Command, NoticeKind};
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
@@ -148,7 +148,7 @@ impl Default for Mcp {
             settings: Default::default(),
             feed: None,
             running: None,
-            asks: Arc::new(Asks::new(asks::WAIT, asked)),
+            asks: Arc::new(Asks::new(CALL_WAIT, asked)),
             calls: Arc::new(Calls::new(again)),
             redraw,
             token: None,
@@ -417,7 +417,7 @@ fn service(
         .with_json_response(true)
         .with_legacy_session_mode(true)
         .with_sse_keep_alive(Some(MCP_SSE_KEEP_ALIVE))
-        .with_max_request_body_bytes(1 << 20)
+        .with_max_request_body_bytes(REQUEST_BYTES)
         .with_allowed_hosts(hosts)
         // No origins are allowed, so any request with an Origin is refused.
         .enforce_origin_validation()

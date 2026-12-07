@@ -6,14 +6,12 @@
 //! hears of it.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Instant, SystemTime};
 
+use baud_core::tuning::ACTIVITY_SPAN;
 use baud_core::{ConnectionId, TaskInfo, TaskRef};
 
 use crate::{AppState, NoticeKind, Shared, caught};
-
-/// How far back finished tasks are listed.
-const ACTIVITY_SPAN: Duration = Duration::from_secs(24 * 3600);
 
 /// One connection's own tasks, as last read.
 #[derive(Clone, Debug, Default)]

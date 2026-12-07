@@ -10,8 +10,13 @@
 use std::time::{Duration, Instant};
 
 use baud_console::{
-    ConsoleSession, ConsoleStatus, InputEvent, KeyCode, TYPE_INTERVAL, TypeTextError, Typing,
-    buttons, key_for_code, parse_chord, untypable,
+    ConsoleSession, ConsoleStatus, InputEvent, KeyCode, TypeTextError, Typing, buttons,
+    key_for_code, parse_chord, untypable,
+};
+use baud_core::tuning::{
+    ACTION_CHECK_EVERY, ACTION_WAIT_MOST, ACTIONS_MOST, BEFORE_CLICK, BETWEEN_CLICKS, DRAG_EVERY,
+    DRAG_MOVES, KEY_REPEAT_MOST, SCREEN_SETTLE, SCREEN_SETTLE_MOST_MS, SCROLL_NOTCHES_MOST,
+    TYPE_INTERVAL, TYPE_TEXT_CHARS,
 };
 use rmcp::model::CallToolResult;
 use schemars::JsonSchema;
@@ -19,25 +24,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::OwnedMutexGuard;
 
-use super::{Grant, SETTLE, ToolError, access, answer, open, shoot, sleep};
+use super::{Grant, ToolError, access, answer, open, shoot, sleep};
 use crate::mcp::bridge::{self, Bridge};
 use crate::mcp::screen::{self, Screen};
-
-/// The most actions in one batch.
-const MOST: usize = 50;
-/// The longest text one `type` takes.
-const LONGEST_TEXT: usize = 4000;
-/// The longest `wait`, in seconds.
-const LONGEST_WAIT: f64 = 30.0;
-/// How often a wait or typing looks for the owner, a cancel and console access.
-const CHECK_EVERY: Duration = Duration::from_millis(100);
-/// From moving to a click's spot to pressing there.
-const BEFORE_CLICK: Duration = Duration::from_millis(30);
-/// Between the clicks of a double or triple click.
-const BETWEEN_CLICKS: Duration = Duration::from_millis(80);
-/// A drag's moves with the button down, and the time between them.
-const DRAG_MOVES: i32 = 10;
-const DRAG_EVERY: Duration = Duration::from_millis(15);
 
 const TOOK_OVER: &str = "The owner took over the console.";
 const NO_MOUSE: &str =
@@ -54,12 +43,12 @@ pub struct ActParams {
     #[schemars(pattern(r"^[0-9]+x[0-9]+$"))]
     pub screen: String,
     /// What to do, in order: 1 to 50 actions.
-    #[schemars(length(min = 1, max = 50))]
+    #[schemars(length(min = 1, max = ACTIONS_MOST))]
     pub actions: Vec<Action>,
     /// Return a screenshot afterwards: true unless given.
     pub screenshot: Option<bool>,
     /// Wait for the screen to be still this long before that screenshot: 500 unless given.
-    #[schemars(range(max = 5000))]
+    #[schemars(range(max = SCREEN_SETTLE_MOST_MS))]
     pub settle_ms: Option<u64>,
 }
 
@@ -83,10 +72,10 @@ pub struct Action {
     /// scroll: which way.
     pub scroll_direction: Option<Direction>,
     /// scroll: wheel notches, 1 to 50.
-    #[schemars(range(min = 1, max = 50))]
+    #[schemars(range(min = 1, max = SCROLL_NOTCHES_MOST))]
     pub scroll_amount: Option<u32>,
     /// key: how many times to press it, 1 to 100; 1 unless given.
-    #[schemars(range(min = 1, max = 100))]
+    #[schemars(range(min = 1, max = KEY_REPEAT_MOST))]
     pub repeat: Option<u32>,
     /// wait: seconds, up to 30.
     #[schemars(range(min = 0, max = 30))]
@@ -137,9 +126,9 @@ pub async fn console_act(b: &Bridge, p: ActParams) -> Result<CallToolResult, Too
         ))
     })?;
     let shown = Screen::of(guest);
-    if !(1..=MOST).contains(&p.actions.len()) {
+    if !(1..=ACTIONS_MOST).contains(&p.actions.len()) {
         return Err(ToolError(format!(
-            "actions takes 1 to {MOST} actions; split the work into batches."
+            "actions takes 1 to {ACTIONS_MOST} actions; split the work into batches."
         )));
     }
     let steps = (p.actions.iter().enumerate())
@@ -151,7 +140,9 @@ pub async fn console_act(b: &Bridge, p: ActParams) -> Result<CallToolResult, Too
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let settle = (p.settle_ms).map_or(SETTLE, |ms| Duration::from_millis(ms.min(5000)));
+    let settle = (p.settle_ms).map_or(SCREEN_SETTLE, |ms| {
+        Duration::from_millis(ms.min(SCREEN_SETTLE_MOST_MS))
+    });
     let g = access(b, &p.vm).await?;
     let (session, batch) = open(b, &g).await?;
     // One batch at a time on a console. The toolbar shows "Agent" while this one runs: the
@@ -276,8 +267,10 @@ fn plan(a: &Action, screen: &Screen) -> Result<Step, String> {
         Kind::Scroll => {
             let way = a.scroll_direction.ok_or("it needs scroll_direction")?;
             let times = a.scroll_amount.ok_or("it needs scroll_amount")?;
-            if !(1..=50).contains(&times) {
-                return Err("scroll_amount is 1 to 50 notches".into());
+            if !(1..=SCROLL_NOTCHES_MOST).contains(&times) {
+                return Err(format!(
+                    "scroll_amount is 1 to {SCROLL_NOTCHES_MOST} notches"
+                ));
             }
             // A wheel notch is a click of its own button, and notches come with no gap.
             let notch = match way {
@@ -290,9 +283,9 @@ fn plan(a: &Action, screen: &Screen) -> Result<Step, String> {
         }
         Kind::Type => {
             let text = a.text.clone().ok_or("it needs text")?;
-            if text.chars().count() > LONGEST_TEXT {
+            if text.chars().count() > TYPE_TEXT_CHARS {
                 return Err(format!(
-                    "it types up to {LONGEST_TEXT} characters; split the text"
+                    "it types up to {TYPE_TEXT_CHARS} characters; split the text"
                 ));
             }
             let bad = untypable(&text);
@@ -305,8 +298,8 @@ fn plan(a: &Action, screen: &Screen) -> Result<Step, String> {
             let text = a.text.as_deref();
             let text = text.ok_or("it needs text: a key or chord, such as \"Return\"")?;
             let times = a.repeat.unwrap_or(1);
-            if !(1..=100).contains(&times) {
-                return Err("repeat is 1 to 100".into());
+            if !(1..=KEY_REPEAT_MOST).contains(&times) {
+                return Err(format!("repeat is 1 to {KEY_REPEAT_MOST}"));
             }
             Step::Key {
                 keys: parse_chord(text).map_err(|e| e.to_string())?,
@@ -315,8 +308,8 @@ fn plan(a: &Action, screen: &Screen) -> Result<Step, String> {
         }
         Kind::Wait => {
             let secs = a.duration.ok_or("it needs duration, in seconds")?;
-            if !(0.0..=LONGEST_WAIT).contains(&secs) {
-                return Err(format!("duration is 0 to {LONGEST_WAIT} seconds"));
+            if !(0.0..=ACTION_WAIT_MOST).contains(&secs) {
+                return Err(format!("duration is 0 to {ACTION_WAIT_MOST} seconds"));
             }
             Step::Wait(Duration::from_secs_f64(secs))
         }
@@ -496,7 +489,7 @@ impl Run<'_> {
             Step::Wait(d) => {
                 let end = Instant::now() + *d;
                 while let Some(left) = end.checked_duration_since(Instant::now()) {
-                    sleep(self.b, left.min(CHECK_EVERY)).await?;
+                    sleep(self.b, left.min(ACTION_CHECK_EVERY)).await?;
                     self.check().await?;
                 }
             }
@@ -540,7 +533,7 @@ impl Run<'_> {
             let (done, total) = (self.typed + typing.typed(), self.to_type);
             let say = format!("Typed {done} of {total} characters");
             self.b.progress(done as f64, total as f64, say).await;
-            sleep(self.b, CHECK_EVERY).await?;
+            sleep(self.b, ACTION_CHECK_EVERY).await?;
             self.check().await?;
         }
         self.hands.typing = None;

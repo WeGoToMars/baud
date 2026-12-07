@@ -12,8 +12,9 @@ mod session;
 pub mod testing;
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use baud_core::tuning::{HTTP_CONNECT_TIMEOUT, HTTP_POOL_IDLE, HTTP_REQUEST_TIMEOUT};
 use baud_core::{AuthError, Error, PlatformKind, Result, Trust};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
@@ -139,12 +140,10 @@ pub fn warn_cleanup<T>(result: Result<T>, operation: &str) {
 fn builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent(concat!("baud/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(60))
-        // A server may close an idle connection (Proxmox's pveproxy does after 5 s); a request
-        // sent into one it is closing fails, and a streaming body can't be replayed. Drop idle
-        // ones a little sooner.
-        .pool_idle_timeout(Duration::from_secs(4))
+        .connect_timeout(HTTP_CONNECT_TIMEOUT)
+        .timeout(HTTP_REQUEST_TIMEOUT)
+        // A streaming body sent into a connection the server is closing can't be replayed.
+        .pool_idle_timeout(HTTP_POOL_IDLE)
 }
 
 /// A transport error as `baud_core::Error`: a certificate problem says so, and a pin that no

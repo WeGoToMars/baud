@@ -1,5 +1,6 @@
 //! The dialog: connection, name, location, source, hardware, network and storage.
 
+use baud_core::tuning::{NEW_VM_DISK_MOST_GB, NEW_VM_MEMORY_MIN_MIB};
 use baud_core::{ImageClass, NewVmOptions, size_label};
 use rune::{El, col, row};
 use rune_kit::{
@@ -303,7 +304,7 @@ fn form(f: &NewVmForm, o: &NewVmOptions, k: &Kit, popups: &mut Vec<El>) -> El {
     let memory = NumberField::new(&f.memory_gb)
         .label("Memory")
         .decimals(2)
-        .range(0.25..=(o.max_memory_mib.max(1024) as f64 / 1024.0))
+        .range(NEW_VM_MEMORY_MIN_MIB as f64 / 1024.0..=o.max_memory_mib.max(1024) as f64 / 1024.0)
         .allow_empty(appliance)
         .suffix("GB")
         .stepper(true)
@@ -324,7 +325,7 @@ fn form(f: &NewVmForm, o: &NewVmOptions, k: &Kit, popups: &mut Vec<El>) -> El {
             .label("Disk")
             .integer()
             .min(f.min_disk_gb())
-            .max(super::LARGEST_DISK_GB as f64)
+            .max(NEW_VM_DISK_MOST_GB as f64)
             .allow_empty(false)
             .suffix("GB")
             .stepper(true)

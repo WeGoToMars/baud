@@ -25,6 +25,7 @@
 
 use std::time::SystemTime;
 
+use baud_core::tuning::VCD_PAGE;
 use baud_core::{
     Action, ActionSet, DenyReason, Error, GroupChange, GroupDetail, Groups, GuestAgentState,
     LeaseLimits, ObjectKind, ObjectRef, OrgUser, PowerOp, Principal, Result, TaskHandle, TaskInfo,
@@ -38,7 +39,7 @@ use crate::facet::{self, has_link, section, text};
 use crate::model::TaskJson;
 use crate::provisioning::{UNDEPLOY_TYPE, UNDEPLOY_XML, list, recompose_link};
 use crate::snapshots::{self, VmSnapshotJson, VmSnapshotPage};
-use crate::{PAGE_SIZE, VcdProvider, convert, ctx};
+use crate::{VcdProvider, convert, ctx};
 
 const EDIT_TYPE: &str = "application/vnd.vmware.vcloud.vApp+json;version=39.1";
 const OWNER_TYPE: &str = "application/vnd.vmware.vcloud.owner+json;version=39.1";
@@ -404,7 +405,7 @@ impl Groups for VcdProvider {
         let mut page = 1;
         loop {
             let path = format!(
-                "api/query?type=user&format=records&sortAsc=name&page={page}&pageSize={PAGE_SIZE}"
+                "api/query?type=user&format=records&sortAsc=name&page={page}&pageSize={VCD_PAGE}"
             );
             let recs: UserRecords = self.inner.client.get(&path, "get users").await?;
             let got = recs.record.len();
@@ -418,7 +419,7 @@ impl Groups for VcdProvider {
                 name: u.name,
                 full_name: u.full_name.filter(|n| !n.is_empty()),
             }));
-            if !convert::has_next_page(page, PAGE_SIZE, got, recs.total) {
+            if !convert::has_next_page(page, VCD_PAGE, got, recs.total) {
                 return Ok(users);
             }
             page += 1;

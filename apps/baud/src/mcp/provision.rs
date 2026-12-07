@@ -19,6 +19,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use baud_core::tuning::{
+    CALL_WAIT, LIST_WAIT, NEW_VM_CPUS, NEW_VM_DISK_MOST_GB, NEW_VM_MEMORY_MIB,
+    NEW_VM_MEMORY_MIN_MIB, PATH_CHARS, WAIT_FOR_MOST,
+};
 use baud_core::{
     Choice, ConnectionId, ImageClass, ImageKind, ImageStore, IsoImage, LocalImage, NewVm,
     NewVmOptions, ObjectKind, ObjectRef, Place, Provider, Upload, VmSource, VmdkVariant,
@@ -37,14 +41,10 @@ use super::bridge::{self, Bridge};
 use super::machines::{self, Detail};
 use super::permit::Need;
 use super::policy::Key;
-use super::read::{READ_WAIT, failed, tidy, transfer};
+use super::read::{failed, tidy, transfer};
 use super::{Handler, ToolError, input, json as reply};
 use crate::media::iso_stores;
-use crate::new_vm::{LARGEST_DISK_GB, stores_for};
-
-/// The longest local path an agent may pass: the ask shows it whole, since a cut path wouldn't
-/// say which file is read.
-const LONGEST_PATH: usize = 1024;
+use crate::new_vm::stores_for;
 
 #[tool_router(router = provision_tools, vis = "pub(super)")]
 impl Handler {
@@ -95,7 +95,7 @@ pub struct CreateParams {
     #[schemars(range(min = 1))]
     pub cpus: Option<u32>,
     /// 4096 unless given, or an appliance's own; rounded to 4 MiB.
-    #[schemars(range(min = 256))]
+    #[schemars(range(min = NEW_VM_MEMORY_MIN_MIB))]
     pub memory_mib: Option<u64>,
     /// A guest OS type's id from vm_create_options; unless given, an appliance's own or the
     /// platform's generic 64-bit type.
@@ -109,7 +109,7 @@ pub struct CreateParams {
     /// Powers it on once made: false unless given.
     pub power_on: Option<bool>,
     /// Seconds to wait: 45 unless given; 0 returns at once. Keep it under your tool time limit.
-    #[schemars(range(max = 600))]
+    #[schemars(range(max = WAIT_FOR_MOST.as_secs()))]
     pub wait_s: Option<u64>,
 }
 
@@ -121,7 +121,7 @@ pub enum Source {
     /// ISO on this computer that baud uploads to the place's first ISO store
     /// (`local_iso_path`), or neither.
     Blank {
-        #[schemars(range(min = 1, max = 65536))]
+        #[schemars(range(min = 1, max = NEW_VM_DISK_MOST_GB))]
         disk_gib: u64,
         iso: Option<String>,
         local_iso_path: Option<String>,
@@ -131,7 +131,7 @@ pub enum Source {
     /// that takes disks unless given.
     Disk {
         path: String,
-        #[schemars(range(min = 1, max = 65536))]
+        #[schemars(range(min = 1, max = NEW_VM_DISK_MOST_GB))]
         grow_to_gib: Option<u64>,
         store: Option<String>,
     },
@@ -170,7 +170,7 @@ pub struct UploadParams {
     /// Its name in the store: the file's name unless given.
     pub name: Option<String>,
     /// Seconds to wait: 45 unless given; 0 returns at once. Keep it under your tool time limit.
-    #[schemars(range(max = 600))]
+    #[schemars(range(max = WAIT_FOR_MOST.as_secs()))]
     pub wait_s: Option<u64>,
 }
 
@@ -231,8 +231,9 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
         return Err(bad("cpus", &format!("{c} isn't 1 to {cpus}")));
     }
     let memory = o.max_memory_mib.max(1024);
-    if let Some(m) = p.memory_mib.filter(|m| !(256..=memory).contains(m)) {
-        return Err(bad("memory_mib", &format!("{m} isn't 256 to {memory}")));
+    let least = NEW_VM_MEMORY_MIN_MIB;
+    if let Some(m) = p.memory_mib.filter(|m| !(least..=memory).contains(m)) {
+        return Err(bad("memory_mib", &format!("{m} isn't {least} to {memory}")));
     }
     // The dialog's Disk field's bounds: past them a platform's size sums overflow.
     let disk = match &p.source {
@@ -243,8 +244,9 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
         } => Some(("source.disk.grow_to_gib", *g)),
         _ => None,
     };
-    if let Some((field, gib)) = disk.filter(|(_, g)| !(1..=LARGEST_DISK_GB).contains(g)) {
-        return Err(bad(field, &format!("{gib} isn't 1 to {LARGEST_DISK_GB}")));
+    let most = NEW_VM_DISK_MOST_GB;
+    if let Some((field, gib)) = disk.filter(|(_, g)| !(1..=most).contains(g)) {
+        return Err(bad(field, &format!("{gib} isn't 1 to {most}")));
     }
     let iso = match &p.source {
         Source::Blank { iso: Some(iso), .. } => Some(catalog_iso(b, conn, place, iso).await?),
@@ -352,7 +354,10 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
     // The dialog's defaults, but an appliance's own hardware unless the call sets it.
     let (cpus, memory_mib) = match appliance {
         true => (p.cpus, p.memory_mib),
-        false => (p.cpus.or(Some(2)), p.memory_mib.or(Some(4096))),
+        false => (
+            p.cpus.or(Some(NEW_VM_CPUS)),
+            p.memory_mib.or(Some(NEW_VM_MEMORY_MIB)),
+        ),
     };
     let spec = NewVm {
         name,
@@ -406,7 +411,7 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
     // The job's end comes before baud lists the VM.
     let listed = |app: &AppState| app.row(&vm).is_some();
     let say = |_: &AppState| format!("{made_as}: waiting for baud's list");
-    b.wait(super::control::LIST_WAIT, listed, say).await?;
+    b.wait(LIST_WAIT, listed, say).await?;
     let app = b.app();
     let ids = bridge::short_ids(&app);
     let row = app.row(&vm);
@@ -496,12 +501,12 @@ fn local(text: &str) -> Result<PathBuf, ToolError> {
             || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}')
             || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     };
-    if text.chars().any(hidden) || text.chars().count() > LONGEST_PATH {
+    if text.chars().any(hidden) || text.chars().count() > PATH_CHARS {
         return Err(bad(
             "path",
             &format!(
                 "pass a full path on one line, without direction marks, of at most \
-                 {LONGEST_PATH} characters"
+                 {PATH_CHARS} characters"
             ),
         ));
     }
@@ -522,7 +527,7 @@ pub(super) async fn options(b: &Bridge, conn: ConnectionId) -> Result<NewVmOptio
             .options()
             .await
     };
-    let o = b.fetch(conn, READ_WAIT, read).await;
+    let o = b.fetch(conn, CALL_WAIT, read).await;
     o.map_err(|e| failed("read where new machines can go", e))
 }
 
@@ -602,7 +607,7 @@ async fn read(
     })
     .await?;
     let say = || "Reading the file".to_owned();
-    let image = match b.wait_on(rx, READ_WAIT, say).await? {
+    let image = match b.wait_on(rx, CALL_WAIT, say).await? {
         Some(Ok(read)) => read.map_err(ToolError)?,
         Some(Err(_)) => return Err(bridge::cancelled()),
         None => {
@@ -700,7 +705,7 @@ async fn isos(b: &Bridge, conn: ConnectionId, place: &Place) -> Result<Vec<IsoIm
             .isos_at(&at)
             .await
     };
-    let isos = b.fetch(conn, READ_WAIT, read).await;
+    let isos = b.fetch(conn, CALL_WAIT, read).await;
     isos.map_err(|e| failed("list the ISOs", e))
 }
 

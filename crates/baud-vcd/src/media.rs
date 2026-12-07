@@ -28,8 +28,7 @@
 //! error, so the eject never hangs unseen. A question pending before the eject isn't ours, so
 //! then the eject isn't sent at all.
 
-use std::time::Duration;
-
+use baud_core::tuning::{VCD_EJECT_WATCH, VCD_PAGE};
 use baud_core::{
     CdDrive, Error, InsertedMedia, IsoImage, Media, ObjectKind, ObjectRef, Result, TaskHandle,
     TaskInfo, Tasks,
@@ -47,9 +46,6 @@ pub(crate) const EJECT_REL: &str = "media:ejectMedia";
 const PARAMS_TYPE: &str =
     "application/vnd.vmware.vcloud.mediaInsertOrEjectParams+json;version=39.1";
 const ANSWER_TYPE: &str = "application/vnd.vmware.vcloud.vmPendingAnswer+json;version=39.1";
-const PAGE_SIZE: u32 = 128;
-/// How long an eject is watched for the locked-door question before the engine takes over.
-const EJECT_WATCH: Duration = Duration::from_secs(90);
 pub(crate) const INSERT_OPERATION: &str = "Insert ISO";
 pub(crate) const EJECT_OPERATION: &str = "Eject ISO";
 
@@ -220,7 +216,7 @@ impl VcdProvider {
     }
 
     /// Sends the eject for what `d` holds and watches the task until it ends or
-    /// [`EJECT_WATCH`] passes, answering the locked-door question for it (see the module docs).
+    /// [`VCD_EJECT_WATCH`] passes, answering the locked-door question for it (see the module docs).
     /// Returns its last reading.
     async fn send_eject(&self, vm: &ObjectRef, d: &CdDrive) -> Result<TaskInfo> {
         let op = "eject media";
@@ -260,7 +256,7 @@ impl VcdProvider {
             .await?;
         let mut last = self.inner.reading(&task);
         let mut readings = self.watch(last.r#ref.clone());
-        let deadline = tokio::time::Instant::now() + EJECT_WATCH;
+        let deadline = tokio::time::Instant::now() + VCD_EJECT_WATCH;
         let mut answered: Option<String> = None;
         while !last.state.is_terminal() {
             let Ok(Some(next)) = tokio::time::timeout_at(deadline, readings.next()).await else {
@@ -327,7 +323,7 @@ impl Media for VcdProvider {
         let mut page = 1;
         loop {
             let path =
-                format!("api/query?type=media&format=records&pageSize={PAGE_SIZE}&page={page}");
+                format!("api/query?type=media&format=records&pageSize={VCD_PAGE}&page={page}");
             let q: Value = self.inner.client.get(&path, "get media query").await?;
             let records = q
                 .get("record")
@@ -336,7 +332,7 @@ impl Media for VcdProvider {
                 .unwrap_or_default();
             out.extend(records.iter().filter_map(|r| iso(r, conn)));
             let total = q.get("total").and_then(Value::as_u64);
-            if !convert::has_next_page(page, PAGE_SIZE, records.len(), total) {
+            if !convert::has_next_page(page, VCD_PAGE, records.len(), total) {
                 break;
             }
             page += 1;
@@ -362,7 +358,7 @@ impl Media for VcdProvider {
         if d.inserted.is_some() {
             require(&json, EJECT_REL, op)?;
             let ejected = self.send_eject(vm, d).await?;
-            self.inner.wait(ejected, EJECT_WATCH, None).await?;
+            self.inner.wait(ejected, VCD_EJECT_WATCH, None).await?;
         }
         let body = params_body(&href, &iso.r#ref, &iso.name).to_string();
         let vm_path = self.inner.vm_path(vm)?;

@@ -8,6 +8,9 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use baud_core::tuning::{
+    ACTIVITY_CANCEL_WAIT, ACTIVITY_PAGE, CALL_WAIT, LIST_PAGE, LIST_PAGE_MOST, OS_TYPES,
+};
 use baud_core::{ConnectionId, IsoImage, Provider, Result as PlatformResult, TaskInfo, TaskState};
 use baud_engine::{
     AppState, Command, ConnStatus, ConnectionView, Made, Transfer, TransferKind, TransferState,
@@ -22,24 +25,9 @@ use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 
 use super::bridge::{self, Bridge};
-use super::machines::{self, Detail, MOST, PAGE, cut};
+use super::machines::{self, Detail, cut};
 use super::{Handler, ToolError, details, input, json as reply};
 use crate::activity::Entry;
-
-/// How long a read of the platform may take before the call says to try again: under most
-/// clients' own limit for a call, which progress doesn't extend.
-pub(super) const READ_WAIT: Duration = Duration::from_secs(45);
-
-/// `activity_list`'s page size, unless the call gives one: a busy account runs hundreds of
-/// tasks a day.
-const ACTIVITY_PAGE: u32 = 20;
-
-/// How long `activity_cancel` waits for an upload or new machine to stop and clean up.
-const CANCEL_WAIT: Duration = Duration::from_secs(15);
-
-/// Without `os_query`, `vm_create_options` lists this many guest OS types, best known first:
-/// vSphere knows a few hundred.
-const OS_TYPES: usize = 25;
 
 #[tool_router(router = read_tools, vis = "pub(super)")]
 impl Handler {
@@ -253,7 +241,7 @@ pub async fn connection_refresh(b: &Bridge, p: RefreshParams) -> Result<Value, T
         app.revision >= asked_at && conns.iter().all(done)
     };
     let say = |_: &AppState| "Listing the machines again".to_owned();
-    let done = b.wait(READ_WAIT, listed, say).await?;
+    let done = b.wait(CALL_WAIT, listed, say).await?;
     let ids = bridge::short_ids(&b.app());
     let shown: Vec<&String> = live
         .iter()
@@ -266,7 +254,7 @@ pub async fn connection_refresh(b: &Bridge, p: RefreshParams) -> Result<Value, T
         true => "Listed again.".to_owned(),
         false => format!(
             "Still listing after {} s: connection_list shows when it's done.",
-            READ_WAIT.as_secs()
+            CALL_WAIT.as_secs()
         ),
     };
     if !out.is_empty() {
@@ -290,7 +278,7 @@ pub struct IsoListParams {
     /// Only ISOs whose name or store contains this, ignoring case.
     pub query: Option<String>,
     /// ISOs per answer: 50 unless given, 200 at most.
-    #[schemars(range(min = 1, max = 200))]
+    #[schemars(range(min = 1, max = LIST_PAGE_MOST))]
     pub limit: Option<u32>,
 }
 
@@ -305,7 +293,7 @@ pub async fn iso_list(b: &Bridge, p: IsoListParams) -> Result<Value, ToolError> 
             let read = |pr: Arc<dyn Provider>| async move {
                 pr.media().ok_or_else(no_media)?.isos(&vm).await
             };
-            let isos = b.fetch(conn, READ_WAIT, read).await;
+            let isos = b.fetch(conn, CALL_WAIT, read).await;
             let isos = isos.map_err(|e| failed("list the ISOs", e))?;
             (isos.into_iter().map(|i| (i, Vec::new())).collect(), 1)
         }
@@ -326,7 +314,7 @@ pub async fn iso_list(b: &Bridge, p: IsoListParams) -> Result<Value, ToolError> 
                 }
                 Ok((all, places.len()))
             };
-            let read = b.fetch(conn, READ_WAIT, read).await;
+            let read = b.fetch(conn, CALL_WAIT, read).await;
             read.map_err(|e| failed("list the ISOs", e))?
         }
         (None, None) => {
@@ -343,7 +331,7 @@ pub async fn iso_list(b: &Bridge, p: IsoListParams) -> Result<Value, ToolError> 
     }
     isos.sort_by_cached_key(|(i, _)| i.name.to_lowercase());
     let total = isos.len();
-    let limit = p.limit.unwrap_or(PAGE).clamp(1, MOST) as usize;
+    let limit = p.limit.unwrap_or(LIST_PAGE).clamp(1, LIST_PAGE_MOST) as usize;
     let iso = |(i, at): &(IsoImage, Vec<String>)| {
         json!({
             "id": i.r#ref.id.as_str(),
@@ -421,7 +409,7 @@ pub struct ActivityParams {
     /// Only what's still running.
     pub running_only: Option<bool>,
     /// Entries per answer: 20 unless given, 200 at most.
-    #[schemars(range(min = 1, max = 200))]
+    #[schemars(range(min = 1, max = LIST_PAGE_MOST))]
     pub limit: Option<u32>,
     /// "concise" unless given; "full" adds the connection, who started a task, when it ended,
     /// and an upload's or new machine's step.
@@ -494,7 +482,7 @@ pub async fn activity_list(b: &Bridge, p: ActivityParams) -> Result<Value, ToolE
         .map(|(_, out)| out)
         .collect();
     let total = listed.len();
-    let limit = p.limit.unwrap_or(ACTIVITY_PAGE).clamp(1, MOST) as usize;
+    let limit = p.limit.unwrap_or(ACTIVITY_PAGE).clamp(1, LIST_PAGE_MOST) as usize;
     let shown: Vec<Value> = listed.into_iter().take(limit).collect();
     let mut out = json!({"activity": shown});
     page(
@@ -559,7 +547,7 @@ pub async fn activity_cancel(b: &Bridge, p: CancelParams) -> Result<Value, ToolE
         .await?;
     let stopped = |app: &AppState| app.transfer(id).is_none_or(|t| !t.is_running());
     let say = |_: &AppState| "Waiting for it to stop and clean up".to_owned();
-    let stopped = b.wait(CANCEL_WAIT, stopped, say).await?;
+    let stopped = b.wait(ACTIVITY_CANCEL_WAIT, stopped, say).await?;
     let app = b.app();
     let ids = bridge::short_ids(&app);
     let mut out =

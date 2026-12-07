@@ -5,6 +5,7 @@
 use std::sync::RwLock;
 use std::time::Duration;
 
+use baud_core::tuning::VSPHERE_REPLY_BYTES;
 use baud_core::{AuthError, Error, PlatformKind, Result, Trust};
 use baud_net::SessionCell;
 use reqwest::{StatusCode, header};
@@ -18,8 +19,6 @@ use crate::xml::{self, Node};
 const COOKIE: &str = "vmware_soap_session";
 /// What we send when the server's version is unknown (before `RetrieveServiceContent`).
 const BASE_VERSION: &str = "6.5";
-/// Longer replies are refused rather than held in memory.
-const MAX_REPLY: usize = 64 << 20;
 
 pub struct Login {
     pub user: String,
@@ -191,7 +190,7 @@ impl Client {
         }
         let mut body = Vec::new();
         while let Some(chunk) = resp.chunk().await.map_err(baud_net::error)? {
-            if body.len() + chunk.len() > MAX_REPLY {
+            if body.len() + chunk.len() > VSPHERE_REPLY_BYTES {
                 return Err(Error::Protocol(format!("{op}: the reply is over 64 MiB")));
             }
             body.extend_from_slice(&chunk);
@@ -354,6 +353,7 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    use baud_core::tuning::VSPHERE_REPLY_BYTES as MAX_REPLY;
     use baud_net::testing::{CERT_SHA256, Resp, tls_server};
 
     use super::*;

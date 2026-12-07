@@ -37,7 +37,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use baud_core::tuning::{FEED_POLL, TASK_POLL};
+use baud_core::tuning::{FEED_POLL, PROXMOX_PAGE, TASK_POLL};
 use baud_core::{
     ActionSet, Change, ChangeHint, ConnectionId, ConsoleEndpoint, Consoles, Cursor, Error,
     GuestAgentState, ObjectRef, Page, PageRequest, PlatformKind, PowerOp, PowerState, Principal,
@@ -76,8 +76,6 @@ pub struct ProxmoxConfig {
     pub auth: ProxmoxAuth,
     pub tls: Trust,
 }
-
-const PAGE_SIZE: u32 = 500;
 
 struct Inner {
     client: Client,
@@ -671,7 +669,7 @@ impl Tasks for ProxmoxProvider {
             }
             None => 0,
         };
-        let size = page.size.unwrap_or(PAGE_SIZE).clamp(1, PAGE_SIZE);
+        let size = page.size.unwrap_or(PROXMOX_PAGE).clamp(1, PROXMOX_PAGE);
         let path = convert::guest_tasks_path(&at.node, at.vmid, start, size);
         let ts: Vec<ClusterTask> = self.inner.client.get(&path, "get task history").await?;
         let got = u32::try_from(ts.len()).unwrap_or(u32::MAX);

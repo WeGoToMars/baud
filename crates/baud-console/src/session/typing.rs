@@ -4,17 +4,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::{TYPE_INTERVAL, TYPE_PROGRESS_EVERY};
 use baud_rfb::{InputEvent, InputPolicy, SHIFT, key_for_char, untypable};
 
 use super::{ConsoleSession, ConsoleStatus, Shared};
-
-/// How long typing waits between key events: Shift down, the key down, the key up, Shift up.
-/// About 30 characters a second, slow enough for firmware setup screens and boot loaders,
-/// which drop keys that come faster than they poll.
-pub const TYPE_INTERVAL: Duration = Duration::from_millis(15);
-
-/// How often typing asks the view to rebuild with its progress.
-const TYPE_PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
 /// One [`ConsoleSession::type_text`] on its way.
 pub(super) struct Job {

@@ -19,6 +19,7 @@
 //! Permissions come from the VM's links: `snapshot:create`, and `snapshot:revertToCurrent` /
 //! `snapshot:removeAll`, which VCD offers only while the VM has a snapshot.
 
+use baud_core::tuning::VCD_PAGE;
 use baud_core::{
     DenyReason, Error, ObjectKind, ObjectRef, PowerState, Result, Snapshot, SnapshotFeatures,
     SnapshotSpec, Snapshots, TaskHandle, Verdict,
@@ -33,7 +34,6 @@ use crate::{VcdProvider, convert, ctx};
 pub(crate) const CREATE_REL: &str = "snapshot:create";
 pub(crate) const REVERT_REL: &str = "snapshot:revertToCurrent";
 pub(crate) const REMOVE_REL: &str = "snapshot:removeAll";
-const PAGE_SIZE: u32 = 128;
 /// Between the VM urn and the snapshot id in a snapshot's [`ObjectRef`].
 const SEP: char = '@';
 
@@ -212,11 +212,11 @@ impl Snapshots for VcdProvider {
         let mut all = Vec::new();
         let mut page = 1;
         loop {
-            let path = format!("{}?page={page}&pageSize={PAGE_SIZE}", snapshots_path(urn));
+            let path = format!("{}?page={page}&pageSize={VCD_PAGE}", snapshots_path(urn));
             let p: VmSnapshotPage = self.inner.client.get(&path, "get snapshots").await?;
             let got = p.values.len();
             all.extend(p.values);
-            if !convert::has_next_page(page, PAGE_SIZE, got, p.result_total) {
+            if !convert::has_next_page(page, VCD_PAGE, got, p.result_total) {
                 break;
             }
             page += 1;

@@ -9,6 +9,7 @@ use futures::stream::{self, BoxStream};
 use crate::error::{AuthError, Error, Result};
 use crate::ids::{ConnectionId, ObjectRef};
 use crate::page::{Page, PageRequest};
+use crate::tuning::TASK_FAILURE_BUDGET;
 use crate::vm::{PowerState, VmSummary};
 
 /// A server-side task: a VCD task id, a VIM task MoRef, a Proxmox UPID.
@@ -207,12 +208,9 @@ pub enum ChangeHint {
     Summary(Box<VmSummary>),
 }
 
-/// How long a task's status may keep failing with retryable errors before a watch gives up.
-const FAILURE_BUDGET: Duration = Duration::from_secs(120);
-
 /// Reads a task with `get` every `every` until it's terminal, yielding each reading: what
 /// [`Tasks::watch`] returns. Retryable errors (a 502, a dropped connection) are retried until
-/// they have lasted `FAILURE_BUDGET`; that error, or any other, is the last item. There is
+/// they have lasted `TASK_FAILURE_BUDGET`; that error, or any other, is the last item. There is
 /// no overall time limit.
 pub fn poll_until_done<'a, F, Fut>(get: F, every: Duration) -> BoxStream<'a, Result<TaskInfo>>
 where
@@ -234,7 +232,7 @@ where
                         && failing_since
                             .get_or_insert_with(tokio::time::Instant::now)
                             .elapsed()
-                            < FAILURE_BUDGET => {}
+                            < TASK_FAILURE_BUDGET => {}
                 Err(e) => return Some((Err(e), None)),
             }
         }

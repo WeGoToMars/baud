@@ -6,16 +6,17 @@
 //! previous watch and stops its task.
 //!
 //! The task sleeps until its next read is due ([`UsageView::next`]), so each VM has at most one
-//! request on its way. Failures back off ([`backoff`]) up to five minutes.
+//! request on its way. Failures back off ([`backoff`]).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use baud_core::tuning::USAGE_POLL;
+use baud_core::tuning::{USAGE_DAY_REREAD, USAGE_HOUR_REREAD, USAGE_POLL};
 use baud_core::{Error, Metric, MetricKind, ObjectRef, PowerState, Sample, Series, UsageRange};
 
 use crate::Shared;
 use crate::connection::Session;
+use crate::guest::backoff;
 use crate::vm::{Facet, Slot, Ticket};
 
 /// The kinds kept over time; the rest are only shown as current values.
@@ -60,16 +61,11 @@ pub struct UsageWatch {
     pub(crate) record: u64,
 }
 
-/// The wait after `failures` failures in a row: 30 s, 1, 2, 4 minutes, then 5.
-pub fn backoff(failures: u32) -> Duration {
-    Duration::from_secs((15u64 << failures.min(5)).min(300))
-}
-
 /// How often the platform's history is reread while watched: about one of its steps.
 fn history_refresh(range: UsageRange) -> Duration {
     match range {
-        UsageRange::Hour => Duration::from_secs(300),
-        UsageRange::Day => Duration::from_secs(1800),
+        UsageRange::Hour => USAGE_HOUR_REREAD,
+        UsageRange::Day => USAGE_DAY_REREAD,
     }
 }
 

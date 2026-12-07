@@ -2,11 +2,8 @@
 //! never up, screenshot pixels mapped back to the guest's, and the PNG.
 
 use baud_console::Capture;
+use baud_core::tuning::SCREENSHOT_BOX;
 use image::imageops::{self, FilterType};
-
-/// The box screenshots fit: about 1,334 of a model's visual tokens, the largest desktop
-/// Anthropic recommends for computer use.
-const BOX: (f64, f64) = (1280.0, 800.0);
 
 /// A guest's resolution and the size of the screenshot that shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +18,7 @@ impl Screen {
     /// The guest's screen at `guest`, scaled by `min(1, 1280 / w, 800 / h)`.
     pub fn of(guest: (u16, u16)) -> Screen {
         let (w, h) = (f64::from(guest.0.max(1)), f64::from(guest.1.max(1)));
-        let s = (BOX.0 / w).min(BOX.1 / h).min(1.0);
+        let s = (SCREENSHOT_BOX.0 / w).min(SCREENSHOT_BOX.1 / h).min(1.0);
         let side = |v: f64| ((v * s).round() as u32).max(1);
         Screen {
             guest,

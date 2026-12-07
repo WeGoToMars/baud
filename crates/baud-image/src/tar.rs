@@ -2,6 +2,7 @@
 //! and streamed in place without extracting them.
 
 use baud_core::Result;
+use baud_core::tuning::OVF_DESCRIPTOR_BYTES;
 
 use crate::util::Src;
 
@@ -104,7 +105,7 @@ pub(crate) fn members(src: &Src) -> Result<Vec<Member>> {
             .ok_or_else(|| src.bad(format!("the tar header at byte {at} has a bad size")))?;
         let data = at + 512;
         let small = |what: &str| -> Result<Vec<u8>> {
-            if size > 1 << 20 {
+            if size > OVF_DESCRIPTOR_BYTES {
                 return Err(src.bad(format!("its {what} record is too large")));
             }
             src.read_vec(data, size as usize)

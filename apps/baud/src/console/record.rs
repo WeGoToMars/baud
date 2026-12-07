@@ -35,9 +35,6 @@ static RECORD: Icon = Icon {
     body: r#"<circle cx="8" cy="8" r="4.5" fill="currentColor"/>"#,
 };
 
-/// How long quitting waits for recordings to finish their files.
-pub const QUIT_WAIT: Duration = Duration::from_secs(3);
-
 /// The video sizes the menu offers between Native and Custom.
 const PRESETS: [(&str, (u32, u32)); 4] = [
     ("720p", (1280, 720)),

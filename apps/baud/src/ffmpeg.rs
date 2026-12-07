@@ -17,7 +17,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use baud_console::{Capture, Changes};
-use baud_core::tuning::RECORDING_SIZE_EVERY;
+use baud_core::tuning::{RECORDING_ERROR_LINES, RECORDING_FPS, RECORDING_SIZE_EVERY};
 use tokio::sync::watch;
 
 /// The program's file name.
@@ -39,11 +39,8 @@ const HARDWARE: &[&str] = if cfg!(target_os = "macos") {
 /// The software H.264 encoders, after the hardware ones.
 const SOFTWARE: &[&str] = &["libx264", "libopenh264"];
 
-/// At most 30 frames a second.
-const FRAME_GAP: Duration = Duration::from_nanos(1_000_000_000 / 30);
-
-/// How many of ffmpeg's last error lines a failure shows.
-const TAIL: usize = 5;
+/// The time between frames: at most [`RECORDING_FPS`] a second.
+const FRAME_GAP: Duration = Duration::from_nanos(1_000_000_000 / RECORDING_FPS as u64);
 
 /// An ffmpeg that runs, and the H.264 encoders to try with it, best first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -509,7 +506,7 @@ impl Process {
     }
 }
 
-/// Reads `stderr` to its end, keeping its last [`TAIL`] lines in `lines`.
+/// Reads `stderr` to its end, keeping its last [`RECORDING_ERROR_LINES`] lines in `lines`.
 fn keep_tail(stderr: impl Read, lines: &Mutex<Vec<String>>) {
     let mut r = BufReader::new(stderr);
     let mut line = Vec::new();
@@ -520,7 +517,7 @@ fn keep_tail(stderr: impl Read, lines: &Mutex<Vec<String>>) {
             continue;
         }
         let mut kept = lines.lock().unwrap_or_else(|e| e.into_inner());
-        if kept.len() == TAIL {
+        if kept.len() == RECORDING_ERROR_LINES {
             kept.remove(0);
         }
         kept.push(text);

@@ -33,7 +33,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use baud_core::tuning::{FEED_POLL, TASK_POLL};
+use baud_core::tuning::{FEED_POLL, TASK_POLL, VCD_FULL_ERRORS, VCD_INNER_TASK_LIMIT, VCD_PAGE};
 use baud_core::{
     ActionSet, Change, ChangeHint, ConnectionId, ConsoleEndpoint, Consoles, Cursor, Error,
     ErrorCtx, LeaseInfo, LeaseRenewal, Leases, ObjectKind, ObjectRef, Page, PageRequest, Phase,
@@ -61,13 +61,6 @@ pub struct VcdConfig {
     pub tls: Trust,
 }
 
-const PAGE_SIZE: u32 = 128;
-/// How long a call may wait for a task it needs done before going on (video memory before the
-/// rest of a hardware change, a vApp's new network, the undeploy before a delete), or for one
-/// nothing can cancel.
-const INNER_LIMIT: Duration = Duration::from_secs(5 * 60);
-/// How many of a history page's failed tasks are read again for their whole message.
-const FULL_ERRORS: usize = 4;
 const LEASE_CONTENT_TYPE: &str =
     "application/vnd.vmware.vcloud.leaseSettingsSection+json;version=39.1";
 
@@ -182,7 +175,7 @@ impl Inner {
         };
         self.client
             .get(
-                &convert::vm_query_path(&filter, page, PAGE_SIZE),
+                &convert::vm_query_path(&filter, page, VCD_PAGE),
                 "get vm query",
             )
             .await
@@ -208,7 +201,7 @@ impl Inner {
             let recs = self.query_page(mine, page).await?;
             let got = recs.record.len();
             out.extend(recs.record);
-            if !convert::has_next_page(page, PAGE_SIZE, got, recs.total) {
+            if !convert::has_next_page(page, VCD_PAGE, got, recs.total) {
                 return Ok(out);
             }
             page += 1;
@@ -347,7 +340,8 @@ impl Inner {
 
     /// `task`, waited for briefly: nothing can cancel the wait.
     async fn finish(&self, task: &TaskJson) -> Result<()> {
-        self.wait(self.reading(task), INNER_LIMIT, None).await
+        self.wait(self.reading(task), VCD_INNER_TASK_LIMIT, None)
+            .await
     }
 
     fn target(&self, vm: &ObjectRef) -> Option<(ObjectRef, String)> {
@@ -582,7 +576,7 @@ impl Tasks for VcdProvider {
 
     /// The query service filtered by object href (the VM and its vApp: VCD logs vApp power
     /// and lease changes on the vApp), console tickets left out. A record holds only the first
-    /// line of a failure, so the newest `FULL_ERRORS` failed tasks are read for the rest.
+    /// line of a failure, so the newest `VCD_FULL_ERRORS` failed tasks are read for the rest.
     async fn for_object(
         &self,
         obj: &ObjectRef,
@@ -596,7 +590,7 @@ impl Tasks for VcdProvider {
             }
             None => 1,
         };
-        let size = page.size.unwrap_or(PAGE_SIZE).clamp(1, PAGE_SIZE);
+        let size = page.size.unwrap_or(VCD_PAGE).clamp(1, VCD_PAGE);
         let base = &self.inner.client.base;
         let objects: Vec<String> = [Some(obj), parent]
             .into_iter()
@@ -625,7 +619,7 @@ impl Tasks for VcdProvider {
             .map(|r| convert::task_from_record(r, conn))
             .collect();
         let failed = items.iter_mut().filter(|t| t.state == TaskState::Failed);
-        let full = failed.take(FULL_ERRORS).map(|t| async move {
+        let full = failed.take(VCD_FULL_ERRORS).map(|t| async move {
             if let Ok(TaskInfo { error: Some(e), .. }) = self.inner.task(&t.r#ref.id).await {
                 t.error = Some(e);
             }

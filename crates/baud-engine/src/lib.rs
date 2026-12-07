@@ -27,6 +27,7 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use baud_core::tuning::{BOOT_SETUP_SETTLE, CLEANUP_GRACE, ENGINE_THREADS, RUNTIME_GRACE};
 use baud_core::{
     ConnectionId, Error, HardwareChange, IsoImage, LeaseRenewal, ObjectRef, PowerOp, Provider,
 };
@@ -118,17 +119,12 @@ struct Outbox {
     latest: Option<Arc<AppState>>,
     delivering: bool,
 }
-/// How long `shutdown` waits for each logout.
-const LOGOUT_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long `shutdown` lets sign-ins on their way finish, so a session they authenticated is
-/// logged out rather than dropped.
+/// How long `shutdown` lets sign-ins on their way finish: shorter in tests.
 const LOGIN_GRACE: Duration = if cfg!(test) {
     Duration::from_millis(300)
 } else {
-    Duration::from_secs(5)
+    baud_core::tuning::LOGIN_GRACE
 };
-/// How long `shutdown` waits for the runtime's threads (a keychain prompt may hold one).
-const RUNTIME_GRACE: Duration = Duration::from_secs(1);
 
 struct Shared {
     /// The one engine lock. Transitions are short: async work is started or stopped after it
@@ -407,12 +403,12 @@ pub struct Engine {
 
 impl Engine {
     pub fn new() -> Self {
-        Self::with_cleanup_grace(transfers::CLEANUP_GRACE)
+        Self::with_cleanup_grace(CLEANUP_GRACE)
     }
 
     fn with_cleanup_grace(cleanup_grace: Duration) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(ENGINE_THREADS)
             .thread_name("baud-engine")
             .enable_all()
             .build()
@@ -700,7 +696,7 @@ fn dispatch(shared: &Arc<Shared>, command: Command) {
         }
         Command::Refresh(conn) => inventory::request_refresh(shared, conn, None),
         Command::Power(vm, op, seen) => {
-            boot::power(shared, vm, op, seen, false, boot::SETTLE, |_| {})
+            boot::power(shared, vm, op, seen, false, BOOT_SETUP_SETTLE, |_| {})
         }
         Command::Load(vm, facet) => load::request(shared, vm, facet),
         Command::WatchUsage(target) => usage::watch(shared, target),

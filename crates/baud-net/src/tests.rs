@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::time::Duration;
 
 use baud_core::AuthError;
 

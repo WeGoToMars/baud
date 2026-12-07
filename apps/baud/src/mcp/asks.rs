@@ -1,29 +1,24 @@
 //! Asking the owner. A call the policy asks about waits for an answer given in baud, never in
 //! the client: every client holds the same token, so an agent could answer its own question
 //! anywhere else. Each ask is a record in memory with a random id. A call waits up to
-//! [`WAIT`], then tells the agent to call again, and the same call again (the same tool,
+//! [`CALL_WAIT`], then tells the agent to call again, and the same call again (the same tool,
 //! arguments and machine) waits on the same ask. An ask has no timeout: it lasts until a call
 //! uses its answer, or it's withdrawn. Each answer is used by exactly one call.
+//!
+//! [`CALL_WAIT`]: baud_core::tuning::CALL_WAIT
 
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::{ASK_TEXT_CHARS, ASKS_WAITING, CONSOLE_GRANT};
 use baud_core::{ConnectionId, ObjectRef};
 use tokio::sync::watch;
 
-use super::policy::{CONSOLE_GRANT, Key, Machine, Policy, Save, Scope, Value};
+use super::policy::{Key, Machine, Policy, Save, Scope, Value};
 
-/// How long a call waits for the owner before telling the agent to call again: under the
-/// clients' own time limits.
-pub const WAIT: Duration = Duration::from_secs(45);
-
-/// The most asks that wait for the owner at once: each is a card in Agents, and an agent
-/// looping on new arguments would otherwise pile them up without end.
-const MOST_WAITING: usize = 20;
-
-/// What a call gets when [`MOST_WAITING`] asks wait already.
+/// What a call gets when [`ASKS_WAITING`] asks wait already.
 pub const TOO_MANY: &str = "Too many requests wait for the owner in baud; wait for an answer.";
 
 /// Why nothing can be set for one machine: its identity couldn't be read.
@@ -120,7 +115,7 @@ impl Ask {
 /// Text an agent passed, as an ask shows it: cut at 80 characters, and on one
 /// line, since a line break in it would put lines of the agent's own on the card.
 pub fn plain(text: &str) -> String {
-    (text.chars().take(80))
+    (text.chars().take(ASK_TEXT_CHARS))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
 }
@@ -137,7 +132,7 @@ pub enum Outcome {
     },
     /// The owner stopped the call, or the server stopped.
     Withdrawn,
-    /// [`MOST_WAITING`] asks wait already, so this one wasn't made.
+    /// [`ASKS_WAITING`] asks wait already, so this one wasn't made.
     TooMany,
 }
 
@@ -175,8 +170,10 @@ pub struct Asks {
 }
 
 impl Asks {
-    /// Calls wait `wait` for an answer ([`WAIT`] in the app). `on_change` runs after every
+    /// Calls wait `wait` for an answer ([`CALL_WAIT`] in the app). `on_change` runs after every
     /// change to the list, on whatever thread made it.
+    ///
+    /// [`CALL_WAIT`]: baud_core::tuning::CALL_WAIT
     pub fn new(wait: Duration, on_change: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             records: Mutex::new(Vec::new()),
@@ -243,7 +240,7 @@ impl Asks {
             let pending = records
                 .iter()
                 .filter(|r| *r.state.borrow() == AskState::Pending);
-            if pending.count() >= MOST_WAITING {
+            if pending.count() >= ASKS_WAITING {
                 return Ok(Outcome::TooMany);
             }
             let (state, waiting) = watch::channel(AskState::Pending);

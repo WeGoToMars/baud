@@ -28,7 +28,7 @@
 //!   template, vApp, or the VM added to a vApp, never that vApp or its other VMs), cancelling
 //!   the server's task first when one still runs. An upload VCD is still waiting for can't be
 //!   deleted and outlives a cancelled task, so cleanup sends the missing bytes as zeros (up to
-//!   `FILL_LIMIT`) and then deletes it.
+//!   `VCD_FILL_LIMIT`) and then deletes it.
 //! - Deleting a VM: VCD deletes only what is powered off *and* undeployed, and a VM can be off
 //!   but still deployed, so such a VM (or its vApp) is undeployed first; that undeploy is
 //!   waited for, the `DELETE` task is returned. A VM that is its vApp's only one takes the vApp
@@ -41,8 +41,7 @@ mod join;
 mod places;
 mod upload;
 
-use std::time::Duration;
-
+use baud_core::tuning::{SERVER_TASK_LIMIT, VCD_PAGE};
 use baud_core::{
     Error, GuestOs, ImageKind, ImageStore, IsoImage, Media, NewVm, NewVmOptions, ObjectRef,
     OsFamily, Phase, Progress, Provisioning, Result, TaskHandle, Upload, clean_name,
@@ -59,8 +58,6 @@ use join::{Joined, Joining};
 use places::{caps, joinable, place, store_of, upload_catalogs};
 use upload::tasks;
 
-/// How long one server task may run before the call gives up on it.
-const TASK_LIMIT: Duration = Duration::from_secs(4 * 3600);
 /// VCD's limit on vApp, VM, media and catalog item names.
 const NAME_MAX: usize = 128;
 
@@ -258,7 +255,7 @@ impl VcdProvider {
     async fn wait(&self, task: &TaskJson, phase: Phase, progress: &Progress) -> Result<()> {
         let task = self.inner.reading(task);
         self.inner
-            .wait(task, TASK_LIMIT, Some((progress, phase)))
+            .wait(task, SERVER_TASK_LIMIT, Some((progress, phase)))
             .await
     }
 
@@ -283,7 +280,7 @@ impl Provisioning for VcdProvider {
         let (client, me) = (self.client(), self.inner.info.principal.name.as_str());
         let q: Value = client
             .get(
-                "api/query?type=orgVdc&format=records&pageSize=128",
+                &format!("api/query?type=orgVdc&format=records&pageSize={VCD_PAGE}"),
                 "get vdc query",
             )
             .await?;
@@ -294,7 +291,7 @@ impl Provisioning for VcdProvider {
             .collect();
         let profiles: Value = client
             .get(
-                "api/query?type=orgVdcStorageProfile&format=records&pageSize=128",
+                &format!("api/query?type=orgVdcStorageProfile&format=records&pageSize={VCD_PAGE}"),
                 "get storage query",
             )
             .await

@@ -15,13 +15,15 @@ fn two_writers_rotate_whole_records() {
     first.flush().unwrap();
 
     let (mut second, _) = start(dir.path().into()).unwrap();
-    second.write_all(&vec![b'x'; LIMIT as usize]).unwrap();
+    second
+        .write_all(&vec![b'x'; LOG_FILE_BYTES as usize])
+        .unwrap();
     second.flush().unwrap();
 
     first.write_all(b"last\n").unwrap();
     first.flush().unwrap();
     let previous = fs::read(old).unwrap();
-    assert_eq!(previous.len(), LIMIT as usize);
+    assert_eq!(previous.len(), LOG_FILE_BYTES as usize);
     assert!(previous.iter().all(|&b| b == b'x'));
     assert_eq!(fs::read(active).unwrap(), b"last\n");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);

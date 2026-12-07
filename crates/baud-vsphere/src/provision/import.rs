@@ -5,9 +5,9 @@
 //! alive during long uploads. On failure or cancel the lease is aborted and the VM, if one was
 //! left behind, destroyed.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use baud_core::tuning::IMPORT_LEASE_PROGRESS;
+use baud_core::tuning::{IMPORT_LEASE_PROGRESS, VSPHERE_LEASE_READY};
 use baud_core::{Error, Phase, Progress, Result};
 use baud_image::{Meter, Package};
 use reqwest::Method;
@@ -19,9 +19,6 @@ use crate::Inner;
 use crate::convert::{self, ctx};
 use crate::vim::{self, ImportParams, MoRef, ObjSpec, PropSpec};
 use crate::xml::Node;
-
-/// How long the server may take to create the VM and its disks before the upload starts.
-const LEASE_READY_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// Where the VM goes.
 pub struct Placement {
@@ -336,7 +333,7 @@ async fn wait_ready(inner: &Inner, lease: &MoRef, progress: &Progress) -> Result
                     ctx: ctx("import"),
                 });
             }
-            LeaseState::Waiting if started.elapsed() > LEASE_READY_LIMIT => {
+            LeaseState::Waiting if started.elapsed() > VSPHERE_LEASE_READY => {
                 return Err(Error::Server {
                     status: 504,
                     code: None,

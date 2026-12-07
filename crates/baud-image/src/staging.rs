@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use baud_core::tuning::IO_CHUNK;
 use baud_core::{Error, ImageKind, LocalImage, Phase, Progress, Result, VmdkVariant};
 use tempfile::TempDir;
 
@@ -176,7 +177,7 @@ impl Staging {
     }
 }
 
-/// Copies `len` bytes at `offset` of `src` to `out` in [`crate::body::CHUNK`]s.
+/// Copies `len` bytes at `offset` of `src` to `out` in [`IO_CHUNK`]s.
 fn copy_range(src: &Path, offset: u64, len: u64, out: &Path, progress: &Progress) -> Result<()> {
     use std::io::{Read, Seek, SeekFrom, Write};
     let mut from = std::fs::File::open(src).map_err(|e| crate::io(src, e))?;
@@ -184,7 +185,7 @@ fn copy_range(src: &Path, offset: u64, len: u64, out: &Path, progress: &Progress
         .map_err(|e| crate::io(src, e))?;
     let mut from = from.take(len);
     let mut to = std::fs::File::create_new(out).map_err(|e| crate::io(out, e))?;
-    let mut buf = vec![0u8; crate::body::CHUNK];
+    let mut buf = vec![0u8; IO_CHUNK];
     let mut done = 0;
     progress.report(Phase::Preparing, 0, Some(len));
     loop {

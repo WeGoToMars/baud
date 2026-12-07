@@ -3,17 +3,13 @@
 
 use std::sync::Arc;
 
+use baud_core::tuning::{ACTIVITY_TASKS, HISTORY_PAGE};
 use baud_core::{Error, ObjectRef, TaskHandle, TaskInfo, TaskState};
 use futures::StreamExt;
 
 use crate::connection::{Live, Session};
 use crate::vm::{Guard, Ticket};
 use crate::{AppState, Facet, HistoryView, Shared};
-
-/// Tasks kept in the activity list.
-const TASK_HISTORY: usize = 50;
-/// Tasks per page of a VM's history.
-const HISTORY_PAGE: u32 = 20;
 
 /// Shows `task` in the activity list (and on its row among the user's own tasks, if listed)
 /// and, when it ends, marks the history of each VM it acted on for a reread. `origin`, for a
@@ -55,7 +51,7 @@ pub(crate) fn record_task(
     }
     s.tasks.retain(|t| t.r#ref != task.r#ref);
     s.tasks.insert(0, task);
-    s.tasks.truncate(TASK_HISTORY);
+    s.tasks.truncate(ACTIVITY_TASKS);
 }
 
 /// Records `handle`'s task and follows it until it finishes. Returns why it failed, if it did.

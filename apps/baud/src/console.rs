@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use baud_console::{ConsoleSession, ConsoleStats, ConsoleStatus, InputPolicy};
-use baud_core::tuning::CONSOLE_READOUT_EVERY;
+use baud_core::tuning::{CONSOLE_READOUT_EVERY, WINDOW_SLOTS};
 use baud_core::{ConnectionId, Error, ObjectRef, Provider};
 use baud_engine::Seen;
 use rune::Tx;
@@ -311,7 +311,7 @@ pub fn close_at(s: &mut State, place: Place) {
 /// Closes every console and console window (the main window is closing).
 pub fn close_all(s: &mut State) {
     close(s);
-    for i in 0..console_window::SLOTS {
+    for i in 0..WINDOW_SLOTS {
         console_window::close(s, i);
     }
 }

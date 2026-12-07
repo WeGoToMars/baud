@@ -17,6 +17,7 @@
 
 use std::time::Duration;
 
+use baud_core::tuning::LIST_WAIT;
 use baud_core::{ObjectRef, PowerOp, PowerState, Verdict};
 use baud_engine::{AppState, Cached, Engine, Facet, Seen};
 use rmcp::handler::server::wrapper::Parameters;
@@ -38,16 +39,13 @@ mod media;
 mod settings;
 mod snapshots;
 
-/// How long a change waits for its platform task before answering that it still runs:
-/// under most clients' own limit for a call once an ask is answered.
+/// How long a change waits for its platform task before answering that it still runs: shorter
+/// in tests.
 const TASK_WAIT: Duration = if cfg!(test) {
     Duration::from_secs(3)
 } else {
-    Duration::from_secs(120)
+    baud_core::tuning::TASK_WAIT
 };
-
-/// How long it then waits for baud's list to show what the task did.
-pub(super) const LIST_WAIT: Duration = Duration::from_secs(15);
 
 #[tool_router(router = control_tools, vis = "pub(super)")]
 impl Handler {

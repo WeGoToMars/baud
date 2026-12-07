@@ -24,8 +24,9 @@ mod transfer;
 
 use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use baud_core::tuning::{SERVER_TASK_LIMIT, VSPHERE_ISO_SEARCHES, VSPHERE_PRIV_BATCH};
 use baud_core::{
     DELETE_NEEDS_OFF, Error, ImageKind, IsoImage, NewVm, NewVmOptions, ObjectKind, ObjectRef,
     Phase, Progress, Provisioning, Result, TaskHandle, Upload, VmSource, clean_name, size_label,
@@ -51,13 +52,8 @@ const FALLBACK_MAX_CPUS: u32 = 128;
 const FALLBACK_MAX_MEMORY_MIB: u64 = 6 * 1024 * 1024;
 /// VM names longer than this are refused by vCenter.
 const MAX_NAME: usize = 80;
-/// `HasPrivilegeOnEntities` per call.
-const PRIV_BATCH: usize = 100;
-/// Datastores searched for ISOs at once.
-const SEARCH_CONCURRENCY: usize = 4;
 /// `searchCaseInsensitive` covers other spellings where the host honours it.
 const ISO_PATTERNS: &[&str] = &["*.iso", "*.ISO"];
-const TASK_LIMIT: Duration = Duration::from_secs(60 * 60);
 const GIB: u64 = 1 << 30;
 
 fn invalid(message: impl Into<String>, op: &'static str) -> Error {
@@ -142,7 +138,7 @@ async fn wait_task(inner: &Inner, resp: &Node, op: &'static str) -> Result<Optio
                 };
                 return Err(convert::map_fault(&f, ctx(op)));
             }
-            _ if started.elapsed() > TASK_LIMIT => {
+            _ if started.elapsed() > SERVER_TASK_LIMIT => {
                 return Err(Error::Server {
                     status: 504,
                     code: None,
@@ -195,7 +191,7 @@ impl Inner {
         ];
         let entities = inv.privilege_entities();
         let mut all = std::collections::HashMap::new();
-        for chunk in entities.chunks(PRIV_BATCH) {
+        for chunk in entities.chunks(VSPHERE_PRIV_BATCH) {
             let refs: Vec<&MoRef> = chunk.iter().collect();
             let body = |key: &str| vim::has_privilege_on_entities(am, &refs, key, &privs);
             match self.client.call_as_session(body, "check privileges").await {
@@ -377,7 +373,7 @@ impl Provisioning for VsphereProvider {
             .filter_map(|d| Some(inner.search_isos(d, d.browser.as_ref()?)))
             .collect();
         let searches: Vec<_> = futures::stream::iter(jobs)
-            .buffer_unordered(SEARCH_CONCURRENCY)
+            .buffer_unordered(VSPHERE_ISO_SEARCHES)
             .collect()
             .await;
         let (mut isos, mut failed, mut searched) = (Vec::new(), None, false);

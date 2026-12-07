@@ -4,9 +4,10 @@ mod typing;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use baud_core::ConsoleEndpoint;
+use baud_core::tuning::{FIT_CHECK, FIT_MIN, FIT_POLL, FIT_SETTLE};
 use baud_rfb::{
     Connection, CursorShape, DisconnectReason, FrameSink, Framebuffer, InputEvent, InputPolicy,
     KeyCode, Rect, RfbEvent,
@@ -16,7 +17,7 @@ use tokio::sync::watch;
 
 use crate::stats::{ConsoleStats, Meter, Protocol};
 use typing::Job;
-pub use typing::{TYPE_INTERVAL, TypeTextError, Typing, TypingProgress};
+pub use typing::{TypeTextError, Typing, TypingProgress};
 
 /// Where a session is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,24 +107,12 @@ struct Fit {
     view: Option<(u16, u16)>,
 }
 
-/// How long the view's size has to hold still before the guest is asked to match it. A window
-/// being dragged larger reports every few pixels; the guest gets the size it ends at.
-pub const FIT_SETTLE: Duration = Duration::from_millis(400);
-
-/// How long the guest gets to take a new resolution before [`ConsoleSession::fit_shortfall`]
-/// says it didn't. Windows with VMware Tools takes well under a second.
-pub const FIT_CHECK: Duration = Duration::from_secs(3);
-
 /// A resolution the guest was asked for and didn't grow to: see [`ConsoleSession::fit_shortfall`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FitShortfall {
     pub asked: (u16, u16),
     pub got: (u16, u16),
 }
-
-/// The smallest resolution [`ConsoleSession::fit_guest`] asks for; a smaller view scales it down.
-/// Guests (Windows' minimum is 800 × 600 for setup screens) don't do much below this.
-pub const FIT_MIN: (u16, u16) = (640, 480);
 
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
@@ -278,7 +267,7 @@ async fn guest_answer(
         if fit.has_changed().unwrap_or(true) {
             return None;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(FIT_POLL).await;
     }
 }
 

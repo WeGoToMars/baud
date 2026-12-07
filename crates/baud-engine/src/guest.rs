@@ -6,15 +6,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use baud_core::tuning::THUMBNAIL_MIN_INTERVAL;
+use baud_core::tuning::{RETRY_BACKOFF_FIRST, RETRY_BACKOFF_MAX, THUMBNAIL_MIN_INTERVAL};
 use baud_core::{Error, GuestToolsKind, ObjectRef, PowerState, Thumbnail};
 
 use crate::Shared;
 use crate::vm::{Facet, VmRecord};
-
-/// The pause after the first failed fetch; it doubles with each further failure.
-const FIRST_BACKOFF: Duration = Duration::from_secs(15);
-const MAX_BACKOFF: Duration = Duration::from_secs(300);
 
 /// What a connection's platform can tell about guests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,10 +32,12 @@ pub struct ThumbnailView {
     pub retry_at: Instant,
 }
 
-fn backoff(failures: u32) -> Duration {
-    FIRST_BACKOFF
+/// The pause after `failures` failed reads in a row, of a thumbnail or of usage:
+/// [`RETRY_BACKOFF_FIRST`], doubling with each further failure up to [`RETRY_BACKOFF_MAX`].
+pub(crate) fn backoff(failures: u32) -> Duration {
+    RETRY_BACKOFF_FIRST
         .saturating_mul(1 << failures.saturating_sub(1).min(8))
-        .min(MAX_BACKOFF)
+        .min(RETRY_BACKOFF_MAX)
 }
 
 pub(crate) fn no_guest() -> Error {
@@ -141,7 +139,7 @@ mod tests {
         });
         let v = &s.thumbnail(&vm2).unwrap();
         assert_eq!(v.failures, 1);
-        assert!(v.retry_at >= Instant::now() + Duration::from_secs(14));
+        assert!(v.retry_at >= Instant::now() + RETRY_BACKOFF_FIRST - Duration::from_secs(1));
         engine.dispatch(Command::Load(vm2.clone(), Facet::Thumbnail));
         assert!(!engine.snapshot().loading(&vm2, Facet::Thumbnail));
         assert_eq!(mock.guest_calls().1, 2, "backing off");

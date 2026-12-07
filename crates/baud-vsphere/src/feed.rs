@@ -5,15 +5,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use baud_core::tuning::{VSPHERE_FEED_MIN_GAP, VSPHERE_FEED_WAIT};
+use baud_core::tuning::{
+    VSPHERE_FEED_BACKOFF_MAX, VSPHERE_FEED_BACKOFF_MIN, VSPHERE_FEED_MIN_GAP, VSPHERE_FEED_SLACK,
+    VSPHERE_FEED_WAIT,
+};
 use baud_core::{Change, ChangeHint, Error, ObjectKind, ObjectRef, Result, TaskState};
 use futures::stream::BoxStream;
 
 use crate::convert::{ObjectUpdate, UpdateKind, VmRecord};
 use crate::vim::{MoRef, ObjSpec, PropSpec};
 use crate::{Inner, convert, lock, vim};
-
-const FEED_BACKOFF_MAX: Duration = Duration::from_secs(60);
 
 /// A private property collector and VM view for one feed; destroyed when the feed is dropped.
 struct Collector {
@@ -207,7 +208,7 @@ impl Feed {
         }
         let wait = VSPHERE_FEED_WAIT.as_secs() as u32;
         let body = vim::wait_for_updates(&collector.pc, &self.version, wait);
-        let timeout = VSPHERE_FEED_WAIT + Duration::from_secs(30);
+        let timeout = VSPHERE_FEED_WAIT + VSPHERE_FEED_SLACK;
         let next_wait = tokio::time::Instant::now() + VSPHERE_FEED_MIN_GAP;
         let generation = collector.generation;
         match self
@@ -249,7 +250,7 @@ impl Feed {
             return Err(e);
         }
         self.lose();
-        self.backoff = (self.backoff * 2).clamp(Duration::from_secs(2), FEED_BACKOFF_MAX);
+        self.backoff = (self.backoff * 2).clamp(VSPHERE_FEED_BACKOFF_MIN, VSPHERE_FEED_BACKOFF_MAX);
         tokio::time::sleep(self.backoff).await;
         Ok(Vec::new())
     }

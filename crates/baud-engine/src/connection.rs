@@ -13,6 +13,7 @@ use std::future::Future;
 use std::ops::Deref;
 use std::sync::Arc;
 
+use baud_core::tuning::LOGOUT_TIMEOUT;
 use baud_core::{ConnectionId, Error, ObjectRef, Provider};
 use futures::StreamExt;
 use tokio::task::AbortHandle;
@@ -21,8 +22,8 @@ use crate::inventory::{self, RefreshJob};
 use crate::state::{Inventory, Platform, VmRow};
 use crate::vm::VmRecord;
 use crate::{
-    AppState, ConnStatus, ConnectionView, Engine, GuestSupport, LOGOUT_TIMEOUT, NoticeKind, Shared,
-    UsageWatch, track,
+    AppState, ConnStatus, ConnectionView, Engine, GuestSupport, NoticeKind, Shared, UsageWatch,
+    track,
 };
 
 /// Everything the engine knows, behind its one lock: the records that own each connection and

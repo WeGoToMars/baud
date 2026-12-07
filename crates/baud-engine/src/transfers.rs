@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use baud_core::tuning::TRANSFER_PUBLISH_EVERY;
+use baud_core::tuning::{RATE_MIN_SPAN, RATE_WINDOW, TRANSFER_PUBLISH_EVERY};
 use baud_core::{
     ConnectionId, Error, IsoImage, LocalImage, NewVm, ObjectRef, Phase, Progress, Provider,
     Provisioning, Step, Upload, VmSource,
@@ -19,12 +19,6 @@ use baud_image::Staging;
 
 use crate::connection::Session;
 use crate::{AppState, NoticeKind, Shared, inventory, lock};
-
-/// The span a transfer rate is averaged over.
-const RATE_WINDOW: Duration = Duration::from_secs(3);
-/// How long a job whose session ended gets to clean up on the server before the session logs
-/// out. Cloud Director takes about 35 s to cancel and delete a partial upload.
-pub(crate) const CLEANUP_GRACE: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransferKind {
@@ -169,7 +163,7 @@ impl RateSampler {
         self.last_publish = Some(now);
         let rate = match (self.samples.front(), self.samples.back()) {
             (Some(&(t0, d0)), Some(&(t1, d1)))
-                if bytes && t1.duration_since(t0) >= Duration::from_millis(500) =>
+                if bytes && t1.duration_since(t0) >= RATE_MIN_SPAN =>
             {
                 Some(d1.saturating_sub(d0) as f64 / t1.duration_since(t0).as_secs_f64())
             }

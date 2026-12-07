@@ -29,8 +29,8 @@ pub use baud_rfb::{
     key_for_char, key_for_code, parse_chord, untypable,
 };
 pub use session::{
-    Capture, Changes, ConsoleMonitor, ConsoleSession, ConsoleStatus, FIT_CHECK, FIT_MIN,
-    FIT_SETTLE, FitShortfall, TYPE_INTERVAL, TypeTextError, Typing, TypingProgress,
+    Capture, Changes, ConsoleMonitor, ConsoleSession, ConsoleStatus, FitShortfall, TypeTextError,
+    Typing, TypingProgress,
 };
 pub use stats::{ConsoleStats, Protocol};
 pub use view::{ConsoleView, MonitorView};

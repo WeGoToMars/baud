@@ -9,8 +9,7 @@
 //! vCenter (`HostSystem.config.certificate`), over the trusted connection, so pinning it trusts
 //! no more than the connection does. The session cookie only ever goes to the connection's host.
 
-use std::time::Duration;
-
+use baud_core::tuning::UPLOAD_TIMEOUT;
 use baud_core::{Error, PlatformKind, Result, Trust};
 use baud_image::{FileBody, Meter, Outgoing, guarded};
 use reqwest::{Method, StatusCode, header};
@@ -19,9 +18,6 @@ use url::Url;
 
 use crate::convert::ctx;
 use crate::xml::Node;
-
-/// The longest one file may take to send (a large disk over a slow link).
-const TRANSFER_TIMEOUT: Duration = Duration::from_secs(24 * 3600);
 
 /// The client a transfer goes through, and the session cookie when it goes to our own host.
 pub struct Route {
@@ -82,7 +78,7 @@ pub async fn send(route: &Route, t: &Transfer<'_>, meter: &Meter, op: &'static s
             .request(t.method.clone(), t.url.clone())
             .header(header::CONTENT_TYPE, t.content_type)
             .header(header::CONTENT_LENGTH, f.len)
-            .timeout(TRANSFER_TIMEOUT)
+            .timeout(UPLOAD_TIMEOUT)
             .body(reqwest::Body::wrap(body));
         if t.overwrite {
             req = req.header("Overwrite", "t");
@@ -152,6 +148,8 @@ fn base64(s: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     /// vcsim's host certificate, read through vCenter; the expected value is

@@ -8,6 +8,7 @@
 
 use baud_console::{ConsoleStatus, MonitorView};
 use baud_core::ObjectRef;
+use baud_core::tuning::WINDOW_SLOTS as SLOTS;
 use baud_engine::Seen;
 use rune::{
     Align, AppHandle, Chrome, Color, Cx, DisplayTarget, El, MacWindowOptions, OverlayPlacement,
@@ -18,9 +19,6 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 
 use crate::State;
 use crate::console::{self, Console, Link, POP_OUT, Place, TO_MAIN};
-
-/// How many consoles can be in windows at once.
-pub const SLOTS: usize = 4;
 
 /// The toolbar's height in a pop-out window.
 const BAR: f32 = 40.0;

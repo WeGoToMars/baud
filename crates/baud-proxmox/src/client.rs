@@ -2,9 +2,9 @@
 //! re-login on 401, and mapping PVE errors to `baud_core::Error`. Tokens, tickets and
 //! passwords never reach logs or error messages.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use baud_core::tuning::PROXMOX_TICKET_RENEW;
+use baud_core::tuning::{PROXMOX_TICKET_RENEW, UPLOAD_TIMEOUT};
 use baud_core::{AuthError, Error, PlatformKind, Result, Trust};
 use baud_net::{SessionCell, send};
 use reqwest::{Method, RequestBuilder, StatusCode, header};
@@ -14,9 +14,6 @@ use url::Url;
 
 use crate::convert;
 use crate::model::TicketReply;
-
-/// Uploads replace the 60-second request timeout with this; stalls are caught by the caller.
-const UPLOAD_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub enum Credentials {
     /// `user@realm!tokenid` and the token's secret.

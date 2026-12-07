@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use baud_core::tuning::FIT_SETTLE;
 use baud_core::{ConnectionId, ConsoleEndpoint, Provider, Trust, mock::MockProvider};
 use baud_engine::Engine;
 use futures::SinkExt;
@@ -160,11 +161,7 @@ fn keeps_a_guest_resolution_until_fit_is_reenabled_and_explains_a_guest_limit() 
     assert!(states(&rt, "console-fit-toggle").contains(&"checked".into()));
     rt.click("console-fit-toggle");
     rt.set_viewport((1500.0, 900.0), 1.0);
-    crate::testing::busy(
-        &mut rt,
-        (baud_console::FIT_SETTLE * 2).as_secs_f64(),
-        |_| {},
-    );
+    crate::testing::busy(&mut rt, (FIT_SETTLE * 2).as_secs_f64(), |_| {});
     assert_eq!(resolution(&rt).as_deref(), Some(before.as_str()));
     assert_eq!(sizes(), initial_requests);
 

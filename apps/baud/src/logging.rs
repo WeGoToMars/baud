@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
 use std::thread::{self, ThreadId};
 
+use baud_core::tuning::LOG_FILE_BYTES;
 use rune::{MenuItem, Tx};
 use tracing_subscriber::filter::{LevelFilter, Targets, filter_fn};
 use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_subscriber::prelude::*;
 
-const LIMIT: u64 = 5 * 1024 * 1024;
 static LOG: OnceLock<Writer> = OnceLock::new();
 
 enum Record {
@@ -61,14 +61,14 @@ fn write_log(dir: &Path, records: mpsc::Receiver<Record>) -> io::Result<()> {
     for record in records {
         match record {
             Record::Line(line) => {
-                let line = if line.len() as u64 <= LIMIT {
+                let line = if line.len() as u64 <= LOG_FILE_BYTES {
                     &line
                 } else {
                     b"WARN baud: oversized log record omitted\n".as_slice()
                 };
                 // Keep the active file's identity stable so every process locks the same file.
                 file.lock()?;
-                if file.seek(SeekFrom::End(0))? + line.len() as u64 > LIMIT {
+                if file.seek(SeekFrom::End(0))? + line.len() as u64 > LOG_FILE_BYTES {
                     file.rewind()?;
                     io::copy(&mut file, &mut File::create(dir.join("baud.log.1"))?)?;
                     file.set_len(0)?;

@@ -8,6 +8,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use baud_core::tuning::{LIST_WAIT, USERS_NAMED};
 use baud_core::{
     ConnectionId, GroupChange, GroupDetail, LeaseRenewal, PowerState, Provider, SnapshotSpec,
 };
@@ -20,7 +21,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-use super::{LIST_WAIT, Op, possible, sent};
+use super::{Op, possible, sent};
 use crate::dialog::Done;
 use crate::mcp::asks::plain;
 use crate::mcp::bridge::{self, Bridge};
@@ -289,7 +290,11 @@ async fn checked(
             let users = ask(b, conn, "the org's users", read).await?;
             let found = users.iter().find(|u| u.name.eq_ignore_ascii_case(&user));
             let Some(found) = found else {
-                let names: Vec<&str> = users.iter().take(20).map(|u| u.name.as_str()).collect();
+                let names: Vec<&str> = users
+                    .iter()
+                    .take(USERS_NAMED)
+                    .map(|u| u.name.as_str())
+                    .collect();
                 let why = format!(
                     "its org has no user \"{}\"; its users: {}",
                     plain(&user),

@@ -46,6 +46,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+use baud_core::tuning::VSPHERE_PAGE;
 use baud_core::{
     Action, ActionSet, Change, ConnectionId, Consoles, Error, ObjectKind, ObjectRef, PlatformKind,
     PowerOp, Provider, ProviderInfo, Result, Snapshot, SnapshotFeatures, SnapshotSpec, Snapshots,
@@ -71,9 +72,6 @@ pub struct VsphereConfig {
     /// The usual self-signed certificate needs a pin (see `baud_net::probe_fingerprint`).
     pub tls: Trust,
 }
-
-/// `RetrievePropertiesEx` asks for this many objects per page; the server may send fewer.
-const PAGE_SIZE: u32 = 250;
 
 struct Inner {
     client: Client,
@@ -286,7 +284,7 @@ impl Inner {
                 }],
                 &[ObjSpec::View(&view)],
             );
-            match self.retrieve(&spec, Some(PAGE_SIZE), "list vms").await {
+            match self.retrieve(&spec, Some(VSPHERE_PAGE), "list vms").await {
                 Err(Error::NotFound { .. }) if attempt == 0 => continue,
                 other => return other,
             }

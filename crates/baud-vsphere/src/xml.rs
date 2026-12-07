@@ -4,14 +4,12 @@
 
 use std::fmt::Write as _;
 
+use baud_core::tuning::VSPHERE_XML_DEPTH;
 pub use baud_image::xml::{Node, escape as esc, parse_bool};
-
-/// Deeper replies are refused: snapshot and delta-disk chains nest, but not this far.
-const MAX_DEPTH: usize = 256;
 
 /// Parses a whole reply into a synthetic root whose children are the top-level elements.
 pub fn parse(xml: &str) -> Result<Node, String> {
-    baud_image::xml::parse(xml, MAX_DEPTH)
+    baud_image::xml::parse(xml, VSPHERE_XML_DEPTH)
 }
 
 /// A managed entity's name as typed. The API escapes `/`, `\` and `%` in it as `%2f`, `%5c` and

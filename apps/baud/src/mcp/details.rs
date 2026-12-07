@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use baud_core::tuning::{
-    ABOUT_STALE, GUEST_STATUS_STALE, HISTORY_STALE, NETWORK_STALE, PERMISSIONS_FRESH,
-    SNAPSHOTS_FRESH,
+    ABOUT_STALE, GUEST_STATUS_STALE, HISTORY_SHOWN, HISTORY_STALE, NETWORK_STALE,
+    PERMISSIONS_FRESH, SNAPSHOTS_FRESH,
 };
 use baud_core::{
     ActionSet, BootConfig, CdDrive, DenyReason, Error, GuestStatus, HardwareConfig, LeaseInfo,
@@ -23,16 +23,12 @@ use super::machines::{self, Detail, cut};
 use super::policy::{self, Call, Key, Policy, Target};
 use super::read::{revision, snake, stamp, task, tidy};
 
-/// How long `vm_get` and `group_get` wait for what they read, all parts at once: a part the
-/// platform is slow with comes back as still reading, so the rest isn't held up.
+/// How long `vm_get` and `group_get` wait for what they read: shorter in tests.
 pub(super) const PART_WAIT: Duration = if cfg!(test) {
     Duration::from_secs(2)
 } else {
-    Duration::from_secs(15)
+    baud_core::tuning::PART_WAIT
 };
-
-/// A machine's newest tasks that `history` shows, unless `detail` is "full".
-const HISTORY: usize = 10;
 
 /// `vm_get`'s parameters.
 #[derive(Deserialize, JsonSchema)]
@@ -553,7 +549,7 @@ fn history(app: &AppState, vm: &ObjectRef, full: bool) -> Result<Value, String> 
     if h.read_at.is_none() {
         return Err(still());
     }
-    let shown = if full { h.tasks.len() } else { HISTORY };
+    let shown = if full { h.tasks.len() } else { HISTORY_SHOWN };
     let tasks: Vec<Value> = h.tasks.iter().take(shown).map(|t| task(t, full)).collect();
     let more = h.tasks.len() > shown || h.next.is_some();
     Ok(json!({"tasks": tasks, "more": more}))
