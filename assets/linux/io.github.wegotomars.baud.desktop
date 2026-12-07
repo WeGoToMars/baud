@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=baud
+GenericName=Virtual Machine Manager
+Comment=Manage virtual machines on Cloud Director, Proxmox VE and vSphere
+# %u: a vmrc:// link the desktop opens arrives as baud's argument.
+Exec=baud %u
+Icon=io.github.wegotomars.baud
+Terminal=false
+Categories=System;
+MimeType=x-scheme-handler/vmrc;

@@ -507,6 +507,8 @@ fn sign_out(s: &mut State) -> impl FnOnce() + Send + use<> {
 fn main() {
     // Only `vmrc://` launch arguments are links (Windows, Linux; macOS asks the bundle).
     rune::url_schemes(["vmrc"]);
+    // Wayland's app_id and X11's WM_CLASS: names the desktop file, so docks match the window.
+    rune::set_app_id("io.github.wegotomars.baud");
     if !rune::is_headless() {
         // One baud per user: launching it again brings the running one's window forward
         // (Rune's default reopen). A run on another connections file (labs) runs beside it.

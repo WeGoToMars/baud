@@ -59,11 +59,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Built on ubuntu-24.04, so the gnu binary needs glibc 2.39 or newer. Ubuntu 24.04,
+          # Debian 13 and RHEL 10 have that.
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-26.04
+            os: ubuntu-24.04
             archive: tar.gz
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-26.04
+            os: ubuntu-24.04
             archive: tar.gz
             cross_linux_arm64: true
           # macos-26: its Xcode compiles the Icon Composer icon into the bundle.
@@ -104,7 +106,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          prefix-key: release-${{ matrix.target }}
+          prefix-key: release-${{ matrix.target }}-${{ matrix.os }}
 
       - name: Build release binary
         run: cargo build --release --locked -p baud --target "${{ matrix.target }}"
@@ -114,6 +116,15 @@ jobs:
         run: |
           mkdir -p dist
           tar -czf "dist/baud-${{ matrix.target }}.tar.gz" -C "target/${{ matrix.target }}/release" baud
+
+      # The tarball's binary plus the desktop file (app menu, vmrc:// links) and the icon; their
+      # metadata is in apps/baud/Cargo.toml. rust-cache keeps the installed tools between runs.
+      - name: Package .deb and .rpm (Linux)
+        if: matrix.archive == 'tar.gz'
+        run: |
+          cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1
+          cargo deb -p baud --target "$TARGET" --no-build --no-strip -o "dist/baud-$TARGET.deb"
+          cargo generate-rpm -p apps/baud --target "$TARGET" -o "dist/baud-$TARGET.rpm"
 
       - name: Package app (macOS)
         if: matrix.archive == 'app'
@@ -161,7 +172,7 @@ jobs:
             -
 
             ## Get started
-            1. Download the archive for your system: `baud-aarch64-apple-darwin.zip` (Apple Silicon Mac), `baud-x86_64-apple-darwin.zip` (Intel Mac), `baud-*-pc-windows-msvc.zip` (Windows) or `baud-*-unknown-linux-gnu.tar.gz` (Linux).
-            2. Unpack it and run baud (on a Mac, move `baud.app` to Applications first).
+            1. Download the file for your system: `baud-aarch64-apple-darwin.zip` (Apple Silicon Mac), `baud-x86_64-apple-darwin.zip` (Intel Mac), `baud-*-pc-windows-msvc.zip` (Windows), `baud-*-unknown-linux-gnu.deb` (Debian, Ubuntu), `baud-*-unknown-linux-gnu.rpm` (Fedora, openSUSE) or `baud-*-unknown-linux-gnu.tar.gz` (other Linux).
+            2. Unpack it and run baud (on a Mac, move `baud.app` to Applications first). On Linux you can install the package instead: `sudo apt install ./baud-*.deb`, `sudo dnf install ./baud-*.rpm`, or on openSUSE `sudo zypper install --allow-unsigned-rpm ./baud-*.rpm`. The package adds baud to the app menu and lets it open vmrc:// links, which the plain binary in the tarball can't.
             3. First launch on macOS: because the app is not notarized, macOS blocks the first run. Open System Settings → Privacy & Security → Open Anyway, or run: `xattr -dr com.apple.quarantine /Applications/baud.app`
           files: dist/*

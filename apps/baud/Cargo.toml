@@ -79,3 +79,40 @@ rmcp = { version = "3.12", default-features = false, features = ["client", "tran
 
 [lints]
 workspace = true
+
+# Linux packages (`cargo deb`, `cargo generate-rpm`), built by the release workflow: the binary, the
+# desktop file that offers baud for vmrc:// links, and the icon. Paths are relative to this file.
+[package.metadata.deb]
+maintainer = "Ihor Makhynia"
+copyright = "2026 Ihor Makhynia"
+license-file = "../../LICENSE"
+section = "admin"
+# `$auto` sees only the linked libraries (libc); baud opens its windowing and Vulkan libraries at
+# run time. libvulkan1 recommends a Vulkan driver. xdg-utils' xdg-mime runs the vmrc:// switch.
+depends = "$auto, libvulkan1, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, xdg-utils"
+assets = [
+    ["target/release/baud", "usr/bin/", "755"],
+    ["../../assets/linux/io.github.wegotomars.baud.desktop", "usr/share/applications/", "644"],
+    ["../../assets/icon.png", "usr/share/icons/hicolor/512x512/apps/io.github.wegotomars.baud.png", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/baud", dest = "/usr/bin/baud", mode = "755" },
+    { source = "../../assets/linux/io.github.wegotomars.baud.desktop", dest = "/usr/share/applications/io.github.wegotomars.baud.desktop", mode = "644" },
+    { source = "../../assets/icon.png", dest = "/usr/share/icons/hicolor/512x512/apps/io.github.wegotomars.baud.png", mode = "644" },
+    { source = "../../LICENSE", dest = "/usr/share/licenses/baud/LICENSE", mode = "644", doc = true },
+]
+
+# The same run-time libraries as the .deb, by soname: the automatic requirements see only linked
+# ones, and sonames keep one package good for every RPM distribution. xdg-utils by its name.
+[package.metadata.generate-rpm.requires]
+"libvulkan.so.1()(64bit)" = "*"
+"libwayland-client.so.0()(64bit)" = "*"
+"libX11.so.6()(64bit)" = "*"
+"libX11-xcb.so.1()(64bit)" = "*"
+"libXcursor.so.1()(64bit)" = "*"
+"libXi.so.6()(64bit)" = "*"
+"libxkbcommon.so.0()(64bit)" = "*"
+"libxkbcommon-x11.so.0()(64bit)" = "*"
+xdg-utils = "*"

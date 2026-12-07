@@ -1,5 +1,6 @@
 #!/bin/sh
-# Wraps a built baud binary into baud.app (ad-hoc signed) so Finder launches it as an app.
+# Wraps a built baud binary into baud.app (ad-hoc signed) so Finder launches it as an app. The bundle
+# declares the vmrc:// scheme, so macOS can hand VMware Remote Console links to baud.
 # Usage: tools/bundle-macos.sh path/to/baud out-dir. Needs Xcode 26+ (actool compiles assets/baud.icon).
 set -eu
 bin=$1
@@ -31,6 +32,14 @@ cat >"$app/Contents/Info.plist" <<EOF
 	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>VMware Remote Console link</string>
+			<key>CFBundleURLSchemes</key><array><string>vmrc</string></array>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+		</dict>
+	</array>
 </dict>
 </plist>
 EOF
