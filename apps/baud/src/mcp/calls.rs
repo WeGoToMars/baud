@@ -432,8 +432,9 @@ fn cut(text: &str) -> String {
     kept
 }
 
-/// Masks typed text, which may be a password: a `text` reads "•••• (12 characters)". A key's
-/// name and the modifiers of a click or scroll stay, so the owner sees what was pressed.
+/// Masks typed text and an appliance's property values, either of which may be a password: a
+/// `text` reads "•••• (12 characters)", a property "••••". A key's name and the modifiers of a
+/// click or scroll stay, so the owner sees what was pressed.
 fn mask(v: &mut Value) {
     match v {
         Value::Object(o) => {
@@ -443,6 +444,9 @@ fn mask(v: &mut Value) {
                 match v {
                     Value::String(text) if key == "text" && !pressed => {
                         *v = format!("•••• ({} characters)", text.chars().count()).into();
+                    }
+                    Value::Object(set) if key == "properties" => {
+                        set.values_mut().for_each(|v| *v = "••••".into());
                     }
                     v => mask(v),
                 }

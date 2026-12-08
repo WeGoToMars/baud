@@ -16,6 +16,9 @@
 //! Cancelling the call stops its wait, not the job, as closing the dialog does: `activity_cancel`
 //! stops the job as the Activity list's Cancel does.
 
+pub(super) mod appliance;
+
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -138,9 +141,13 @@ pub enum Source {
         grow_to_gib: Option<u64>,
         store: Option<String>,
     },
-    /// An OVA appliance on this computer, describing one VM: its hardware comes from it unless
-    /// given here.
-    Appliance { path: String },
+    /// Local single-VM OVA path, optional deployment `size`, and `properties` map (keyed by ID).
+    /// Explicit CPU/memory settings override the appliance defaults.
+    Appliance {
+        path: String,
+        size: Option<String>,
+        properties: Option<BTreeMap<String, String>>,
+    },
 }
 
 /// How the new VM starts.
@@ -198,10 +205,16 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
             ));
         }
         Source::Blank { local_iso_path, .. } => local_iso_path.as_deref(),
-        Source::Disk { path, .. } | Source::Appliance { path } => Some(path.as_str()),
+        Source::Disk { path, .. } | Source::Appliance { path, .. } => Some(path.as_str()),
     };
     let reads_local = path.map(local).transpose()?.is_some();
     let o = options(b, conn).await?;
+    if let Source::Appliance {
+        size, properties, ..
+    } = &p.source
+    {
+        appliance::refused(&o, size.as_deref(), properties.as_ref())?;
+    }
     let place = match &p.place {
         Some(given) => pick(&o.places, given, "place", place_named)?,
         None => (o.places.first()).ok_or_else(|| ToolError(nowhere(b, conn, "make VMs")))?,
@@ -298,9 +311,15 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
             Some(i) => format!("{}, booting {}", blank(*disk_gib), i.name),
             None => blank(*disk_gib),
         },
-        Source::Disk { path, .. } | Source::Appliance { path } => {
-            format!("{path} on this computer, staged in {store_name}")
-        }
+        Source::Disk { path, .. } => format!("{path} on this computer, staged in {store_name}"),
+        Source::Appliance {
+            path,
+            size,
+            properties,
+        } => format!(
+            "{path} on this computer, staged in {store_name}{}",
+            appliance::card(size.as_deref(), properties.as_ref())
+        ),
     };
     let vapps = b.app().platform(conn).is_some_and(|pl| pl.groups);
     let (to, into) = match group {
@@ -347,12 +366,21 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
             grow_to_gib,
             store: staged,
         },
-        Source::Appliance { path } => VmSource::Appliance {
-            image: read(b, &path, &o, ImageClass::Appliance).await?,
-            store: staged,
-            size: None,
-            properties: Default::default(),
-        },
+        Source::Appliance {
+            path,
+            size,
+            properties,
+        } => {
+            let image = read(b, &path, &o, ImageClass::Appliance).await?;
+            let (size, properties) =
+                appliance::checked(image.appliance.as_ref(), size, properties)?;
+            VmSource::Appliance {
+                image,
+                store: staged,
+                size,
+                properties,
+            }
+        }
     };
     // The dialog's defaults, but an appliance's own hardware unless the call sets it.
     let (cpus, memory_mib) = match appliance {

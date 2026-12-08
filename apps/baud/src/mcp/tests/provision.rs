@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use baud_core::mock::Call;
-use baud_core::{ObjectKind, ObjectRef, VmGroup};
+use baud_core::{ObjectKind, ObjectRef, VmGroup, VmSource};
 use baud_engine::{Command, TransferState};
 use serde_json::{Value, json};
 
@@ -14,7 +14,7 @@ use super::{answer, error};
 use crate::mcp::asks::{Answer, AskState};
 use crate::mcp::console::tests::lab;
 use crate::mcp::policy::{self, Key, Mode, Scope};
-use crate::testing::iso_file;
+use crate::testing::{appliance_ova, iso_file};
 
 const CONN: &str = "Demo lab";
 
@@ -374,4 +374,114 @@ fn a_vapps_rules_hold_for_a_new_machine_in_it() {
     let waiting = answer(&lab.call("vm_create", args));
     assert_eq!(asked(&mut lab, &waiting), [Key::Others]);
     assert_eq!(lab.mock.calls(Call::CreateVm), 0);
+}
+
+/// vm_create_options reads an appliance only once the owner allows it, as a file to upload,
+/// and says its sizes with their hardware and the properties to set, never a password's value.
+/// vm_create says the size and how many values it sets on the card, and Calls the ids, never a
+/// value; refuses a size or property the appliance doesn't have, naming the ones it has, and a value its
+/// property won't take, saying why without repeating it; and hands the rest to the platform.
+#[test]
+fn an_appliances_sizes_and_properties_are_read_then_set() {
+    const PASSWORD: &str = "dummy-password";
+    let mut lab = lab(Mode::Ask, (640, 480));
+    let dir = tempfile::tempdir().unwrap();
+    let ova = dir.path().join("appliance.ova");
+    let args = json!({"connection": CONN, "appliance_path": ova});
+    let waiting = answer(&lab.call("vm_create_options", args.clone()));
+    assert_eq!(asked(&mut lab, &waiting), [Key::UploadLocal]);
+    appliance_ova(dir.path());
+    decide(&mut lab, &waiting, Answer::Approve);
+    let a = answer(&lab.call("vm_create_options", args))["appliance"].clone();
+    let sizes: Vec<&Value> = a["sizes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["id"])
+        .collect();
+    assert_eq!(sizes, ["tiny", "small", "large"], "{a}");
+    let large = &a["vms"][0]["hardware"][2];
+    let hw = (&large["size"], &large["cpus"], &large["memory_mib"]);
+    assert_eq!(hw, (&json!("large"), &json!(2), &json!(512)), "{a}");
+    assert_eq!(large["disk_bytes"], json!([32 << 20, 64 << 20]), "{a}");
+    let props = a["properties"].as_array().unwrap();
+    let ids: Vec<&Value> = props.iter().map(|p| &p["id"]).collect();
+    let all = [
+        "vami.hostname.baud-appliance",
+        "vami.mode.baud-appliance",
+        "root.password",
+        "ssh.enabled",
+        "workers",
+    ];
+    assert_eq!(ids, all, "{a}");
+    let secret = &props[2];
+    assert_eq!(
+        (&secret["password"], secret.get("default")),
+        (&json!(true), None)
+    );
+    assert_eq!(props[4]["size_defaults"], json!({"large": "4"}), "{a}");
+
+    let source = |more: Value| {
+        let mut source = json!({"path": ova});
+        let more = more.as_object().cloned().unwrap();
+        source.as_object_mut().unwrap().extend(more);
+        json!({"appliance": source})
+    };
+    let set = json!({"size": "large", "properties": {"root.password": PASSWORD, "workers": "8"}});
+    let args = create("app-01", source(set), json!({}));
+    let waiting = answer(&lab.call("vm_create", args.clone()));
+    assert_eq!(asked(&mut lab, &waiting), [Key::CreateVm, Key::UploadLocal]);
+    let line = "staged in Uploads, at the size “large”, with 2 properties set.";
+    lab.rt()
+        .wait_for("the size on the card", |ui| shows(ui, line));
+    assert!(!shows(lab.rt(), PASSWORD), "the card shows no value");
+    decide(&mut lab, &waiting, Answer::Approve);
+    let made = answer(&lab.call("vm_create", args));
+    assert_eq!(made["state"], "done", "{made}");
+    let calls = lab.rt().state.mcp.calls.list();
+    let params = calls.iter().map(|c| c.params.as_str());
+    let shown: Vec<_> = params.filter(|p| p.contains("root.password")).collect();
+    assert!(
+        !shown.is_empty() && shown.iter().all(|p| !p.contains(PASSWORD)),
+        "{shown:?}"
+    );
+    let spec = lab.mock.created_specs().pop().unwrap();
+    let VmSource::Appliance {
+        size, properties, ..
+    } = spec.source
+    else {
+        panic!("made from the appliance");
+    };
+    assert_eq!(size.as_deref(), Some("large"));
+    assert_eq!(
+        properties.0.get("root.password").map(String::as_str),
+        Some(PASSWORD)
+    );
+    assert_eq!(properties.0.get("workers").map(String::as_str), Some("8"));
+
+    lab.rt().state.mcp.settings.policy.mode = Mode::Full;
+    let calls = [
+        (
+            json!({"size": "huge"}),
+            "source.appliance: There's no size \"huge\". Its sizes are tiny, small, large."
+                .to_owned(),
+        ),
+        (
+            json!({"properties": {"nope": "1", "workers": "100", "root.password": "short"}}),
+            format!(
+                "source.appliance: There's no property \"nope\". The ones to set are {}. Root \
+                 password: at least 8 characters. Workers: a whole number from 1 to 64.",
+                all.join(", ")
+            ),
+        ),
+    ];
+    for (more, why) in calls {
+        let args = create("app-02", source(more), json!({}));
+        assert_eq!(error(&lab.call("vm_create", args)), why);
+    }
+    assert_eq!(
+        lab.mock.created_specs().len(),
+        1,
+        "only the good one reached the platform"
+    );
 }

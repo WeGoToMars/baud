@@ -11,7 +11,7 @@ Native desktop VM manager for **VMware Cloud Director**, **Proxmox VE**, and **v
 - **Hardware**: Edit CPUs, memory, disks, and the guest OS type, and expose hardware virtualization for a nested hypervisor such as ESXi.
 - **Built-in console**: View and interact in the main window, pop-outs, or picture-in-picture; capture PNGs and MP4s (`ffmpeg`).
 - **Console links**: Open `vmrc://` links from Cloud Director's "Launch VM Remote Console" and the ESXi Host Client's "Launch remote console". A VM in a saved vSphere connection opens from its row; any other console opens in its own window.
-- **Provisioning**: Create VMs from scratch, ISOs, disk images, or OVF/OVA packages, and upload ISOs.
+- **Provisioning**: Create VMs from scratch, ISOs, disk images, or OVF/OVA packages (with size and property options on Cloud Director and vSphere), and upload ISOs.
 - **Monitoring and notes**: Track live tasks, history, resource usage, guest tools, and Markdown notes.
 - **Security**: OS keychain or external secret files (never inline passwords), plus OS TLS trust or SHA-256 certificate pinning.
 - **MCP server**: Optional local agent endpoint (`127.0.0.1`) with per-action, per-connection, and per-VM approvals.

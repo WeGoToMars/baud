@@ -121,7 +121,7 @@ impl Handler {
 
     /// Where a new machine can go.
     #[tool(
-        description = "Says where a new machine can go on a connection and what it can be: each place (VDC, node, cluster or resource pool) with its storages, networks, stores and groups; the common guest OS types, best known first (`os_query` finds one; other ids work too); the most CPUs and memory; whether a new VM can expose hardware virtualization; and how names are cleaned. vm_create and iso_upload take these ids.",
+        description = "Lists where a new machine can go and what it can be. Each place (VDC, node, cluster or resource pool) comes with its storages, networks, stores and groups. Also gives common guest OS types, best known first (`os_query` filters; other ids work), the most CPUs and memory, whether a new VM can expose hardware virtualization, and how names are cleaned. appliance_path also reads an OVA's sizes and properties (asks the owner first). vm_create and iso_upload take these ids.",
         input_schema = input::<CreateOptionsParams>(),
         annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
@@ -130,9 +130,12 @@ impl Handler {
         cx: RequestContext<RoleServer>,
         Parameters(p): Parameters<CreateOptionsParams>,
     ) -> Result<String, ToolError> {
-        vm_create_options(&self.read(&cx).await?, p)
-            .await
-            .map(reply)
+        // Reading a local file requires user approval; other options queries run immediately.
+        let b = self.bridge(&cx).await?;
+        if p.appliance_path.is_none() {
+            b.read();
+        }
+        vm_create_options(&b, p).await.map(reply)
     }
 }
 
@@ -613,6 +616,8 @@ pub struct CreateOptionsParams {
     pub place: Option<String>,
     /// Only guest OS types whose name or id contains this, ignoring case.
     pub os_query: Option<String>,
+    /// An OVA on this computer to read.
+    pub appliance_path: Option<String>,
 }
 
 pub async fn vm_create_options(b: &Bridge, p: CreateOptionsParams) -> Result<Value, ToolError> {
@@ -666,6 +671,12 @@ pub async fn vm_create_options(b: &Bridge, p: CreateOptionsParams) -> Result<Val
     if os.len() > shown {
         out["guest_os_left"] = (os.len() - shown).into();
         out["hint"] = "Find a guest OS type with os_query.".into();
+    }
+    if let Some(path) = &p.appliance_path {
+        let place = places.first().ok_or_else(|| {
+            ToolError("There's nowhere here to make a VM from an appliance.".into())
+        })?;
+        out["appliance"] = super::provision::appliance::options(b, &o, place, path).await?;
     }
     Ok(tidy(out))
 }
