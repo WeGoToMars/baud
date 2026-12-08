@@ -26,7 +26,10 @@ use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
 use std::time::Instant;
 
-use baud_core::tuning::{SERVER_TASK_LIMIT, VSPHERE_ISO_SEARCHES, VSPHERE_PRIV_BATCH};
+use baud_core::tuning::{
+    SERVER_TASK_LIMIT, VSPHERE_ISO_SEARCHES, VSPHERE_PART_REDELETE_GAP, VSPHERE_PART_REDELETES,
+    VSPHERE_PRIV_BATCH,
+};
 use baud_core::{
     DELETE_NEEDS_OFF, Error, ImageKind, IsoImage, NewVm, NewVmOptions, ObjectKind, ObjectRef,
     Phase, Progress, Provisioning, Result, TaskHandle, Upload, VmSource, clean_name, size_label,
@@ -513,7 +516,15 @@ impl Provisioning for VsphereProvider {
                 e => e,
             };
             progress.report(Phase::CleaningUp, 0, None);
-            let cleanup = inner.delete_file(&part, &dc.moref).await;
+            let mut cleanup = inner.delete_file(&part, &dc.moref).await;
+            // vCenter relays uploads to the host and may keep writing briefly after the client
+            // aborts (seen on 9.1), so retry deletion a few times. Deleting a missing file succeeds.
+            if inner.platform.vcenter {
+                for _ in 0..VSPHERE_PART_REDELETES {
+                    tokio::time::sleep(VSPHERE_PART_REDELETE_GAP).await;
+                    cleanup = cleanup.and(inner.delete_file(&part, &dc.moref).await);
+                }
+            }
             let what = format!("the partial upload {part}");
             return Err(with_cleanup(e, cleanup, &what, &[]));
         }

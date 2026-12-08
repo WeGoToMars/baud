@@ -40,6 +40,11 @@ pub const VCD_CANCEL_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// How long vSphere may take to create an imported VM and its disks before the upload starts.
 pub const VSPHERE_LEASE_READY: Duration = Duration::from_secs(30 * 60);
+/// Extra delete attempts for a cancelled vCenter upload's partial file, since vCenter may
+/// keep writing briefly after the client aborts.
+pub const VSPHERE_PART_REDELETES: u32 = 3;
+/// Pause between extra delete attempts ([`VSPHERE_PART_REDELETES`]).
+pub const VSPHERE_PART_REDELETE_GAP: Duration = Duration::from_secs(2);
 
 // Progress and cleanup.
 
