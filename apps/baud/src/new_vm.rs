@@ -269,6 +269,8 @@ impl NewVmForm {
                     ImageClass::Appliance => VmSource::Appliance {
                         image,
                         store: self.store.clone(),
+                        size: None,
+                        properties: Default::default(),
                     },
                 }
             }
@@ -335,11 +337,11 @@ impl NewVmForm {
         }
         match image.kind.class() {
             ImageClass::Appliance => {
-                if let Some(vm) = image.appliance.as_ref().and_then(|a| a.vms.first()) {
-                    if let Some(c) = vm.cpus {
+                if let Some(hw) = image.appliance.as_ref().and_then(|a| a.hardware(None)) {
+                    if let Some(c) = hw.cpus {
                         self.cpus.set_value(Some(f64::from(c)));
                     }
-                    if let Some(m) = vm.memory_mib {
+                    if let Some(m) = hw.memory_mib {
                         self.memory_gb.set_value(Some(m as f64 / 1024.0));
                     }
                 }

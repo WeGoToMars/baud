@@ -326,7 +326,7 @@ impl VcdProvider {
                 self.create_from_disk(spec, &name, image, *grow_to_gib, store.as_ref(), job)
                     .await?
             }
-            VmSource::Appliance { image, store } => {
+            VmSource::Appliance { image, store, .. } => {
                 self.create_from_appliance(spec, &name, image, store.as_ref(), job)
                     .await?
             }

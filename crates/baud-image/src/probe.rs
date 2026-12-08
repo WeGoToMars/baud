@@ -128,7 +128,12 @@ fn appliance(mut image: LocalImage) -> Result<LocalImage> {
     for d in &package.disks {
         disk::check_capacity(&image.file_name(), d.capacity_bytes)?;
     }
-    image.virtual_bytes = Some(package.disks.iter().map(|d| d.capacity_bytes).sum());
+    // The disks it gets at its default size, where its hardware names them.
+    let at_default = (package.appliance.hardware(None))
+        .map(|h| h.disk_bytes.iter().sum::<u64>())
+        .filter(|b| *b > 0);
+    let all = package.disks.iter().map(|d| d.capacity_bytes).sum();
+    image.virtual_bytes = Some(at_default.unwrap_or(all));
     image.unconvertible = package.files.iter().find_map(|f| {
         let why = unconvertible(f.disk_kind?, &f.href)?;
         Some(format!("In {}, {why}", image.file_name()))

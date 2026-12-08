@@ -25,6 +25,8 @@ pub(super) struct Store {
     fail: Mutex<Option<String>>,
     /// The local file of each ISO upload, as the provider was handed it.
     files: Mutex<Vec<PathBuf>>,
+    /// Each VM asked for, as the provider was handed it.
+    created: Mutex<Vec<NewVm>>,
 }
 
 /// The catalog uploads go to first.
@@ -95,6 +97,11 @@ impl MockProvider {
     /// The local file of each ISO upload so far, as the provider was handed it.
     pub fn uploaded_files(&self) -> Vec<PathBuf> {
         lock(&self.provisioning.files).clone()
+    }
+
+    /// Each VM asked for so far, as the provider was handed it.
+    pub fn created_specs(&self) -> Vec<NewVm> {
+        lock(&self.provisioning.created).clone()
     }
 
     /// The ISOs uploaded so far.
@@ -185,6 +192,7 @@ impl Provisioning for MockProvider {
             nested_virtualization: true,
             needs_stream_optimized: false,
             vm_name: None,
+            sizes_and_properties_refused: None,
         })
     }
 
@@ -247,6 +255,7 @@ impl Provisioning for MockProvider {
             message,
             ctx: ctx(),
         };
+        lock(&self.provisioning.created).push(spec.clone());
         spec.validate()?;
         if let Some(id) = &spec.guest_os {
             guest_label(id, "create VM")?;
@@ -259,10 +268,10 @@ impl Provisioning for MockProvider {
             return Err(invalid(format!("There already is a VM named {name}")));
         }
         let appliance = match &spec.source {
-            VmSource::Appliance { image, .. } => image
+            VmSource::Appliance { image, size, .. } => image
                 .appliance
                 .as_ref()
-                .and_then(|a| a.vms.first().cloned()),
+                .and_then(|a| Some((a.vms.first()?.clone(), a.hardware(size.as_deref())?.clone()))),
             _ => None,
         };
         let (disk_bytes, upload) = match &spec.source {
@@ -291,11 +300,11 @@ impl Provisioning for MockProvider {
         };
         let cpus = spec
             .cpus
-            .or(appliance.as_ref().and_then(|a| a.cpus))
+            .or(appliance.as_ref().and_then(|(_, hw)| hw.cpus))
             .unwrap_or(1);
         let memory_mib = spec
             .memory_mib
-            .or(appliance.as_ref().and_then(|a| a.memory_mib))
+            .or(appliance.as_ref().and_then(|(_, hw)| hw.memory_mib))
             .unwrap_or(1024);
         if let Some(bytes) = upload {
             self.send(Call::CreateVm, bytes, &progress)
@@ -312,7 +321,7 @@ impl Provisioning for MockProvider {
         let os = spec
             .guest_os
             .as_deref()
-            .or(appliance.as_ref().and_then(|a| a.os.as_deref()));
+            .or(appliance.as_ref().and_then(|(vm, _)| vm.os.as_deref()));
         let os = os.map(|id| {
             GUEST_OS
                 .iter()

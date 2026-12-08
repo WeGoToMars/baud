@@ -350,6 +350,8 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
         Source::Appliance { path } => VmSource::Appliance {
             image: read(b, &path, &o, ImageClass::Appliance).await?,
             store: staged,
+            size: None,
+            properties: Default::default(),
         },
     };
     // The dialog's defaults, but an appliance's own hardware unless the call sets it.

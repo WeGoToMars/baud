@@ -666,6 +666,8 @@ async fn provisioning() {
             let ova = VmSource::Appliance {
                 image: image(&format!("{prefix}.ova")),
                 store: None,
+                size: None,
+                properties: Default::default(),
             };
             // Each with at least that much disk, and the OVA with its package's CPUs and memory.
             let imports = [

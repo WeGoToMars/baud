@@ -539,10 +539,14 @@ async fn disk_images_need_8_4_and_an_import_storage() {
             ..disk.clone()
         },
         store: None,
+        size: None,
+        properties: Default::default(),
     };
     let ova = |gzip| VmSource::Appliance {
         image: test_ova(dir.path(), gzip),
         store: None,
+        size: None,
+        properties: Default::default(),
     };
     for (version, import, source, want) in [
         (
@@ -724,6 +728,8 @@ async fn create_from_ova(
     let source = VmSource::Appliance {
         image: ova,
         store: None,
+        size: None,
+        properties: Default::default(),
     };
     let spec = NewVm {
         storage: Some(target.into()),
@@ -787,9 +793,9 @@ async fn an_ova_is_read_by_its_name_on_the_import_storage() {
 }
 
 /// An OVA that won't fit on the import storage is refused before it's uploaded, as a disk
-/// image and an ISO are.
+/// image and an ISO are, and so is one at a size or with properties set, which PVE ignores.
 #[tokio::test]
-async fn an_ova_too_big_for_the_import_storage_is_refused_before_the_upload() {
+async fn an_ova_too_big_or_at_a_size_is_refused_before_the_upload() {
     let dir = baud_image::scratch_dir("baud-pve-test-").unwrap();
     let ova = test_ova(dir.path(), false);
     let paths = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -807,19 +813,39 @@ async fn an_ova_too_big_for_the_import_storage_is_refused_before_the_upload() {
     })
     .url;
     let p = provider(url, token()).await;
-    let source = VmSource::Appliance {
-        image: ova,
-        store: None,
+    let refused = async |image, size: Option<&str>, properties| {
+        let source = VmSource::Appliance {
+            image,
+            store: None,
+            size: size.map(Into::into),
+            properties,
+        };
+        let spec = new_vm(&p, source);
+        p.create_vm(spec, Progress::ignore())
+            .await
+            .unwrap_err()
+            .to_string()
     };
-    let e = p
-        .create_vm(new_vm(&p, source), Progress::ignore())
-        .await
-        .unwrap_err()
-        .to_string();
+    let e = refused(ova, None, Default::default()).await;
     assert!(
         e.contains("The OVA needs") && e.contains("on storage 'imp', which has 100 B free"),
         "{e}"
     );
+    let ovf = dir.path().join("appliance.ovf");
+    let fixture = include_str!("../../baud-image/tests/fixtures/appliance.ovf");
+    std::fs::write(&ovf, fixture).unwrap();
+    std::fs::write(dir.path().join("disk1.vmdk"), [0u8; 512]).unwrap();
+    let sized = baud_image::probe(&ovf).unwrap();
+    let set = baud_core::PropertyValues([("workers".into(), "8".into())].into());
+    for e in [
+        refused(sized.clone(), Some("large"), Default::default()).await,
+        refused(sized, None, set).await,
+    ] {
+        assert!(
+            e.starts_with("Proxmox VE imports an appliance as its OVF"),
+            "{e}"
+        );
+    }
     let paths = paths.lock().unwrap();
     assert!(!paths.iter().any(|a| a.ends_with("/upload")), "{paths:?}");
 }
@@ -896,6 +922,8 @@ async fn an_upload_left_after_create_is_noted() {
     let source = VmSource::Appliance {
         image: ova,
         store: None,
+        size: None,
+        properties: Default::default(),
     };
     let progress = Progress::ignore();
     p.create_vm(new_vm(&p, source), progress.clone())

@@ -1014,6 +1014,8 @@ async fn provisioning() {
             Ok(VmSource::Appliance {
                 image: baud_image::probe(&ova)?,
                 store: None,
+                size: None,
+                properties: Default::default(),
             })
         };
         let mut iso = None;

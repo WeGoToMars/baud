@@ -355,6 +355,7 @@ impl Provisioning for VsphereProvider {
             nested_virtualization: true,
             needs_stream_optimized: true,
             vm_name: None,
+            sizes_and_properties_refused: None,
         })
     }
 

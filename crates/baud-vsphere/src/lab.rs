@@ -825,6 +825,8 @@ async fn provisioning() {
             let source = VmSource::Appliance {
                 image: baud_image::probe(&write_ova(&dir, &format!("{ours}ova"), "appliance.img"))?,
                 store: None,
+                size: None,
+                properties: Default::default(),
             };
             let ova = NewVm {
                 cpus: Some(2),
@@ -838,6 +840,8 @@ async fn provisioning() {
                 let source = VmSource::Appliance {
                     image: baud_image::probe(Path::new(&path))?,
                     store: None,
+                    size: None,
+                    properties: Default::default(),
                 };
                 let ova = NewVm {
                     cpus: None,

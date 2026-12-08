@@ -132,6 +132,7 @@ impl Provisioning for ProxmoxProvider {
             nested_virtualization: false,
             needs_stream_optimized: false,
             vm_name: Some(plan::vm_name),
+            sizes_and_properties_refused: Some(plan::NO_SIZES_OR_PROPERTIES),
         })
     }
 

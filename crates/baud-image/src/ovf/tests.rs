@@ -2,13 +2,14 @@
 //! descriptor `single_disk` writes.
 #![allow(clippy::single_range_in_vec_init)] // byte ranges of test patterns, not arrays
 
-use baud_core::{Compression, Firmware};
+use baud_core::{ApplianceHardware, Compression, Firmware, PropertyKind};
 
 use super::*;
 use crate::tar::tests::build;
 
 const VMWARE: &str = include_str!("../../tests/fixtures/vmware.ovf");
 const VIRTUALBOX: &str = include_str!("../../tests/fixtures/virtualbox.ovf");
+const APPLIANCE: &str = include_str!("../../tests/fixtures/appliance.ovf");
 
 #[test]
 fn reads_a_vmware_export() {
@@ -42,11 +43,14 @@ fn reads_a_vmware_export() {
         p.appliance.vms,
         [ApplianceVm {
             name: "web-01".into(),
-            cpus: Some(2),
-            memory_mib: Some(4096),
-            nics: 1,
             os: Some("ubuntu64Guest".into()),
             firmware: Some(Firmware::Efi),
+            hardware: vec![ApplianceHardware {
+                cpus: Some(2),
+                memory_mib: Some(4096),
+                nics: 1,
+                disk_bytes: vec![16 << 30, 512 << 20],
+            }],
         }]
     );
 }
@@ -57,8 +61,9 @@ fn reads_a_virtualbox_export() {
     assert_eq!(p.files[0].size, None);
     assert_eq!(p.disks[0].capacity_bytes, 20 << 30);
     let vm = &p.appliance.vms[0];
+    let hw = &vm.hardware[0];
     assert_eq!(
-        (vm.name.as_str(), vm.cpus, vm.memory_mib, vm.nics),
+        (vm.name.as_str(), hw.cpus, hw.memory_mib, hw.nics),
         ("debian", Some(1), Some(2048), 1)
     );
     assert_eq!(vm.os.as_deref(), Some("Debian_64"));
@@ -94,10 +99,12 @@ fn reads_ovf_2_collections_and_units() {
     assert_eq!(p.disks[1].file_id, "");
     assert_eq!(p.appliance.name.as_deref(), Some("A & B"));
     let a = &p.appliance.vms[0];
+    let hw = &a.hardware[0];
     assert_eq!(
-        (a.name.as_str(), a.cpus, a.memory_mib, a.nics),
+        (a.name.as_str(), hw.cpus, hw.memory_mib, hw.nics),
         ("a", Some(4), Some(8192), 2)
     );
+    assert_eq!(hw.disk_bytes, [10_000_000_000], "OVF 2's StorageItem");
     assert_eq!(p.appliance.vms[1].name, "second", "probe refuses a pair");
 }
 
@@ -123,7 +130,7 @@ fn single_disk_writes_what_vmware_expects() {
     assert!(!x.contains("NetworkSection") && !x.contains("<rasd:ResourceType>10<"));
     let p = parse(&x).unwrap();
     assert_eq!(p.files[0].size, Some(1234));
-    assert_eq!(p.appliance.vms[0].memory_mib, Some(8192));
+    assert_eq!(p.appliance.vms[0].hardware[0].memory_mib, Some(8192));
 
     let linux = single_disk(&SingleDisk {
         os_type: "ubuntu64Guest",
@@ -262,4 +269,77 @@ fn packages_with_several_vms_are_refused() {
     std::fs::write(&ovf, doc(r#"<VirtualSystem ovf:id="a"/>"#)).unwrap();
     let one = crate::probe(&ovf).unwrap();
     assert_eq!(one.appliance.unwrap().name.as_deref(), Some("pair"));
+}
+
+/// Sizes come with each one's hardware (items limited by `ovf:configuration`, a disk only the
+/// large one has); properties with their full ids, categories, limits, choices and defaults.
+#[test]
+fn reads_sizes_with_their_hardware_and_properties() {
+    let a = parse(APPLIANCE).unwrap().appliance;
+    let sizes: Vec<(&str, &str, bool)> = (a.sizes.iter())
+        .map(|s| (s.id.as_str(), s.label.as_str(), s.default))
+        .collect();
+    assert_eq!(
+        sizes,
+        [
+            ("tiny", "Tiny", false),
+            ("small", "Small", true),
+            ("large", "Large", false)
+        ]
+    );
+    let hw = |cpus, mem, disks: &[u64]| ApplianceHardware {
+        cpus: Some(cpus),
+        memory_mib: Some(mem),
+        nics: 1,
+        disk_bytes: disks.to_vec(),
+    };
+    assert_eq!(
+        a.vms[0].hardware,
+        [
+            hw(1, 128, &[32 << 20]),
+            hw(2, 256, &[32 << 20]),
+            hw(2, 512, &[32 << 20, 64 << 20])
+        ]
+    );
+    assert_eq!(a.hardware(None), Some(&hw(2, 256, &[32 << 20])));
+
+    let ids: Vec<&str> = a.properties.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "vami.hostname.baud-appliance",
+            "vami.mode.baud-appliance",
+            "root.password",
+            "ssh.enabled",
+            "workers",
+            "build"
+        ]
+    );
+    let p = |id: &str| a.properties.iter().find(|p| p.id == id).unwrap();
+    let host = p("vami.hostname.baud-appliance");
+    assert_eq!(
+        (host.label.as_str(), host.category.as_deref(), host.kind),
+        (
+            "Host name",
+            Some("Networking"),
+            PropertyKind::Text {
+                min_len: Some(1),
+                max_len: Some(63)
+            }
+        )
+    );
+    assert_eq!(p("vami.mode.baud-appliance").choices, ["dhcp", "static"]);
+    let password = p("root.password");
+    assert!(password.password && password.configurable);
+    assert_eq!(password.category.as_deref(), Some("Access"));
+    assert_eq!(p("ssh.enabled").kind, PropertyKind::Boolean);
+    let workers = p("workers");
+    assert_eq!(workers.kind, PropertyKind::Integer { min: 1, max: 64 });
+    assert_eq!(workers.category.as_deref(), Some("Tuning"));
+    assert_eq!(
+        (workers.default_at(None), workers.default_at(Some("large"))),
+        ("2", "4")
+    );
+    assert!(!p("build").configurable);
+    assert_eq!(a.settable().count(), 5);
 }
