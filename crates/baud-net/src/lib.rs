@@ -12,8 +12,9 @@ mod session;
 pub mod testing;
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use baud_core::tuning::{HTTP_CONNECT_TIMEOUT, HTTP_POOL_IDLE, HTTP_REQUEST_TIMEOUT};
 use baud_core::{AuthError, Error, PlatformKind, Result, Trust};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
@@ -139,12 +140,10 @@ pub fn warn_cleanup<T>(result: Result<T>, operation: &str) {
 fn builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent(concat!("baud/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(60))
-        // A server may close an idle connection (Proxmox's pveproxy does after 5 s); a request
-        // sent into one it is closing fails, and a streaming body can't be replayed. Drop idle
-        // ones a little sooner.
-        .pool_idle_timeout(Duration::from_secs(4))
+        .connect_timeout(HTTP_CONNECT_TIMEOUT)
+        .timeout(HTTP_REQUEST_TIMEOUT)
+        // A streaming body sent into a connection the server is closing can't be replayed.
+        .pool_idle_timeout(HTTP_POOL_IDLE)
 }
 
 /// A transport error as `baud_core::Error`: a certificate problem says so, and a pin that no
@@ -153,8 +152,42 @@ pub fn error(e: reqwest::Error) -> Error {
     match tls_failure(&e) {
         Some(Failure::Changed(fingerprint)) => Error::CertificateChanged { fingerprint },
         Some(Failure::Other(message)) => Error::Tls(message),
-        None => Error::Network(e.without_url().to_string()),
+        None => Error::Network(network_reason(&e.without_url())),
     }
+}
+
+/// What went wrong on the way to the server, in plain words: a common cause by its kind, else
+/// the innermost cause's own words (reqwest's outer "error sending request" says nothing).
+fn network_reason(e: &reqwest::Error) -> String {
+    if e.is_timeout() {
+        return "The connection timed out.".into();
+    }
+    match chain(e).find_map(plain_cause) {
+        Some(plain) => plain.into(),
+        None => chain(e).last().unwrap_or(e).to_string(),
+    }
+}
+
+/// What one cause in a transport error's chain means, when it's a common one.
+fn plain_cause(err: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
+    use std::io::ErrorKind::*;
+    let hyper = err.downcast_ref::<hyper::Error>();
+    if hyper.is_some_and(hyper::Error::is_incomplete_message) {
+        return Some("The connection was dropped.");
+    }
+    Some(
+        match err.downcast_ref::<std::io::Error>().map(|io| io.kind()) {
+            Some(ConnectionRefused) => "The server refused the connection.",
+            Some(ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof) => {
+                "The connection was dropped."
+            }
+            Some(NetworkUnreachable | HostUnreachable) => "The server can't be reached.",
+            // hyper-util's connector says a name lookup failed only in its message: the OS's error
+            // for it has no kind of its own.
+            _ if err.to_string() == "dns error" => "The server's name couldn't be found.",
+            _ => return None,
+        },
+    )
 }
 
 /// A reply's JSON body. The body is read first, so a connection that drops mid-reply is a
@@ -181,30 +214,31 @@ enum Failure {
 
 /// A rustls error somewhere in the chain (a changed pin, an untrusted certificate).
 fn tls_failure(e: &(dyn std::error::Error + 'static)) -> Option<Failure> {
-    let mut cur = Some(e);
-    while let Some(err) = cur {
-        if let Some(r) = err.downcast_ref::<rustls::Error>() {
-            let rustls::Error::InvalidCertificate(CertificateError::Other(OtherError(o))) = r
-            else {
-                return Some(Failure::Other(r.to_string()));
-            };
-            return Some(match o.downcast_ref::<Changed>() {
-                Some(Changed(fp)) => Failure::Changed(fp.clone()),
-                // The OS verifier's own words.
-                None => Failure::Other(format!("The certificate isn't trusted. {o}")),
-            });
-        }
-        // io::Error hides its payload from `source()`, and hyper wraps rustls's io::Error in
-        // another one, so descend into payloads instead.
-        cur = match err
+    let r = chain(e).find_map(|err| err.downcast_ref::<rustls::Error>())?;
+    let rustls::Error::InvalidCertificate(CertificateError::Other(OtherError(o))) = r else {
+        return Some(Failure::Other(r.to_string()));
+    };
+    Some(match o.downcast_ref::<Changed>() {
+        Some(Changed(fp)) => Failure::Changed(fp.clone()),
+        // The OS verifier's own words.
+        None => Failure::Other(format!("The certificate isn't trusted. {o}")),
+    })
+}
+
+/// `e` and its causes, outermost first. io::Error hides its payload from `source()`, and hyper
+/// wraps rustls's io::Error in another one, so this descends into payloads instead.
+fn chain<'a>(
+    e: &'a (dyn std::error::Error + 'static),
+) -> impl Iterator<Item = &'a (dyn std::error::Error + 'static)> {
+    std::iter::successors(Some(e), |err| {
+        match err
             .downcast_ref::<std::io::Error>()
             .and_then(|io| io.get_ref())
         {
             Some(inner) => Some(inner as &(dyn std::error::Error + 'static)),
             None => err.source(),
-        };
-    }
-    None
+        }
+    })
 }
 
 /// What [`check_certificate`] found.

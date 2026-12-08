@@ -17,11 +17,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use baud_console::{ConsoleSession, ConsoleStats, ConsoleStatus, InputPolicy};
+use baud_core::tuning::{CONSOLE_READOUT_EVERY, WINDOW_SLOTS};
 use baud_core::{ConnectionId, Error, ObjectRef, Provider};
 use baud_engine::Seen;
 use rune::Tx;
 
-use crate::console_window::{self, Mode};
+use crate::console_window;
 use crate::{Modal, Popup, State};
 
 pub use capture::{CaptureUi, create_file, note_toast, png, poll as poll_clipboard};
@@ -70,9 +71,6 @@ pub struct Readout {
     before: Option<ConsoleStats>,
 }
 
-/// How often the status bar's numbers change.
-const READOUT_EVERY: Duration = Duration::from_secs(1);
-
 impl Readout {
     /// Takes a sample of the session's `stats` if the last is a second old, or there's none yet.
     /// Says whether it did, and how long until the next is due.
@@ -81,13 +79,13 @@ impl Readout {
         let age = self
             .last
             .as_ref()
-            .map_or(READOUT_EVERY, |l| at(&stats).saturating_sub(at(l)));
+            .map_or(CONSOLE_READOUT_EVERY, |l| at(&stats).saturating_sub(at(l)));
         // A little early still counts: a wake's second isn't exact.
-        if age < READOUT_EVERY.mul_f64(0.9) {
-            return (false, READOUT_EVERY - age);
+        if age < CONSOLE_READOUT_EVERY.mul_f64(0.9) {
+            return (false, CONSOLE_READOUT_EVERY - age);
         }
         self.before = self.last.replace(stats);
-        (true, READOUT_EVERY)
+        (true, CONSOLE_READOUT_EVERY)
     }
 
     /// Per second between the last two samples, of the total `of` picks.
@@ -157,7 +155,7 @@ impl Console {
             Link::Open(session) if matches!(session.status(), ConsoleStatus::Connected { .. }) => {
                 self.readout.sample(session.stats())
             }
-            _ => (false, READOUT_EVERY),
+            _ => (false, CONSOLE_READOUT_EVERY),
         }
     }
 
@@ -232,6 +230,7 @@ pub fn open(s: &mut State, vm: ObjectRef, name: String) {
 /// (`Engine::ask_about`): an agent's grant for one machine doesn't reach another made since
 /// under its id. The owner's own clicks pass `Seen::default()`: they see what they open.
 pub fn reconnect(s: &mut State, place: Place, seen: Seen) {
+    look_for_ffmpeg_once(s);
     let attempt = s.ui.seq.next();
     let Some(c) = at_mut(s, place) else { return };
     // A recording ends with its connection: a new one doesn't carry on with it.
@@ -276,6 +275,13 @@ pub fn reconnect(s: &mut State, place: Place, seen: Seen) {
     });
 }
 
+/// The first console to open looks for ffmpeg, for its recording controls.
+pub fn look_for_ffmpeg_once(s: &mut State) {
+    if std::mem::take(&mut s.ui.record.look_on_open) {
+        record::find_ffmpeg(s);
+    }
+}
+
 /// Closes the main pane's console.
 pub fn close(s: &mut State) {
     leaving(s, Place::Main);
@@ -305,7 +311,7 @@ pub fn close_at(s: &mut State, place: Place) {
 /// Closes every console and console window (the main window is closing).
 pub fn close_all(s: &mut State) {
     close(s);
-    for i in 0..console_window::SLOTS {
+    for i in 0..WINDOW_SLOTS {
         console_window::close(s, i);
     }
 }
@@ -332,34 +338,71 @@ pub fn toggle_stats(s: &mut State) {
     s.ui.console_stats = !s.ui.console_stats;
 }
 
-/// From `poll`: samples the status bars' numbers once a second while one shows them live. The
-/// view only draws the samples, so it doesn't change in between. True when one changed.
-pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let shown = s.ui.console_stats;
-    let slots = s.ui.console_windows.slots.iter_mut().flatten();
-    let popped = slots
-        .filter(|f| f.mode == Mode::PopOut)
-        .map(|f| &mut f.console);
-    let (mut next, mut changed) = (None::<Duration>, false);
-    for c in
-        s.ui.console
-            .iter_mut()
-            .chain(popped)
-            .filter(|c| shown && c.live())
-    {
-        let (took, left) = c.sample();
-        changed |= took;
-        next = Some(next.map_or(left, |n| n.min(left)));
-    }
+/// From a window's `poll`: samples the status bar numbers of `c`, the console that window
+/// shows. It samples once a second while the console is live, `stats` is on and the window can
+/// be seen. The view draws only the samples, so it doesn't change in between. Returns true when
+/// the numbers changed.
+pub fn poll(c: Option<&mut Console>, stats: bool, tx: &mut Tx) -> bool {
+    let c = c.filter(|c| stats && tx.window_visible() && c.live());
+    let (took, next) = c.map(Console::sample).unzip();
     // When the next sample is due, not a second after this frame: after a burst of frames
     // that would hold back a sample due just after it by up to a second.
     crate::wake(tx, crate::Wake::Stats, next);
-    changed
+    took.unwrap_or(false)
 }
 
 /// Closes the "Type text" dialog. Dropping its `TextEdit` wipes what was in it.
 pub fn close_type_text(s: &mut State) {
     if let Modal::TypeText(_) = s.ui.modal {
         s.ui.modal = Modal::None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::{SIZE, next_wake, rt};
+
+    /// The status bar's numbers wake only a window that can show them: hidden, the main window
+    /// isn't woken each second for its console's, and a popped-out console's own window samples
+    /// its numbers only while it can be seen.
+    #[test]
+    fn only_a_window_on_screen_samples_its_status_bar() {
+        let mut rt = rt(None, SIZE);
+        // Without the Activity list, whose reads would wake it as often.
+        rt.state.ui.sidebar.set_open(false);
+        crate::scenes::fill_console(&mut rt.state);
+        rt.frame(1.0 / 60.0);
+        let next = next_wake(&mut rt);
+        assert!(
+            next.is_some_and(|w| w <= 1.0),
+            "shown: a wake for the next sample: {next:?}"
+        );
+        rt.set_live_visible(false);
+        rt.frame(1.0 / 60.0);
+        let next = next_wake(&mut rt);
+        assert!(
+            next.is_none_or(|w| w > 1.0),
+            "hidden: no wake each second: {next:?}"
+        );
+
+        rt.set_live_visible(true);
+        rt.click("console-pop-out");
+        rt.set_live_visible(false);
+        let wakes = rt.with_window("console-popout-0", |w| {
+            w.frame(1.0 / 60.0);
+            let shown = next_wake(w);
+            w.set_live_visible(false);
+            w.frame(1.0 / 60.0);
+            (shown, next_wake(w))
+        });
+        let (shown, hidden) = wakes.expect("the pop-out is open");
+        assert!(
+            shown.is_some_and(|w| w <= 1.0),
+            "a shown pop-out samples its own: {shown:?}"
+        );
+        assert!(
+            hidden.is_none_or(|w| w > 1.0),
+            "a hidden pop-out doesn't: {hidden:?}"
+        );
     }
 }

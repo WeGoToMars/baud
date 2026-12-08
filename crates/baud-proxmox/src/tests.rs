@@ -104,6 +104,32 @@ async fn node() -> Node {
     }
 }
 
+/// An address that answers with a web page, or with nothing at the login path, isn't Proxmox
+/// VE, and sign-in says so rather than quoting a JSON parser.
+#[tokio::test]
+async fn an_address_that_isnt_proxmox_says_so() {
+    let page = tls_server(|_| Resp::new(200, "<!DOCTYPE html><title>Router</title>")).url;
+    let nothing = tls_server(|_| Resp::new(404, "")).url;
+    let password = ProxmoxAuth::Password {
+        user: "audit".into(),
+        realm: "pve".into(),
+        password: SecretString::from("pw"),
+    };
+    for (endpoint, auth) in [(page, token()), (nothing, password)] {
+        let cfg = ProxmoxConfig {
+            conn: ConnectionId::new(),
+            endpoint,
+            auth,
+            tls: Trust::PinSha256(CERT_SHA256.into()),
+        };
+        let refused = connect(cfg).await.map(drop).unwrap_err();
+        assert_eq!(
+            refused.user_message(),
+            "This address doesn't answer as Proxmox VE. Check the address."
+        );
+    }
+}
+
 /// Once the server refuses the password (changed, or the user disabled), it isn't
 /// sent again until the user signs in anew.
 #[tokio::test]
@@ -271,7 +297,8 @@ async fn a_migrated_guest_is_found_on_its_new_node() {
 /// day, then only the user's own kept (the server's filter matches any name containing
 /// theirs), console sessions left out, and running ones started earlier taken from the
 /// feed's cluster list, each once, newest first. A token may stop only its own; a password
-/// login its tokens' too (PVE asks Sys.Modify for anyone else's).
+/// login its tokens' too (PVE asks Sys.Modify for anyone else's). A type with no label is a
+/// "Task" on its guest, never the type's code. An HA task's guest is found by its id alone.
 #[tokio::test]
 async fn recent_lists_the_users_own_tasks_on_every_online_node() {
     let upid = |at: &str, kind: &str, user: &str| format!("UPID:pve1:1:2:{at}:{kind}:100:{user}:");
@@ -307,12 +334,14 @@ async fn recent_lists_the_users_own_tasks_on_every_online_node() {
                     task("6B10A3AA", "qmstart", "audit@pvenew", Some("OK")),
                     task("6B10A3A6", "vncproxy", "audit@pve!t", Some("OK")),
                     task("6B10A3A5", "qmsnapshot", "audit@pve!t", Some("snapshot failed")),
+                    task("6B10A3A3", "qmnewtype", "audit@pve!t", Some("OK")),
                 ]))
             }
             "nodes/pve2/tasks" => {
                 log.lock().unwrap().push(req.path.clone());
                 data(json!([
                     {"upid": "UPID:pve2:1:2:6B10A3A4:vzdump:200:audit@pve!t:", "status": "OK"},
+                    {"upid": "UPID:pve2:1:2:6B10A3A2:hastop:200:audit@pve!t:", "status": "OK"},
                 ]))
             }
             "nodes/pve3/tasks" => panic!("an offline node was queried"),
@@ -341,17 +370,21 @@ async fn recent_lists_the_users_own_tasks_on_every_online_node() {
             ("Shut down", "audit@pve", false),
             ("Create snapshot", "audit@pve!t", false),
             ("Backup", "audit@pve!t", false),
+            ("Task", "audit@pve!t", false),
+            ("Stop", "audit@pve!t", false),
             ("Power on", "audit@pve!t", true),
         ]
     );
+    assert_eq!(tasks[4].named(), "Task on web");
     assert_eq!(tasks[2].error.as_ref().unwrap().message, "snapshot failed");
     assert_eq!(tasks[0].target_name.as_deref(), Some("web"));
-    let ct = &tasks[3];
-    assert_eq!(ct.target_name.as_deref(), Some("ct"));
-    assert_eq!(
-        ct.target.as_ref().map(|r| (r.kind, r.id.as_str())),
-        Some((ObjectKind::Container, "lxc/200"))
-    );
+    for ct in [&tasks[3], &tasks[5]] {
+        assert_eq!(ct.target_name.as_deref(), Some("ct"));
+        assert_eq!(
+            ct.target.as_ref().map(|r| (r.kind, r.id.as_str())),
+            Some((ObjectKind::Container, "lxc/200"))
+        );
+    }
     let mut paths = asked.lock().unwrap().clone();
     paths.sort();
     assert_eq!(
@@ -371,7 +404,7 @@ async fn recent_lists_the_users_own_tasks_on_every_online_node() {
     p.inner.poll(&mut None).await.unwrap();
     let tasks = p.tasks().recent(since).await.unwrap();
     let stoppable: Vec<_> = tasks.iter().map(|t| t.cancellable).collect();
-    assert_eq!(stoppable, [true, true, false, false, true]);
+    assert_eq!(stoppable, [true, true, false, false, false, false, true]);
 }
 
 /// A node `pve1` on PVE `version` with an ISO storage, a disk storage and, with `import`, an

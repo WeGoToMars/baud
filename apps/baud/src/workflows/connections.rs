@@ -197,3 +197,59 @@ fn enter(rt: &mut Rt, key: &str, value: &str) {
     }
     rt.frame(0.0);
 }
+
+/// The pencil turns the connections into name fields that drag: a drag moves a connection at
+/// once, and Return ends editing with the new name.
+#[test]
+fn renames_and_reorders_connections() {
+    use baud_core::ConnectionId;
+    use baud_core::mock::MockProvider;
+
+    let engine = baud_engine::Engine::new();
+    let (a, b) = (ConnectionId::new(), ConnectionId::new());
+    engine.add_provider(MockProvider::demo(a));
+    engine.add_provider(MockProvider::demo(b));
+    let mut rt = crate::testing::rt(Some(engine), crate::testing::SIZE);
+    rt.pump_until("both connections", |s| s.app.connections.len() == 2);
+    let order =
+        |s: &State| -> Vec<ConnectionId> { s.app.connections.iter().map(|c| c.id).collect() };
+    assert_eq!(order(&rt.state), [a, b]);
+
+    rt.click("conn/edit");
+    rt.frame(0.0);
+    // Drag the first connection by its grip to below the second.
+    let (x, y) = rt.find(&format!("conn/{}/grip", a.0)).expect("a's grip");
+    let (_, below) = rt.find(&format!("conn/{}/grip", b.0)).expect("b's grip");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for step in 1..=10 {
+        let at = y + (below + 20.0 - y) * step as f32 / 10.0;
+        rt.pointer_move(x, at);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(x, below + 20.0);
+    rt.pump_until("the new order", |s| order(s) == [b, a]);
+
+    // Rename the first connection and end with Return.
+    let field = format!("conn/{}/name", b.0);
+    rt.click(&field);
+    let all = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: all,
+    });
+    for ch in "Lab".chars() {
+        rt.key(KeyEvent::from(Key::Text(ch.into())));
+    }
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.pump_until("the new name", |s| {
+        s.app.connection(b).is_some_and(|c| c.name == "Lab")
+    });
+    assert!(rt.state.ui.conn_edit.is_none(), "editing ended");
+    rt.frame(0.0);
+    assert!(rt.find(&field).is_none(), "the rows are back");
+    assert_eq!(order(&rt.state), [b, a]);
+}

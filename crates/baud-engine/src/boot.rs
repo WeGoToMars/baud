@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use baud_core::tuning::BOOT_SETUP_SETTLE;
 use baud_core::{BootChange, BootConfig, Error, ObjectRef, PowerOp};
 
 use crate::connection::Session;
@@ -67,7 +68,7 @@ async fn arm_setup(
     match read(shared, provider, vm, guard).await?.enter_setup {
         Some(true) => return Ok(()),
         Some(false) => {}
-        None => return Err("this VM doesn't support booting into firmware setup".into()),
+        None => return Err("This VM can't start in firmware setup.".into()),
     }
     guard.record(shared, provider, vm)?;
     let changed = send_change(shared, provider, vm, &BootChange::enter_setup(), guard).await;
@@ -76,13 +77,9 @@ async fn arm_setup(
     if config?.enter_setup == Some(true) {
         Ok(())
     } else {
-        Err("couldn't confirm that firmware setup was armed".into())
+        Err("Couldn't confirm the VM will start in firmware setup.".into())
     }
 }
-
-/// How long after a boot the platform takes to clear "enter setup" (Cloud Director: a few
-/// seconds; the flag still reads set right after the power-on task ends).
-pub(crate) const SETTLE: Duration = Duration::from_secs(10);
 
 /// Runs `op` on `vm`, unless it's no longer the machine `seen` names; with `setup`, first sets
 /// "enter setup" and confirms it, and powers on only then. `done` hears as soon as the
@@ -193,7 +190,7 @@ impl Engine {
         seen: Seen,
         done: impl FnOnce(Result<(), String>) + Send + 'static,
     ) {
-        power(&self.shared, vm, op, seen, false, SETTLE, done);
+        power(&self.shared, vm, op, seen, false, BOOT_SETUP_SETTLE, done);
     }
 
     /// Flags the VM to stop in its firmware's setup on the next boot, then powers it on; `done`
@@ -205,7 +202,15 @@ impl Engine {
         seen: Seen,
         done: impl FnOnce(Result<(), String>) + Send + 'static,
     ) {
-        power(&self.shared, vm, PowerOp::On, seen, true, SETTLE, done);
+        power(
+            &self.shared,
+            vm,
+            PowerOp::On,
+            seen,
+            true,
+            BOOT_SETUP_SETTLE,
+            done,
+        );
     }
 }
 

@@ -11,8 +11,9 @@ pub mod forms;
 use std::rc::Rc;
 use std::time::{Instant, SystemTime};
 
+use baud_core::tuning::GROUP_FRESH;
 use baud_core::{Action, GroupChange, GroupDetail, ObjectRef, PowerOp, PowerState, VmGroup};
-use baud_engine::{AppState, Command, GROUP_FRESH, Op, VmRow};
+use baud_engine::{AppState, Command, Op, VmRow};
 use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 
@@ -378,15 +379,14 @@ pub fn confirm(s: &mut State, group: &ObjectRef, change: GroupChange) {
     let Some((title, what)) = warning(app, d, &change, str::to_owned) else {
         return;
     };
-    let owner = members(app, group).find_map(|r| crate::power::owner(&r.vm));
-    let whose = owner.map_or_else(String::new, |o| format!(" It belongs to {o}."));
-    let about = format!("{what}{whose}").trim_start().to_owned();
+    let owner = members(app, group).find_map(|r| crate::power::Owner::of(&r.vm));
     let group = group.clone();
     s.ui.open(Modal::Confirm(Confirm::Group {
         group,
         change,
         title,
-        about,
+        about: what,
+        owner,
     }));
 }
 

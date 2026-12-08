@@ -36,17 +36,25 @@ pub(super) fn sidebar(app: &AppState, s: &State, k: &Kit, layer: &mut Vec<El>) -
         .build(k)
         .key("conn/favorites");
 
-    let add = IconButton::new(&glyphs::PLUS)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Add connection")
-        .on_press(|s: &mut State| s.open_connect())
-        .build(k)
-        .key("conn/add");
-    let connections: Vec<El> = app
-        .connections
-        .iter()
-        .map(|c| crate::connections::sidebar_row(s, c, k, layer))
-        .collect();
+    let mut actions = row().key("conn/actions").gap(2.0).center_y();
+    if !app.connections.is_empty() || s.ui.conn_edit.is_some() {
+        actions = actions.child(crate::connections::edit::toggle(s, k));
+    }
+    let connections: Vec<El> = match &s.ui.conn_edit {
+        Some(e) => vec![crate::connections::edit::list(s, e, k)],
+        None => {
+            let add = IconButton::new(&glyphs::PLUS)
+                .variant(IconButtonVariant::GhostMuted)
+                .label("Add connection")
+                .on_press(|s: &mut State| s.open_connect())
+                .build(k)
+                .key("conn/add");
+            actions = actions.child(add);
+            let rows = app.connections.iter();
+            rows.map(|c| crate::connections::sidebar_row(s, c, k, layer))
+                .collect()
+        }
+    };
 
     let mut sb = Sidebar::new()
         .label("Connections")
@@ -57,7 +65,7 @@ pub(super) fn sidebar(app: &AppState, s: &State, k: &Kit, layer: &mut Vec<El>) -
         .child(sidebar_group(
             "Connections",
             "connections",
-            Some(add),
+            Some(actions),
             connections,
             k,
         ));
@@ -81,7 +89,12 @@ fn activity_section(s: &State, k: &Kit) -> Option<El> {
         .arrow_always()
         .arrow_end()
         .title_with(move |_, _| heading)
-        .on_toggle(|s: &mut State| s.ui.activity_collapsed = !s.ui.activity_collapsed);
+        .on_toggle(|s: &mut State| {
+            s.ui.activity_collapsed = !s.ui.activity_collapsed;
+            if !s.ui.activity_collapsed {
+                crate::activity::reread(s);
+            }
+        });
     if open {
         section = section.child(
             col()

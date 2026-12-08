@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::CONSOLE_GRANT;
 use baud_core::{ObjectRef, PowerOp};
 use baud_engine::{AppState, VmRow};
 use rune::{El, col, row, text};
@@ -14,8 +15,8 @@ use rune_kit::{
 
 use super::permissions::{Shown, rule_at};
 use crate::State;
-use crate::mcp::permit::{key_label, source_label};
-use crate::mcp::policy::{CONSOLE_GRANT, Key, Machine, Policy, Scope, Value};
+use crate::mcp::permit::{act_label, source_label};
+use crate::mcp::policy::{Key, Machine, Policy, Scope, Value};
 use crate::view::{Section, facts};
 
 /// The Agents section of `r`'s inspector, while the agent server is on.
@@ -47,9 +48,7 @@ pub fn section(r: &VmRow, s: &State, k: &Kit) -> Option<El> {
             });
         let calls = s.mcp.calls.last_on(&vm, 3);
         let line = |c: &crate::mcp::calls::Call| {
-            let key =
-                c.on.as_ref()
-                    .map_or(c.tool.as_str(), |on| key_label(on.key));
+            let key = (c.on.as_ref()).map_or(&*c.action, |on| act_label(on.key, &c.tool));
             let local = crate::format::local(c.at);
             let at = format!("{:02}:{:02}", local.hour, local.minute);
             text(format!("{key} · {} · {at}", c.status.label()))

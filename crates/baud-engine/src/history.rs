@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use baud_core::tuning::{ACTIVITY_TASKS, HISTORY_PAGE};
 use baud_core::{Error, ObjectRef, TaskHandle, TaskInfo, TaskState};
 use futures::StreamExt;
 
@@ -10,14 +11,10 @@ use crate::connection::{Live, Session};
 use crate::vm::{Guard, Ticket};
 use crate::{AppState, Facet, HistoryView, Shared};
 
-/// Tasks kept in the activity list.
-const TASK_HISTORY: usize = 50;
-/// Tasks per page of a VM's history.
-const HISTORY_PAGE: u32 = 20;
-
-/// Shows `task` in the activity list and, when it ends, marks the history of each VM it acted
-/// on for a reread. `origin`, for a change this app made, is the VM it reserved and how to tell
-/// its record: a VM found again since is another record, whose history it doesn't touch.
+/// Shows `task` in the activity list (and on its row among the user's own tasks, if listed)
+/// and, when it ends, marks the history of each VM it acted on for a reread. `origin`, for a
+/// change this app made, is the VM it reserved and how to tell its record: a VM found again
+/// since is another record, whose history it doesn't touch.
 pub(crate) fn record_task(
     s: &mut AppState,
     live: &mut Live,
@@ -31,6 +28,18 @@ pub(crate) fn record_task(
     if task.noise || (!task.state.is_terminal() && ended) {
         return;
     }
+    let new = !s.tasks.iter().any(|t| t.r#ref == task.r#ref);
+    let listed = s.activity.get_mut(&task.r#ref.conn).into_iter();
+    let row = (listed.flat_map(|a| &mut a.tasks)).find(|t| t.r#ref == task.r#ref);
+    let listed = row.map(|row| crate::activity::heard(row, &task)).is_some();
+    // A task first heard of here, started from another client, isn't in the list yet.
+    if new && !listed {
+        crate::activity::stale(s, task.r#ref.conn);
+    }
+    // A watch that gave up can't say how the task ended; the server's list can.
+    if task.state == TaskState::Unknown {
+        crate::activity::stale(s, task.r#ref.conn);
+    }
     // The feed and the app's own follow may both report the end.
     if task.state.is_terminal() {
         history_stale(live, &task, origin, !ended);
@@ -42,7 +51,7 @@ pub(crate) fn record_task(
     }
     s.tasks.retain(|t| t.r#ref != task.r#ref);
     s.tasks.insert(0, task);
-    s.tasks.truncate(TASK_HISTORY);
+    s.tasks.truncate(ACTIVITY_TASKS);
 }
 
 /// Records `handle`'s task and follows it until it finishes. Returns why it failed, if it did.
@@ -87,10 +96,10 @@ pub(crate) async fn follow_task(
                 Some(Ok(info)) => info,
                 problem => {
                     let msg = match problem {
-                        Some(Err(error)) => {
-                            format!("Couldn't confirm task completion. {}", error.user_message())
+                        Some(Err(e)) if !matches!(e, baud_core::Error::Cancelled) => {
+                            format!("{LOST} {}", e.user_message())
                         }
-                        _ => "The task watch ended before completion could be confirmed".into(),
+                        _ => LOST.into(),
                     };
                     last.state = TaskState::Unknown;
                     last.error = Some(baud_core::RemoteError {
@@ -119,9 +128,12 @@ pub(crate) async fn follow_task(
             last.error
                 .map_or_else(|| "The task was cancelled".into(), |e| e.message),
         ),
-        _ => Some("Couldn't confirm task completion".into()),
+        _ => Some(LOST.into()),
     }
 }
+
+/// Why a task's end is unknown: its updates stopped before it finished.
+const LOST: &str = "Lost contact before the task finished.";
 
 /// Marks the history of each VM a task that ended acted on (or on whose vApp it acted) for a
 /// reread, which shows the task. On the `first` report of the end, a read on its way may have

@@ -17,6 +17,7 @@
 //!   `mediaSettings` keeps naming the old ISO afterwards (seen live after the portal's install),
 //!   and the drive shows that ISO.
 
+use baud_core::tuning::{THUMBNAIL_SIDE, VCD_SCREEN_RETRY, VCD_SCREEN_TRIES};
 use baud_core::{
     Error, Guest, GuestStatus, GuestToolsKind, ObjectRef, PowerState, Result, TaskHandle,
     Thumbnail, ToolsState, ToolsVersionStatus, vmware_tools_version,
@@ -29,13 +30,6 @@ use crate::model::{TaskJson, VmRecord};
 use crate::{VcdProvider, convert, facet};
 
 pub(crate) const INSTALL_TOOLS_REL: &str = "installVmwareTools";
-
-/// Asks for a thumbnail that answers empty this many times, this far apart.
-const SCREEN_ATTEMPTS: u32 = 3;
-const SCREEN_RETRY: std::time::Duration = std::time::Duration::from_millis(2500);
-/// The largest thumbnail side decoded (VCD sends 64×48): the buffer is allocated from the
-/// header before any pixel is read, so a short reply could otherwise ask for gigabytes.
-const SCREEN_MAX_SIDE: u32 = 4096;
 
 /// `GET /api/vApp/vm-…/runtimeInfoSection`: only the Tools part.
 #[derive(Debug, Deserialize, Default)]
@@ -97,7 +91,7 @@ fn png_rgba(bytes: &[u8]) -> Option<Thumbnail> {
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().ok()?;
     let (w, h) = reader.info().size();
-    if w > SCREEN_MAX_SIDE || h > SCREEN_MAX_SIDE {
+    if w > THUMBNAIL_SIDE || h > THUMBNAIL_SIDE {
         return None;
     }
     let mut buf = vec![0; reader.output_buffer_size()?];
@@ -155,9 +149,9 @@ impl Guest for VcdProvider {
     async fn thumbnail(&self, vm: &ObjectRef) -> Result<Option<Thumbnail>> {
         let path = format!("{}/screen", self.inner.vm_path(vm)?);
         let accept = format!("*/*;version={API_VERSION}");
-        for attempt in 0..SCREEN_ATTEMPTS {
+        for attempt in 0..VCD_SCREEN_TRIES {
             if attempt > 0 {
-                tokio::time::sleep(SCREEN_RETRY).await;
+                tokio::time::sleep(VCD_SCREEN_RETRY).await;
             }
             let (kind, body) = self
                 .inner

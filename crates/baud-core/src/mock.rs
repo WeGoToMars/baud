@@ -82,6 +82,8 @@ struct Inner {
     polls: HashMap<TaskRef, usize>,
     /// Removals aren't announced (see [`MockProvider::quiet_removals`]).
     quiet_removals: bool,
+    /// See [`MockProvider::feed_shown`].
+    feed_shown: Option<bool>,
 }
 
 pub struct MockProvider {
@@ -131,6 +133,7 @@ impl MockProvider {
                 slow_tasks: 0,
                 polls: HashMap::new(),
                 quiet_removals: false,
+                feed_shown: None,
             })),
             metrics: metrics::Knobs::default(),
             guest: guest::Knobs::default(),
@@ -173,6 +176,12 @@ impl MockProvider {
 
     pub fn is_logged_out(&self) -> bool {
         self.lock().subscribers.is_none()
+    }
+
+    /// What [`crate::SHOWN`] said as the feed last delivered a change: `None` when it ran
+    /// outside it.
+    pub fn feed_shown(&self) -> Option<bool> {
+        self.lock().feed_shown
     }
 
     /// Adds a task to the history as if the server had run it (older ones first), or replaces
@@ -424,9 +433,11 @@ impl Provider for MockProvider {
         }
         let inner = Arc::downgrade(&self.inner);
         rx.take_while(move |_| {
-            let active = inner
-                .upgrade()
-                .is_some_and(|inner| lock(&inner).subscribers.is_some());
+            let active = inner.upgrade().is_some_and(|inner| {
+                let mut inner = lock(&inner);
+                inner.feed_shown = crate::SHOWN.try_with(|shown| *shown.borrow()).ok();
+                inner.subscribers.is_some()
+            });
             std::future::ready(active)
         })
         .boxed()

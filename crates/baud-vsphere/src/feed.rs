@@ -5,16 +5,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use baud_core::tuning::{
+    VSPHERE_FEED_BACKOFF_MAX, VSPHERE_FEED_BACKOFF_MIN, VSPHERE_FEED_MIN_GAP, VSPHERE_FEED_SLACK,
+    VSPHERE_FEED_WAIT,
+};
 use baud_core::{Change, ChangeHint, Error, ObjectKind, ObjectRef, Result, TaskState};
 use futures::stream::BoxStream;
 
 use crate::convert::{ObjectUpdate, UpdateKind, VmRecord};
 use crate::vim::{MoRef, ObjSpec, PropSpec};
 use crate::{Inner, convert, lock, vim};
-
-/// How long one `WaitForUpdatesEx` may block on the server.
-const FEED_WAIT_SECS: u32 = 30;
-const FEED_BACKOFF_MAX: Duration = Duration::from_secs(60);
 
 /// A private property collector and VM view for one feed; destroyed when the feed is dropped.
 struct Collector {
@@ -206,9 +206,10 @@ impl Feed {
             self.lose();
             return Ok(Vec::new());
         }
-        let body = vim::wait_for_updates(&collector.pc, &self.version, FEED_WAIT_SECS);
-        let timeout = Duration::from_secs(u64::from(FEED_WAIT_SECS) + 30);
-        let next_wait = tokio::time::Instant::now() + Duration::from_secs(1);
+        let wait = VSPHERE_FEED_WAIT.as_secs() as u32;
+        let body = vim::wait_for_updates(&collector.pc, &self.version, wait);
+        let timeout = VSPHERE_FEED_WAIT + VSPHERE_FEED_SLACK;
+        let next_wait = tokio::time::Instant::now() + VSPHERE_FEED_MIN_GAP;
         let generation = collector.generation;
         match self
             .inner
@@ -227,7 +228,7 @@ impl Feed {
                         self.version = version;
                         Ok(self.apply(updates, more))
                     }
-                    // An empty wait normally takes FEED_WAIT_SECS. Pace an early reply.
+                    // An empty wait normally takes VSPHERE_FEED_WAIT. Pace an early reply.
                     None => {
                         tokio::time::sleep_until(next_wait).await;
                         Ok(self.apply(Vec::new(), false))
@@ -249,7 +250,7 @@ impl Feed {
             return Err(e);
         }
         self.lose();
-        self.backoff = (self.backoff * 2).clamp(Duration::from_secs(2), FEED_BACKOFF_MAX);
+        self.backoff = (self.backoff * 2).clamp(VSPHERE_FEED_BACKOFF_MIN, VSPHERE_FEED_BACKOFF_MAX);
         tokio::time::sleep(self.backoff).await;
         Ok(Vec::new())
     }

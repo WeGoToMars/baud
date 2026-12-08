@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use baud_core::tuning::NEW_DISK_GIB;
 use baud_core::{
     HardwareChange, HardwareConfig, HardwarePart, ObjectRef, Problem, Provider, video_memory_label,
 };
@@ -19,9 +20,6 @@ use rune_kit::{
 
 use crate::dialog::{self, Apply, Load, field, form, powered_on};
 use crate::{Modal, State};
-
-/// New disks start at this size.
-const NEW_DISK_GIB: f64 = 16.0;
 
 pub struct HardwareForm {
     pub vm: ObjectRef,

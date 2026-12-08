@@ -3,13 +3,14 @@
 //!
 //! Each job owns a [`Progress`]: the provider reports through it and stops at its next check
 //! once the user cancels, removing what it put on the server. Reports arrive per chunk; the
-//! state is published at most every [`PUBLISH_EVERY`], and whenever the phase changes.
+//! state is published at most every [`TRANSFER_PUBLISH_EVERY`], and whenever the phase changes.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::{RATE_MIN_SPAN, RATE_WINDOW, TRANSFER_PUBLISH_EVERY};
 use baud_core::{
     ConnectionId, Error, IsoImage, LocalImage, NewVm, ObjectRef, Phase, Progress, Provider,
     Provisioning, Step, Upload, VmSource,
@@ -18,14 +19,6 @@ use baud_image::Staging;
 
 use crate::connection::Session;
 use crate::{AppState, NoticeKind, Shared, inventory, lock};
-
-/// How often a running job's progress is published at most.
-const PUBLISH_EVERY: Duration = Duration::from_millis(250);
-/// The span a transfer rate is averaged over.
-const RATE_WINDOW: Duration = Duration::from_secs(3);
-/// How long a job whose session ended gets to clean up on the server before the session logs
-/// out. Cloud Director takes about 35 s to cancel and delete a partial upload.
-pub(crate) const CLEANUP_GRACE: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransferKind {
@@ -162,7 +155,7 @@ impl RateSampler {
         }
         let due = self
             .last_publish
-            .is_none_or(|t| now.duration_since(t) >= PUBLISH_EVERY);
+            .is_none_or(|t| now.duration_since(t) >= TRANSFER_PUBLISH_EVERY);
         let finished = step.total.is_some_and(|t| step.done >= t);
         if !(new_phase || due || finished) {
             return None;
@@ -170,7 +163,7 @@ impl RateSampler {
         self.last_publish = Some(now);
         let rate = match (self.samples.front(), self.samples.back()) {
             (Some(&(t0, d0)), Some(&(t1, d1)))
-                if bytes && t1.duration_since(t0) >= Duration::from_millis(500) =>
+                if bytes && t1.duration_since(t0) >= RATE_MIN_SPAN =>
             {
                 Some(d1.saturating_sub(d0) as f64 / t1.duration_since(t0).as_secs_f64())
             }
@@ -198,7 +191,7 @@ pub(crate) fn probe(
     shared.runtime.spawn(async move {
         done(match task.await {
             Ok(result) => result.map_err(|e| e.user_message()),
-            Err(e) => Err(format!("Reading the file stopped ({e})")),
+            Err(_) => Err(Error::internal().user_message()),
         })
     });
 }

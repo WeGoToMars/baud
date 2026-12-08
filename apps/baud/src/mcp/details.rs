@@ -4,13 +4,15 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::{
+    ABOUT_STALE, GUEST_STATUS_STALE, HISTORY_SHOWN, HISTORY_STALE, NETWORK_STALE,
+    PERMISSIONS_FRESH, SNAPSHOTS_FRESH,
+};
 use baud_core::{
     ActionSet, BootConfig, CdDrive, DenyReason, Error, GuestStatus, HardwareConfig, LeaseInfo,
     Metric, MetricKind, NetworkConfig, ObjectRef, Provider, Snapshot, Verdict, VmDetail,
 };
-use baud_engine::{
-    AppState, Cached, Command, Facet, PERMISSIONS_FRESH, SNAPSHOTS_FRESH, VmRow, no_hardware,
-};
+use baud_engine::{AppState, Cached, Command, Facet, VmRow, no_hardware};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -21,16 +23,12 @@ use super::machines::{self, Detail, cut};
 use super::policy::{self, Call, Key, Policy, Target};
 use super::read::{revision, snake, stamp, task, tidy};
 
-/// How long `vm_get` and `group_get` wait for what they read, all parts at once: a part the
-/// platform is slow with comes back as still reading, so the rest isn't held up.
+/// How long `vm_get` and `group_get` wait for what they read: shorter in tests.
 pub(super) const PART_WAIT: Duration = if cfg!(test) {
     Duration::from_secs(2)
 } else {
-    Duration::from_secs(15)
+    baud_core::tuning::PART_WAIT
 };
-
-/// A machine's newest tasks that `history` shows, unless `detail` is "full".
-const HISTORY: usize = 10;
 
 /// `vm_get`'s parameters.
 #[derive(Deserialize, JsonSchema)]
@@ -243,22 +241,21 @@ fn due(app: &AppState, r: &VmRow, facet: Facet, now: Instant) -> bool {
             let cached = app.vm(vm).and_then(|v| v.permissions.as_ref());
             aged(cached, PERMISSIONS_FRESH, now)
         }
-        Facet::About => aged(app.about(vm), crate::about::STALE, now),
+        Facet::About => aged(app.about(vm), ABOUT_STALE, now),
         Facet::Boot => aged(app.boot(vm), Duration::MAX, now) || crate::boot::stale(app, r),
         Facet::Media => aged(app.media(vm), Duration::MAX, now),
         Facet::Leases => aged(app.leases(vm), Duration::MAX, now),
         Facet::Snapshots => aged(app.snapshots(vm), SNAPSHOTS_FRESH, now),
         Facet::Network => {
             let cached = app.network(vm);
-            aged(cached, crate::network::STALE, now) || cached.is_some_and(|c| other_power(c.power))
+            aged(cached, NETWORK_STALE, now) || cached.is_some_and(|c| other_power(c.power))
         }
         Facet::Guest => {
             let cached = app.guest(vm);
-            aged(cached, crate::guest::STATUS_STALE, now)
-                || cached.is_some_and(|c| other_power(c.power))
+            aged(cached, GUEST_STATUS_STALE, now) || cached.is_some_and(|c| other_power(c.power))
         }
         Facet::History => app.history(vm).is_none_or(|h| {
-            let old = |at: Instant| now.duration_since(at) >= crate::history::STALE;
+            let old = |at: Instant| now.duration_since(at) >= HISTORY_STALE;
             !h.unsupported && (h.error.is_some() || h.read_at.is_none_or(old))
         }),
         Facet::Usage | Facet::Thumbnail => false,
@@ -552,7 +549,7 @@ fn history(app: &AppState, vm: &ObjectRef, full: bool) -> Result<Value, String> 
     if h.read_at.is_none() {
         return Err(still());
     }
-    let shown = if full { h.tasks.len() } else { HISTORY };
+    let shown = if full { h.tasks.len() } else { HISTORY_SHOWN };
     let tasks: Vec<Value> = h.tasks.iter().take(shown).map(|t| task(t, full)).collect();
     let more = h.tasks.len() > shown || h.next.is_some();
     Ok(json!({"tasks": tasks, "more": more}))

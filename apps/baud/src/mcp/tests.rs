@@ -344,6 +344,48 @@ fn a_legacy_client_initializes_and_calls() {
     assert_eq!(json_in(&body)["result"]["protocolVersion"], "2025-11-25");
 }
 
+/// While an agent is connected, the change feeds run though no baud window shows; once the
+/// last one leaves, they wait again. A socket that never sends an authorized request isn't an
+/// agent, and a session counts between its client's connections.
+#[test]
+fn a_connected_agent_keeps_the_feeds_running_while_baud_is_hidden() {
+    let mut s = serve(&[ConnectionId::new()]);
+    s.rt.set_live_visible(false);
+    s.rt.pump_until("baud hidden", |s| !crate::attention::awake(s));
+    let silent = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    s.rt.frame(0.0);
+    assert!(!crate::attention::awake(&s.rt.state), "a silent socket");
+
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-11-25", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "1"},
+    }});
+    let (status, head, body) = post(s.port, &[], &init.to_string());
+    assert_eq!(status, 200, "{body}");
+    let session = head.split("mcp-session-id: ").nth(1).unwrap();
+    let session = session.lines().next().unwrap().trim().to_owned();
+    s.rt.pump_until("the agent connected", crate::attention::awake);
+    std::thread::sleep(Duration::from_millis(100));
+    s.rt.frame(0.0);
+    assert!(
+        crate::attention::awake(&s.rt.state),
+        "its session outlives its connection"
+    );
+
+    let mut end = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+    let request = format!(
+        "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {TOKEN}\r\n\
+         Mcp-Session-Id: {session}\r\nMCP-Protocol-Version: 2025-11-25\r\n\
+         Connection: close\r\n\r\n",
+        s.port
+    );
+    end.write_all(request.as_bytes()).unwrap();
+    end.read_to_string(&mut String::new()).unwrap();
+    s.rt.pump_until("no agent connected", |s| !crate::attention::awake(s));
+    drop(silent);
+}
+
 #[test]
 fn a_missing_or_wrong_token_gets_401_saying_where_the_token_is() {
     let s = serve(&[ConnectionId::new()]);
@@ -943,7 +985,7 @@ fn approve(rt: &mut rune::Runtime<crate::State>) -> Option<String> {
 /// then the masked parameters and the result.
 fn calls_shown(s: &crate::State) -> String {
     let calls = s.mcp.calls.list().into_iter().map(|c| {
-        let title = c.action.unwrap_or(c.tool);
+        let title = c.action;
         let how = c.permitted.unwrap_or_default();
         let result = c.result.unwrap_or_default();
         let (status, client, took) = (c.status.label(), c.client, c.took);

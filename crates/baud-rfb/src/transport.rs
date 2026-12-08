@@ -1,9 +1,9 @@
 //! Runs an [`RfbClient`] over a WebSocket on a tokio runtime.
 
 use std::fmt;
-use std::time::Duration;
 
 use baud_core::ConsoleEndpoint;
+use baud_core::tuning::{CONSOLE_PING_AFTER, RFB_CONNECT_TIMEOUT, RFB_INIT_TIMEOUT, RFB_SILENCE};
 use futures::{Sink, SinkExt, StreamExt};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -32,16 +32,6 @@ pub trait FrameSink: Send + 'static {
     /// counted), for connection statistics.
     fn traffic(&mut self, _received: usize, _sent: usize) {}
 }
-
-/// TCP + TLS + WebSocket upgrade.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// From the upgrade to ServerInit. A stuck MKS backend never sends ServerInit.
-const INIT_TIMEOUT: Duration = Duration::from_secs(8);
-/// After this long without a message from the server, ping it (an idle QEMU sends nothing, but
-/// answers pings).
-const PING_AFTER: Duration = Duration::from_secs(5);
-/// After this long without one, the link or the server is gone.
-const SILENCE: Duration = Duration::from_secs(15);
 
 /// Why a connection ended. Never contains the URL or ticket.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,7 +68,12 @@ impl fmt::Display for DisconnectReason {
             }
             DisconnectReason::Connect(e) => write!(f, "Couldn't connect. {e}"),
             DisconnectReason::Timeout(e) => write!(f, "Timed out. {e}"),
-            DisconnectReason::Protocol(e) => write!(f, "{e}"),
+            DisconnectReason::Protocol(RfbError::Auth(why)) => {
+                write!(f, "The console refused the sign-in. {why}")
+            }
+            // As likely baud's own decoder as the server: the detail goes to the log
+            // ([`Connection::spawn`]).
+            DisconnectReason::Protocol(_) => write!(f, "The console sent data baud can't read."),
             DisconnectReason::Transport(e) => write!(f, "The connection failed. {e}"),
         }
     }
@@ -107,6 +102,9 @@ impl Connection {
         let (tx, rx) = mpsc::unbounded_channel();
         rt.spawn(async move {
             let reason = run(endpoint, input, &mut sink, rx).await;
+            if let DisconnectReason::Protocol(e) = &reason {
+                tracing::warn!(error = %e, "the console ended on a protocol error");
+            }
             sink.disconnected(&reason);
         });
         Connection { tx }
@@ -227,7 +225,7 @@ async fn run(
         }
     }
     let connect = connect_async_tls_with_config(req, None, true, Some(Connector::Rustls(tls)));
-    let upgrade = timeout(CONNECT_TIMEOUT, connect);
+    let upgrade = timeout(RFB_CONNECT_TIMEOUT, connect);
     tokio::pin!(upgrade);
     let mut client = RfbClient::new(RfbConfig {
         dialect: t.dialect,
@@ -251,7 +249,9 @@ async fn run(
             return DisconnectReason::Connect(why);
         }
         Err(_) => {
-            return DisconnectReason::Timeout(format!("connecting took over {CONNECT_TIMEOUT:?}"));
+            return DisconnectReason::Timeout(format!(
+                "connecting took over {RFB_CONNECT_TIMEOUT:?}"
+            ));
         }
     };
     serve(ws, client, sink, cmds, url).await
@@ -288,10 +288,10 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     url: &str,
 ) -> DisconnectReason {
     let (mut tx, mut rx) = ws.split();
-    let init_deadline = Instant::now() + INIT_TIMEOUT;
+    let init_deadline = Instant::now() + RFB_INIT_TIMEOUT;
     // Any message counts as hearing from the server, pongs included.
     let mut heard = Instant::now();
-    let mut idle = interval_at(heard + PING_AFTER, PING_AFTER);
+    let mut idle = interval_at(heard + CONSOLE_PING_AFTER, CONSOLE_PING_AFTER);
 
     loop {
         tokio::select! {
@@ -331,8 +331,9 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             },
             _ = idle.tick() => {
-                if heard.elapsed() >= SILENCE {
-                    return DisconnectReason::Timeout(format!("no data from the server for {SILENCE:?}"));
+                if heard.elapsed() >= RFB_SILENCE {
+                    let why = format!("no data from the server for {RFB_SILENCE:?}");
+                    return DisconnectReason::Timeout(why);
                 }
                 // ESXi's MKS closes on a Ping (code 1000), so VMware gets a 1x1 screen request.
                 if !client.keepalive()
@@ -343,7 +344,8 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             },
             _ = sleep_until(init_deadline), if !client.is_ready() => {
                 close_socket(&mut tx).await;
-                return DisconnectReason::Timeout(format!("no ServerInit within {INIT_TIMEOUT:?}"));
+                let why = format!("no ServerInit within {RFB_INIT_TIMEOUT:?}");
+                return DisconnectReason::Timeout(why);
             }
         }
         let mut sent = 0;
@@ -365,6 +367,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc as std_mpsc;
+    use std::time::Duration;
 
     use baud_core::Trust;
     use tokio::io::AsyncReadExt;
@@ -627,5 +630,22 @@ mod tests {
         let m = scrub(format!("failed on {url} and TICKET+abc"), url);
         assert!(!m.contains("SECRET"), "{m}");
         assert!(!m.contains("TICKET+abc"), "{m}");
+    }
+
+    /// A stream baud can't read ends in one line, whatever went wrong (the log has it); a
+    /// refused sign-in keeps the server's reason.
+    #[test]
+    fn an_unreadable_stream_ends_in_one_line() {
+        let ended = |e| DisconnectReason::Protocol(e).to_string();
+        let plain = "The console sent data baud can't read.";
+        assert_eq!(ended(RfbError::Decode("zlib: bad header".into())), plain);
+        assert_eq!(
+            ended(RfbError::Unsupported("security type 30".into())),
+            plain
+        );
+        assert_eq!(
+            ended(RfbError::Auth("Too many security failures".into())),
+            "The console refused the sign-in. Too many security failures"
+        );
     }
 }

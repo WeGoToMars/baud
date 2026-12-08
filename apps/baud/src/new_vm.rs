@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use baud_core::tuning::{NEW_VM_CPUS, NEW_VM_DISK_GB, NEW_VM_MEMORY_MIB};
 use baud_core::{
     ConnectionId, ImageClass, IsoImage, LocalImage, NewVm, NewVmOptions, ObjectRef, Place,
     Provider, Upload, VmSource,
@@ -87,9 +88,9 @@ impl NewVmForm {
             path: TextEdit::new(""),
             image: None,
             store: None,
-            cpus: NumberFieldState::new(Some(2.0)),
-            memory_gb: NumberFieldState::new(Some(4.0)),
-            disk_gb: NumberFieldState::new(Some(32.0)),
+            cpus: NumberFieldState::new(Some(f64::from(NEW_VM_CPUS))),
+            memory_gb: NumberFieldState::new(Some(NEW_VM_MEMORY_MIB as f64 / 1024.0)),
+            disk_gb: NumberFieldState::new(Some(NEW_VM_DISK_GB as f64)),
             guest_os: None,
             network: None,
             storage: None,
@@ -347,9 +348,6 @@ impl NewVmForm {
         self.fit_store();
     }
 }
-
-/// The largest disk a new VM gets, in GB: the Disk field's top.
-pub const LARGEST_DISK_GB: u64 = 64 * 1024;
 
 /// The stores at `place` a file of `class` can go to: ISO stores for an ISO, staging stores for
 /// a disk image or an appliance.

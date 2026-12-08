@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use baud_core::tuning::VMDK_DESCRIPTOR_BYTES;
 use baud_core::{ImageKind, Result, VmdkVariant};
 
 use super::Info;
@@ -17,8 +18,6 @@ pub(crate) const FLAG_NEWLINE_TEST: u32 = 1;
 pub(crate) const FLAG_COMPRESSED: u32 = 1 << 16;
 pub(crate) const FLAG_MARKERS: u32 = 1 << 17;
 pub(crate) const COMPRESS_DEFLATE: u16 = 1;
-/// The largest descriptor file baud reads; real ones are under a kilobyte.
-const MAX_DESCRIPTOR: u64 = 64 << 10;
 
 /// The 512-byte header of a sparse extent (`SparseExtentHeader` in VMware's spec).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -217,7 +216,7 @@ fn embedded_descriptor(src: &Src, h: &SparseHeader) -> Result<Option<Descriptor>
     }
     let raw = src.read_vec(
         bytes(src, h.desc_offset)?,
-        h.desc_size.saturating_mul(512).min(MAX_DESCRIPTOR) as usize,
+        h.desc_size.saturating_mul(512).min(VMDK_DESCRIPTOR_BYTES) as usize,
     )?;
     let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
     Ok(Some(Descriptor::parse(&String::from_utf8_lossy(
@@ -285,7 +284,7 @@ pub(crate) fn sparse_info(src: &Src) -> Result<Info> {
 }
 
 fn read_descriptor(src: &Src) -> Result<Descriptor> {
-    if src.len > MAX_DESCRIPTOR {
+    if src.len > VMDK_DESCRIPTOR_BYTES {
         return Err(src.bad("its descriptor is too large"));
     }
     let raw = src.read_vec(0, src.len as usize)?;

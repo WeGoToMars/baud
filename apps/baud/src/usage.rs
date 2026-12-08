@@ -1,10 +1,11 @@
 //! The inspector's Usage section: CPU and memory over the last hour (or day) where the platform
 //! keeps history, else their current values as bars; and disk used of provisioned.
 //!
-//! While the section is open on a machine the engine keeps its usage fresh
+//! While the section is open and on screen the engine keeps its usage fresh
 //! (`Command::WatchUsage`): current values every 20 seconds while it runs, plus the platform's
-//! history. Closing the section, hiding the inspector, selecting another machine or the window
-//! going out of sight (minimised, hidden, covered) moves the watch on or ends it.
+//! history. Closing the section, scrolling it out of view, hiding the inspector, selecting
+//! another machine or the window going out of sight (minimised, hidden, covered) moves the watch
+//! on or ends it.
 
 use std::time::SystemTime;
 
@@ -27,6 +28,9 @@ pub struct UsageUi {
     /// The machine and chart under the pointer, and its x slot. Another machine's chart shows
     /// no hover until the pointer is over it.
     pub hover: Option<(ObjectRef, MetricKind, usize)>,
+    /// Whether the section is on screen, as the last frame drew it: scrolled out of the
+    /// inspector, its usage isn't watched.
+    pub in_view: bool,
 }
 
 /// The inspector's Usage section, or `None` where the platform doesn't report usage.
@@ -60,7 +64,8 @@ pub fn section(r: &VmRow, s: &State, k: &Kit) -> Option<El> {
     };
     let now = s.ui.now;
     let body = move || body(view, r, range, s, k, now);
-    Some(crate::view::section(s, k, Section::Usage, trailing, body))
+    let section = crate::view::section(s, k, Section::Usage, trailing, body);
+    Some(section.on_visible(|s: &mut State, on, _| s.ui.usage.in_view = on))
 }
 
 /// The kit with segmented controls small enough to sit in a section's title row.
@@ -85,19 +90,25 @@ fn range(s: &State, vm: &ObjectRef) -> UsageRange {
 /// From `poll`: tells the engine which machine to keep fresh, the selected one while its
 /// section shows, else none. Asks only when that changes; the engine ignores repeats anyway.
 pub fn watch(s: &State) {
-    let shown = |r: &&VmRow| {
-        s.ui.inspector.is_open()
-            && crate::view::is_open(s, Section::Usage)
-            && s.app.platform(r.vm.r#ref.conn).is_some_and(|p| p.metering)
-    };
-    let want = s
-        .selected()
-        .filter(shown)
-        .map(|r| (r.vm.r#ref.clone(), range(s, &r.vm.r#ref)));
+    let want = wanted(s);
     let have = s.app.usage_watch.as_ref().map(|w| (w.vm.clone(), w.range));
     if want != have {
         s.dispatch(Command::WatchUsage(want));
     }
+}
+
+/// The machine and range to watch: the selected machine's, while its section is open and on
+/// screen.
+fn wanted(s: &State) -> Option<(ObjectRef, UsageRange)> {
+    let shown = |r: &&VmRow| {
+        s.ui.inspector.is_open()
+            && crate::view::is_open(s, Section::Usage)
+            && s.ui.usage.in_view
+            && s.app.platform(r.vm.r#ref.conn).is_some_and(|p| p.metering)
+    };
+    s.selected()
+        .filter(shown)
+        .map(|r| (r.vm.r#ref.clone(), range(s, &r.vm.r#ref)))
 }
 
 /// From `poll` while the window can't be seen: ends the watch, so the engine stops reading for
@@ -124,7 +135,8 @@ fn body(
     if !on && (empty || view.is_some_and(|v| !v.history)) {
         return muted(k, "Off").key("usage-off");
     }
-    let Some(v) = view.filter(|v| !empty || v.error.is_some()) else {
+    // A placeholder until the first answer: a read that came back empty says so instead.
+    let Some(v) = view.filter(|v| !empty || v.error.is_some() || v.current_at.is_some()) else {
         // CPU and Memory: a name over each chart, whose plot has the line its hover readout
         // takes above it and the times below. Then Disk's meter, which every platform that
         // meters reports: its name over the bar.
@@ -154,8 +166,10 @@ fn body(
         return skeleton::loading("usage-loading", shape);
     };
     if empty {
-        let why = v.error.clone().unwrap_or_default();
-        return muted(k, "Couldn't read usage").help(why).key("usage-error");
+        return match v.error.clone() {
+            Some(why) => muted(k, "Couldn't read usage").help(why).key("usage-error"),
+            None => muted(k, "No data yet").key("usage-empty"),
+        };
     }
     // Current values only while running: a stopped machine's last reading isn't "now".
     let current = |kind| if on { metric(&v.current, kind) } else { None };
@@ -306,4 +320,62 @@ fn meter(k: &Kit, key: &str, name: &str, words: String, fraction: Option<f64>) -
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::SystemTime;
+
+    use crate::testing::{SIZE, rt};
+
+    /// The selected machine's usage is watched only while its section is on screen: a window too
+    /// short to show it, past the sections above, asks the engine for nothing.
+    #[test]
+    fn watched_only_while_on_screen() {
+        let watched = |size| {
+            let mut rt = rt(None, size);
+            crate::scenes::fill_usage(&mut rt.state);
+            rt.state
+                .ui
+                .sections
+                .insert(crate::view::Section::Details, true);
+            rt.invalidate();
+            for _ in 0..3 {
+                rt.frame(1.0);
+            }
+            super::wanted(&rt.state).is_some()
+        };
+        assert!(watched((SIZE.0, 2000.0)), "on screen: watched");
+        assert!(!watched((SIZE.0, 320.0)), "below the fold: not watched");
+    }
+
+    /// A running machine whose usage read came back with nothing says so, and the window comes
+    /// to rest: a placeholder would pulse for as long as the section stays open.
+    #[test]
+    fn an_empty_answer_comes_to_rest() {
+        let mut rt = rt(None, SIZE);
+        crate::scenes::fill_usage(&mut rt.state);
+        let vm = rt.state.selected().unwrap().vm.r#ref.clone();
+        let answered = |rt: &mut crate::testing::Rt, at: Option<SystemTime>| {
+            let mut app = (*rt.state.app).clone();
+            app.vm_mut(&vm).usage = Some(baud_engine::UsageView {
+                current_at: at,
+                ..Default::default()
+            });
+            rt.state.set_app(Arc::new(app));
+            rt.invalidate();
+            for _ in 0..3 {
+                rt.frame(1.0);
+            }
+        };
+        answered(&mut rt, None);
+        assert!(
+            rt.find("usage-empty").is_none(),
+            "before the first answer: the placeholder"
+        );
+        answered(&mut rt, Some(SystemTime::now()));
+        assert!(rt.find("usage-empty").is_some(), "says No data yet");
+        assert!(!rt.frame(1.0 / 60.0), "nothing moves: the window can sleep");
+    }
 }

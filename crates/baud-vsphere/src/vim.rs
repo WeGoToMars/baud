@@ -3,6 +3,8 @@
 
 use std::fmt::Write as _;
 
+use baud_core::tuning::VSPHERE_FEED_BATCH;
+
 use crate::xml::esc;
 
 /// A managed object reference: `VirtualMachine:vm-42`.
@@ -170,7 +172,7 @@ pub fn wait_for_updates(pc: &MoRef, version: &str, max_wait_secs: u32) -> String
         "WaitForUpdatesEx",
         pc,
         &format!(
-            "{}<options><maxWaitSeconds>{max_wait_secs}</maxWaitSeconds><maxObjectUpdates>1000</maxObjectUpdates></options>",
+            "{}<options><maxWaitSeconds>{max_wait_secs}</maxWaitSeconds><maxObjectUpdates>{VSPHERE_FEED_BATCH}</maxObjectUpdates></options>",
             el("version", version)
         ),
     )

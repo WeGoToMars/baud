@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use baud_core::mock::{Call, MockProvider};
-use baud_core::{ConnectionId, ObjectKind, ObjectRef, PowerState, Provider};
+use baud_core::{
+    Change, ChangeHint, ConnectionId, ObjectKind, ObjectRef, PowerState, Principal, Provider,
+};
 use baud_engine::Engine;
 use futures::executor::block_on;
 use rune::{Key, KeyEvent};
@@ -171,6 +173,12 @@ fn favorites_survive_reopening_and_are_forgotten_when_removing_the_connection() 
     );
 }
 
+/// Whether the open confirmation says the machine is `who`'s.
+fn owned_by(rt: &rune::Runtime<crate::State>, who: &str) -> bool {
+    let dialog = node(rt, "confirm-dialog").to_string();
+    dialog.contains(&format!("Owned by {who}"))
+}
+
 #[test]
 fn powers_off_before_deleting_and_protects_a_vm_that_reuses_the_id() {
     let (mut rt, provider) = demo(TALL);
@@ -189,13 +197,13 @@ fn powers_off_before_deleting_and_protects_a_vm_that_reuses_the_id() {
     let before = details_y(&rt);
     held.open();
     let row = crate::row_key(&vm);
-    let power = || {
+    let summary = || {
         block_on(provider.list_vms(false))
             .unwrap()
             .into_iter()
             .find(|item| item.r#ref == vm)
-            .map(|item| item.power)
     };
+    let power = || summary().map(|item| item.power);
     rt.wait_for("Start to become available", |ui| {
         ui.find("power/On").is_some() && !states(ui, "power/On").iter().any(|s| s == "disabled")
     });
@@ -218,6 +226,7 @@ fn powers_off_before_deleting_and_protects_a_vm_that_reuses_the_id() {
 
     rt.click("power/Off");
     assert!(shows(&rt, "Power off pve-test?"));
+    assert!(owned_by(&rt, "you"));
     rt.click("confirm-cancel");
     assert_eq!(power(), Some(PowerState::On));
     rt.click("power-more-trigger");
@@ -228,6 +237,22 @@ fn powers_off_before_deleting_and_protects_a_vm_that_reuses_the_id() {
     });
     assert_eq!(power(), Some(PowerState::Off));
 
+    // An org admin may delete someone else's machine: the listing names its owner, and the
+    // server still lets the user delete it.
+    rt.click("scope/segment1");
+    let mut theirs = summary().unwrap();
+    theirs.owned_by_me = Some(false);
+    theirs.owner = Some(Principal {
+        name: "instructor".into(),
+        realm: None,
+    });
+    provider.emit(Change::Upsert {
+        obj: vm.clone(),
+        hint: ChangeHint::Summary(Box::new(theirs)),
+    });
+    rt.wait_for("the instructor's machine", |ui| {
+        shows(ui, "Owned by instructor")
+    });
     rt.click("power-more-trigger");
     rt.click("vm-delete");
     assert!(shows(&rt, "Delete pve-test?"));
@@ -237,11 +262,14 @@ fn powers_off_before_deleting_and_protects_a_vm_that_reuses_the_id() {
             .unwrap()
             .contains("so the vApp goes too")
     );
+    assert!(owned_by(&rt, "instructor"));
     assert_eq!(provider.calls(Call::DeleteVm), 0);
 
     let mut replacement = provider.remove_vm(&vm).unwrap();
     rt.wait_for("the old VM to disappear", |ui| ui.find(&row).is_none());
     replacement.name = "replacement-vm".into();
+    // As Proxmox and vSphere list every machine: no owner.
+    (replacement.owned_by_me, replacement.owner) = (None, None);
     provider.put_vm(replacement);
     rt.wait_for("the replacement in the table", |ui| {
         shows(ui, "replacement-vm")
@@ -250,10 +278,9 @@ fn powers_off_before_deleting_and_protects_a_vm_that_reuses_the_id() {
     rt.wait_for("the stale delete warning", |ui| {
         ui.elements().iter().any(|el| {
             !el.exiting
-                && el
-                    .text
-                    .as_ref()
-                    .is_some_and(|text| text.contains("removed and found again"))
+                && el.text.as_ref().is_some_and(|text| {
+                    text.contains("This VM was replaced. Check it and try again.")
+                })
         })
     });
     assert_eq!(provider.calls(Call::DeleteVm), 0);
@@ -266,6 +293,7 @@ fn powers_off_before_deleting_and_protects_a_vm_that_reuses_the_id() {
     rt.click("power-more-trigger");
     rt.click("vm-delete");
     assert!(shows(&rt, "Delete replacement-vm?"));
+    assert!(!node(&rt, "confirm-dialog").to_string().contains("Owned by"));
     rt.click("confirm-ok");
     rt.wait_for("the replacement to disappear", |ui| ui.find(&row).is_none());
     assert_eq!(provider.calls(Call::DeleteVm), 1);

@@ -12,10 +12,11 @@
 //! as it was before any ask ([`Leave::seen`]): the engine's change, or a console's ticket, is
 //! refused once the platform has made another machine under its id.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use baud_core::tuning::{PERMISSIONS_FRESH, PERMISSIONS_WAIT};
 use baud_core::{ObjectKind, ObjectRef};
-use baud_engine::{AppState, Command, Facet, PERMISSIONS_FRESH, Seen};
+use baud_engine::{AppState, Command, Facet, Seen};
 use serde_json::json;
 
 use super::ToolError;
@@ -23,9 +24,6 @@ use super::asks::{Ask, Fingerprint, Outcome, TOO_MANY};
 use super::bridge::{self, Bridge};
 use super::calls::Status;
 use super::policy::{Call, Check, Decision, Key, Mode, Scope, Source, Target, Value, decide};
-
-/// How long a call waits for a machine's permissions before deciding without its identity.
-const LOAD: Duration = Duration::from_secs(15);
 
 /// What a call needs leave for: its action key, and the machine or group it acts on, or where
 /// a new machine or an upload goes.
@@ -84,11 +82,21 @@ pub struct Leave {
 }
 
 impl Bridge {
-    /// A read tool's leave: reads always run. Calls records it.
+    /// A read tool's leave: reads always run. Calls records it, with the machine or group its
+    /// `vm` or `group` names.
     pub fn read(&self) {
-        if let Some(call) = &self.call {
-            call.permitted("Always runs".into(), Status::Running, None);
+        let Some(call) = &self.call else { return };
+        let args: serde_json::Value = serde_json::from_str(&call.args).unwrap_or_default();
+        let app = self.app();
+        let name = match (args["vm"].as_str(), args["group"].as_str()) {
+            (Some(vm), _) => bridge::machine(&app, vm).map(|r| r.vm.name.clone()).ok(),
+            (_, Some(group)) => bridge::group(&app, group).map(|g| g.name).ok(),
+            _ => None,
+        };
+        if let Some(name) = name {
+            call.reads(&name);
         }
+        call.permitted("Always runs".into(), Status::Running, None);
     }
 
     /// Leave for the call to act, after asking the owner if their settings say so. An `Err` is
@@ -112,7 +120,7 @@ impl Bridge {
                 .as_ref()
                 .map_or(conn.clone(), |m| m.name.clone());
             if let Some(c) = &self.call {
-                let action = format!("{} · {name}", key_label(need.key));
+                let action = format!("{} · {name}", act_label(need.key, &c.tool));
                 c.acts_on(action, bridge::machine_id(&ids, &need.vm), &call);
             }
             let decision = self.decide(&call).await?;
@@ -189,11 +197,11 @@ impl Bridge {
                     record(Status::Failed, None);
                     let what = match need.vm.kind {
                         ObjectKind::VmGroup => format!("{name}'s machines changed"),
-                        _ => format!("{name} was removed and found again"),
+                        _ => format!("{name} was replaced"),
                     };
                     return Err(ToolError(format!(
-                        "{what} while the owner was asked, so their answer doesn't cover it; \
-                         call again to ask about it now."
+                        "{what} while the owner was asked, so their answer doesn't cover it. \
+                         Call again to ask about it now."
                     )));
                 }
                 // Decided again: a refusal made meanwhile still holds, and a key that asks
@@ -260,7 +268,7 @@ impl Bridge {
         let load = Command::Load(vm.clone(), Facet::Permissions);
         self.on_ui(move |s, _| s.dispatch(load)).await?;
         let say = |_: &AppState| "Reading what may be done to the machine".to_owned();
-        self.wait(LOAD, read, say).await.map(drop)
+        self.wait(PERMISSIONS_WAIT, read, say).await.map(drop)
     }
 
     /// Reads `group`'s details, its machines and what may be done to it among them, unless
@@ -278,7 +286,7 @@ impl Bridge {
             app.revision >= asked_at && app.group(group).is_some_and(read)
         };
         let say = |_: &AppState| "Reading the group".to_owned();
-        self.wait(LOAD, read, say).await.map(drop)
+        self.wait(PERMISSIONS_WAIT, read, say).await.map(drop)
     }
 }
 
@@ -298,21 +306,31 @@ fn strictest(d: &Decision) -> &Check {
     check.expect("a decision checks the call's key")
 }
 
-/// Why `d` asks, in a sentence: "Asks because the mode everywhere is Approve most."
-pub fn why(d: &Decision, conn: &str) -> String {
+/// Why `d` asks, when a rule made it: "A rule on agentbox asks first." An ask that follows
+/// the mode says nothing, as Permissions shows the mode.
+pub fn why(d: &Decision, conn: &str) -> Option<String> {
     let mut clauses = Vec::new();
-    for c in d.checks.iter().filter(|c| c.value == Value::Ask) {
+    let by_rule = |c: &&Check| c.value == Value::Ask && matches!(c.source, Source::Rule(_));
+    for c in d.checks.iter().filter(by_rule) {
         let clause = setting(c, conn);
         if !clauses.contains(&clause) {
             clauses.push(clause);
         }
     }
-    format!("Asks because {}.", clauses.join(" and "))
+    (!clauses.is_empty()).then(|| capital(format!("{}.", clauses.join(" and "))))
+}
+
+/// `clause` as a sentence starts: "a rule …" reads "A rule …".
+pub fn capital(mut clause: String) -> String {
+    if let Some(first) = clause.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    clause
 }
 
 /// The setting behind `c`, as a clause: "Demo lab's mode is Read only", "a rule on agentbox
 /// asks first".
-fn setting(c: &Check, conn: &str) -> String {
+pub fn setting(c: &Check, conn: &str) -> String {
     let does = match c.value {
         Value::Allow => "allows it",
         Value::Ask => "asks first",
@@ -349,6 +367,16 @@ pub fn mode_label(mode: Mode) -> &'static str {
         Mode::Ask => "Ask every time",
         Mode::ApproveMost => "Approve most",
         Mode::Full => "Full access",
+    }
+}
+
+/// The title of a permitted call that acts. It is the call's action, except that a console
+/// call shows what it did ("Look at the screen"), which says more than its permission ("See and
+/// use the console").
+pub fn act_label(key: Key, tool: &str) -> &'static str {
+    match key {
+        Key::Console => super::calls::title(tool),
+        _ => key_label(key),
     }
 }
 

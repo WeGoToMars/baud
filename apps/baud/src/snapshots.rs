@@ -593,17 +593,19 @@ pub fn confirm_dialog(c: &SnapConfirm, k: &Kit, layer: &mut Vec<El>) {
     // What a revert throws away; a delete keeps the machine as it is.
     let what = match (c.revert, c.powers_off) {
         (false, _) => "",
-        (true, false) => " Changes since then are lost.",
-        (true, true) => " Changes since then are lost, and the machine will be off.",
+        (true, false) => "Changes since then are lost.",
+        (true, true) => "Changes since then are lost, and the machine will be off.",
     };
-    let about = format!("{what}{}", c.target.whose);
     let mut d = Dialog::new("snapshot-confirm", title)
         .open(true)
         .fit()
         .width(400.0)
         .on_close(close);
-    if !about.is_empty() {
-        d = d.description(about.trim_start().to_owned());
+    if !what.is_empty() {
+        d = d.description(what);
+    }
+    if let Some(owner) = &c.target.owner {
+        d = d.child(owner.callout(k));
     }
     d.footer(buttons).build(k, layer);
 }

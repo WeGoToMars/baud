@@ -147,7 +147,8 @@ async fn relogin() {
         let ended = p.inner.client.end_server_session().await?;
         println!("ended the session under the feed ({ended})");
         // One poll interval and a margin: the feed polls once, and may report others' changes.
-        let end = tokio::time::Instant::now() + crate::POLL + Duration::from_secs(10);
+        let end =
+            tokio::time::Instant::now() + baud_core::tuning::FEED_POLL + Duration::from_secs(10);
         while let Ok(Some(change)) = tokio::time::timeout_at(end, feed.next()).await {
             if matches!(change, baud_core::Change::SessionLost { .. }) {
                 return Err(fail(

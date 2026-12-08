@@ -1,7 +1,8 @@
 //! Plain-text formatting for the views.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use baud_core::tuning::LEASE_NOTICE;
 use baud_core::{VmSummary, gib_label, size_label, span_label};
 use rune::LocalTime;
 use rune_kit::DateValue;
@@ -109,7 +110,7 @@ pub enum Urgency {
 pub fn urgency(at: SystemTime, now: SystemTime) -> Urgency {
     match at.duration_since(now) {
         Ok(left) if left.is_zero() => Urgency::Over,
-        Ok(left) if left < Duration::from_secs(24 * 3600) => Urgency::Soon,
+        Ok(left) if left < LEASE_NOTICE => Urgency::Soon,
         Ok(_) => Urgency::Later,
         Err(_) => Urgency::Over,
     }

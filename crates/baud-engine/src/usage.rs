@@ -1,25 +1,24 @@
 //! Usage metrics for the inspector's Usage section. The UI names one VM to watch
 //! (`Command::WatchUsage`) while the section is open; the engine then keeps
 //! `AppState::usage(vm)` fresh: the platform's history for the chosen range, when it keeps one,
-//! and the current values every [`POLL`] while the VM runs, appended to that history so a
+//! and the current values every [`USAGE_POLL`] while the VM runs, appended to that history so a
 //! platform without history still gets a graph. Watching another VM, or nothing, ends the
 //! previous watch and stops its task.
 //!
 //! The task sleeps until its next read is due ([`UsageView::next`]), so each VM has at most one
-//! request on its way. Failures back off ([`backoff`]) up to five minutes.
+//! request on its way. Failures back off ([`backoff`]).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use baud_core::tuning::{USAGE_DAY_REREAD, USAGE_HOUR_REREAD, USAGE_POLL};
 use baud_core::{Error, Metric, MetricKind, ObjectRef, PowerState, Sample, Series, UsageRange};
 
 use crate::Shared;
 use crate::connection::Session;
+use crate::guest::backoff;
 use crate::vm::{Facet, Slot, Ticket};
 
-/// How often current values are read while the VM runs, and how often a stopped VM is looked
-/// at again.
-pub const POLL: Duration = Duration::from_secs(20);
 /// The kinds kept over time; the rest are only shown as current values.
 const GRAPHED: [MetricKind; 2] = [MetricKind::Cpu, MetricKind::Memory];
 
@@ -62,16 +61,11 @@ pub struct UsageWatch {
     pub(crate) record: u64,
 }
 
-/// The wait after `failures` failures in a row: 30 s, 1, 2, 4 minutes, then 5.
-pub fn backoff(failures: u32) -> Duration {
-    Duration::from_secs((15u64 << failures.min(5)).min(300))
-}
-
 /// How often the platform's history is reread while watched: about one of its steps.
 fn history_refresh(range: UsageRange) -> Duration {
     match range {
-        UsageRange::Hour => Duration::from_secs(300),
-        UsageRange::Day => Duration::from_secs(1800),
+        UsageRange::Hour => USAGE_HOUR_REREAD,
+        UsageRange::Day => USAGE_DAY_REREAD,
     }
 }
 
@@ -95,10 +89,13 @@ pub(crate) fn watch(shared: &Arc<Shared>, target: Option<(ObjectRef, UsageRange)
         s.usage_watch = live.record_mut(&vm).map(|record| {
             let view = record.view_mut().usage.get_or_insert_default();
             if view.range != range {
+                // An empty answer isn't kept: the new range's read is still to come.
+                let current = std::mem::take(&mut view.current);
+                let current_at = view.current_at.filter(|_| !current.is_empty());
                 *view = UsageView {
                     range,
-                    current: std::mem::take(&mut view.current),
-                    current_at: view.current_at,
+                    current,
+                    current_at,
                     ..Default::default()
                 };
             }
@@ -172,7 +169,7 @@ async fn run(shared: &Arc<Shared>, session: &Session, watch: UsageWatch) {
         }
         // A stopped VM has no current values; it's looked at again a poll later.
         if Instant::now() >= next_current && power != PowerState::On {
-            next_current = Instant::now() + POLL;
+            next_current = Instant::now() + USAGE_POLL;
         } else if Instant::now() >= next_current {
             let Some(ticket) = begin(shared, session, &watch) else {
                 return;
@@ -181,7 +178,7 @@ async fn run(shared: &Arc<Shared>, session: &Session, watch: UsageWatch) {
             failures = if result.is_ok() { 0 } else { failures + 1 };
             next_current = Instant::now()
                 + if failures == 0 {
-                    POLL
+                    USAGE_POLL
                 } else {
                     backoff(failures)
                 };
@@ -272,7 +269,7 @@ fn append(v: &mut UsageView, metrics: &[Metric], at: SystemTime) {
                         .is_ok_and(|d| d < s.step.mul_f32(0.9))
                 });
                 // A replaced sample keeps its slot's time when it came from the platform.
-                if close && s.step > POLL {
+                if close && s.step > USAGE_POLL {
                     if let Some(l) = s.samples.last_mut() {
                         l.value = value;
                     }
@@ -282,7 +279,7 @@ fn append(v: &mut UsageView, metrics: &[Metric], at: SystemTime) {
             }
             None => v.series.push(Series {
                 kind,
-                step: POLL,
+                step: USAGE_POLL,
                 samples: vec![sample],
             }),
         }

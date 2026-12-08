@@ -35,8 +35,9 @@ mod tests;
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
+use baud_core::tuning::{FEED_POLL, PROXMOX_PAGE, TASK_POLL};
 use baud_core::{
     ActionSet, Change, ChangeHint, ConnectionId, ConsoleEndpoint, Consoles, Cursor, Error,
     GuestAgentState, ObjectRef, Page, PageRequest, PlatformKind, PowerOp, PowerState, Principal,
@@ -75,10 +76,6 @@ pub struct ProxmoxConfig {
     pub auth: ProxmoxAuth,
     pub tls: Trust,
 }
-
-const PAGE_SIZE: u32 = 500;
-const POLL: Duration = Duration::from_secs(10);
-const TASK_POLL: Duration = Duration::from_millis(1000);
 
 struct Inner {
     client: Client,
@@ -125,7 +122,10 @@ pub async fn connect(cfg: ProxmoxConfig) -> Result<Arc<ProxmoxProvider>> {
         }
     };
     let client = Client::new(&cfg.endpoint, &cfg.tls, creds)?;
-    let version: Version = client.get("version", "get version").await?;
+    let version: Version = client
+        .get("version", "get version")
+        .await
+        .map_err(|e| e.at_sign_in("Proxmox VE"))?;
     let host = cfg.endpoint.host_str().unwrap_or("pve").to_owned();
     let (user, realm) = userid
         .rsplit_once('@')
@@ -205,8 +205,11 @@ impl Inner {
     /// Points the task at the guest listed under its vmid, with its name: a task names only
     /// the vmid, and `vzdump` or `vncproxy` serve VMs and containers alike.
     fn name_task(&self, mut info: TaskInfo) -> TaskInfo {
-        let target = info.target.as_ref();
-        let Some((_, vmid)) = target.and_then(|t| convert::parse_guest_id(t.id.as_str())) else {
+        let vmid = match &info.target {
+            Some(t) => convert::parse_guest_id(t.id.as_str()).map(|(_, vmid)| vmid),
+            None => convert::ha_guest(&info.r#ref.id),
+        };
+        let Some(vmid) = vmid else {
             return info;
         };
         let cache = self.cache();
@@ -567,10 +570,10 @@ impl Provider for ProxmoxProvider {
         self
     }
 
-    /// Polls guests and tasks every `POLL`; the first poll sets the baseline.
+    /// Polls guests and tasks every [`FEED_POLL`]; the first poll sets the baseline.
     fn changes(&self) -> BoxStream<'static, Change> {
         baud_core::polling_feed(
-            POLL,
+            FEED_POLL,
             (self.inner.clone(), None),
             |(inner, _)| inner.client.is_closed(),
             |(inner, seen)| Box::pin(inner.poll(seen)),
@@ -666,7 +669,7 @@ impl Tasks for ProxmoxProvider {
             }
             None => 0,
         };
-        let size = page.size.unwrap_or(PAGE_SIZE).clamp(1, PAGE_SIZE);
+        let size = page.size.unwrap_or(PROXMOX_PAGE).clamp(1, PROXMOX_PAGE);
         let path = convert::guest_tasks_path(&at.node, at.vmid, start, size);
         let ts: Vec<ClusterTask> = self.inner.client.get(&path, "get task history").await?;
         let got = u32::try_from(ts.len()).unwrap_or(u32::MAX);

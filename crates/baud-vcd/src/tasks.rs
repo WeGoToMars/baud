@@ -3,11 +3,12 @@
 use std::cmp::Reverse;
 use std::time::SystemTime;
 
+use baud_core::tuning::{VCD_FULL_ERRORS, VCD_PAGE};
 use baud_core::{Result, TaskInfo, TaskState};
 use futures::future::join_all;
 
 use crate::model::TaskRecords;
-use crate::{FULL_ERRORS, Inner, PAGE_SIZE, convert};
+use crate::{Inner, convert};
 
 impl Inner {
     /// The tasks the user started, from any client, newest first, console tickets left out:
@@ -18,7 +19,7 @@ impl Inner {
     pub(crate) async fn own_tasks(&self, since: SystemTime) -> Result<Vec<TaskInfo>> {
         let me = &self.info.principal.name;
         let read = async |ended| {
-            let path = convert::own_tasks_path(me, ended, PAGE_SIZE);
+            let path = convert::own_tasks_path(me, ended, VCD_PAGE);
             self.client.get::<TaskRecords>(&path, "get tasks").await
         };
         // Ended first: a task that ended between the reads keeps its ended record.
@@ -44,7 +45,8 @@ impl Inner {
                 None => unread.push(t),
             }
         }
-        join_all(unread.into_iter().take(FULL_ERRORS).map(|t| async move {
+        let unread = unread.into_iter().take(VCD_FULL_ERRORS);
+        join_all(unread.map(|t| async move {
             if let Ok(TaskInfo { error: Some(e), .. }) = self.task(&t.r#ref.id).await {
                 self.errors().insert(t.r#ref.id.to_string(), e.clone());
                 t.error = Some(e);

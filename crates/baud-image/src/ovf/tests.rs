@@ -206,8 +206,8 @@ fn hrefs_stay_in_the_ovfs_folder() {
 #[test]
 fn a_deeply_nested_descriptor_is_refused_not_a_crash() {
     let nest = |depth: usize| format!("{}{}", "<a>".repeat(depth), "</a>".repeat(depth));
-    assert!(crate::xml::parse(&nest(64), MAX_DEPTH).is_ok());
-    assert!(crate::xml::parse(&nest(65), MAX_DEPTH).is_err_and(|e| e.contains("nested")));
+    assert!(crate::xml::parse(&nest(64), OVF_DEPTH).is_ok());
+    assert!(crate::xml::parse(&nest(65), OVF_DEPTH).is_err_and(|e| e.contains("nested")));
     let dir = tempfile::tempdir().unwrap();
     let ovf = dir.path().join("deep.ovf");
     let doc = format!(

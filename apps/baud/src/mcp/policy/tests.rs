@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use baud_core::mock::demo_vms;
+use baud_core::tuning::CONSOLE_GRANT;
 use baud_core::{ActionSet, GroupDetail, ObjectKind, PowerState, Principal, VmGroup, VmSummary};
 use baud_engine::{ConnStatus, ConnectionView, GroupView, Inventory, Platform, VmRow};
 

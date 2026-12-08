@@ -1,9 +1,14 @@
 //! Setup's agents: each one's setup, copied with the token and shown with it masked, and the
-//! copy button's check. Calls before the first, and the header's link to the server.
+//! copy button's check. A real client connecting with what it copies. Calls before the first,
+//! and the header's link to the server.
 
 use rune::{Key as Press, KeyEvent, Mods, Runtime};
+use serde_json::json;
 
-use super::{Act, Lab, POWER_ON, WAIT, free_ports, ran, shows, shows_part, type_in};
+use super::{
+    Act, Lab, POWER_ON, WAIT, call_tool, click_text, free_ports, ran, refused, shows, shows_part,
+    type_in,
+};
 use crate::State;
 use crate::testing::node;
 
@@ -132,4 +137,92 @@ fn calls_say_what_to_do_until_the_first() {
     });
     lab.in_agents(|w| type_in(w, "calls-search", "nothing like it"));
     lab.in_agents(|w| assert!(shows(w, "No calls match.")));
+}
+
+/// Setup starts the server on the port typed there, and what it copies sets up real MCP
+/// clients. A client's calls show in Calls and among Setup's clients, a read titled by what it
+/// did and the machine it read, never the tool's name. The server moves with the port and stops
+/// when switched off, and each change is kept for the next launch.
+#[test]
+fn an_agent_connects_with_what_setup_copies() {
+    let [first, second] = free_ports();
+    let mut lab = Lab::new(WAIT, "");
+    let clipboard = rune::clipboard::memory();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    lab.open_agents(2);
+    lab.in_agents(|w| {
+        type_in(w, "setup-port", &first.to_string());
+        w.key(KeyEvent::from(Press::Enter));
+        w.click("setup-server");
+    });
+    let listening = |port: u16| format!("On at 127.0.0.1:{port}");
+    lab.wait_in_agents("the server", |w| shows(w, &listening(first)));
+    lab.wait_saved("on, and its port", |m| m.enabled && m.port == first);
+
+    let setup = lab.copy(&clipboard, "copy/Json");
+    let listed = call_tool(&mut lab, &tokio, &setup, "connection_list", json!({}));
+    assert_eq!(listed["connections"][0]["name"], "Demo lab");
+    lab.wait_in_agents("the client", |w| {
+        shows(w, "Workflow agent  List connections")
+    });
+
+    // Each client's setup names the same server and token.
+    let url = format!("http://127.0.0.1:{first}/mcp");
+    let token = lab.copy(&clipboard, "copy/Token");
+    let bearer = format!("Bearer {token}");
+    assert!(setup.contains(&bearer), "{setup}");
+    let claude = lab.copy(&clipboard, "copy/ClaudeCode");
+    assert_eq!(
+        claude,
+        format!("claude mcp add --transport http baud {url} --header \"Authorization: {bearer}\"")
+    );
+    let codex: toml_edit::DocumentMut = lab.copy(&clipboard, "copy/Codex").parse().unwrap();
+    let codex = &codex["mcp_servers"]["baud"];
+    assert_eq!(codex["url"].as_str(), Some(url.as_str()));
+    assert_eq!(
+        codex["http_headers"]["Authorization"].as_str(),
+        Some(bearer.as_str())
+    );
+    let approval = codex["default_tools_approval_mode"].as_str();
+    assert_eq!(approval, Some("approve"), "baud asks the owner");
+
+    lab.in_agents(|w| w.click("agents-tab/segment0"));
+    lab.wait_in_agents("the call", |w| {
+        shows(w, "Done · Workflow agent · Always runs")
+    });
+    lab.in_agents(|w| {
+        w.click("agents-tab/segment2");
+        type_in(w, "setup-port", &second.to_string());
+        w.key(KeyEvent::from(Press::Enter));
+    });
+    lab.wait_in_agents("the server moved", |w| shows(w, &listening(second)));
+    lab.wait_saved("the new port", |m| m.port == second);
+    assert!(refused(first));
+    let setup = lab.copy(&clipboard, "copy/Json");
+    let got = call_tool(
+        &mut lab,
+        &tokio,
+        &setup,
+        "vm_get",
+        json!({"vm": "agentbox"}),
+    );
+    assert_eq!(got.get("errors"), None, "{got}");
+    lab.in_agents(|w| w.click("agents-tab/segment0"));
+    lab.wait_in_agents("both calls, each a read", |w| {
+        let reads = w
+            .elements()
+            .into_iter()
+            .filter(|e| e.text.as_deref() == Some("Done · Workflow agent · Always runs"));
+        shows(w, "Read details · agentbox") && reads.count() == 2
+    });
+    lab.in_agents(|w| click_text(w, "Read details · agentbox"));
+    lab.in_agents(|w| {
+        assert!(w.find("call-more").is_some(), "its details");
+        assert!(!shows_part(w, "vm_get") && !shows_part(w, "connection_list"));
+    });
+
+    lab.in_agents(|w| w.click("agents-server"));
+    lab.wait_in_agents("the server off", |w| shows(w, "Agent server off"));
+    lab.wait_saved("off", |m| !m.enabled);
+    assert!(refused(second));
 }

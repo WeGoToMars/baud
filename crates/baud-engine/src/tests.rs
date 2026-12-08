@@ -200,7 +200,7 @@ async fn interrupted_watches_keep_following_the_task() {
         let watch = futures::stream::iter(items).boxed();
         let mut recorded = Vec::new();
         let result = follow_task(submitted.clone(), Some(watch), |info| recorded.push(info)).await;
-        assert!(result.unwrap().contains("confirm"));
+        assert_eq!(result.unwrap(), "Lost contact before the task finished.");
         let last = recorded.last().unwrap();
         assert_eq!(last.state, TaskState::Unknown);
         assert_eq!(last.operation, submitted.operation);
@@ -506,6 +506,21 @@ fn a_feed_summary_older_than_the_shown_one_changes_nothing() {
     assert_eq!(row(&s, &vm).unwrap().vm.power, PowerState::On);
 }
 
+/// A connection's change feed runs within [`baud_core::SHOWN`], which follows
+/// [`Command::Shown`]: a polled feed waits while it says no window shows.
+#[test]
+fn the_feed_hears_whether_a_window_shows() {
+    let (engine, rx, mock, conn) = demo();
+    let vm = ObjectRef::new(conn, ObjectKind::Vm, "vm-pve-test");
+    for (n, shown) in [(1, false), (2, true)] {
+        engine.dispatch(Command::Shown(shown));
+        let task = past_task(&vm, n, 0, false);
+        mock.emit(Change::Task(task.clone()));
+        wait_for(&rx, |s| s.tasks.iter().any(|t| t.r#ref == task.r#ref));
+        assert_eq!(mock.feed_shown(), Some(shown));
+    }
+}
+
 #[test]
 fn firmware_setup_doesnt_power_on_a_vm_found_again_under_the_same_ref() {
     let (engine, rx, mock, conn) = demo();
@@ -674,7 +689,7 @@ fn a_panicking_job_fails_instead_of_running_forever() {
     let id = engine.upload_iso(conn, upload);
     let s = wait_for(&rx, |s| s.transfer(id).is_some_and(|t| !t.is_running()));
     assert!(
-        matches!(&s.transfer(id).unwrap().state, TransferState::Failed(why) if why.contains("Internal error")),
+        matches!(&s.transfer(id).unwrap().state, TransferState::Failed(why) if why.contains("Something went wrong")),
         "{:?}",
         s.transfer(id)
     );
@@ -801,7 +816,7 @@ fn delete_waits_for_a_change_on_its_way() {
     engine.delete_vm(pve.clone(), Seen::default(), |_| {});
     let s = wait_for(&rx, |s| !s.notices.is_empty());
     assert!(
-        s.notices[0].text.contains("wait for the change"),
+        s.notices[0].text.contains("Another change to this VM"),
         "{:?}",
         s.notices
     );
@@ -823,7 +838,7 @@ fn a_panicking_provider_call_still_ends_the_change() {
     engine.install_guest_tools(vm.clone(), Seen::default(), |_| {});
     let s = wait_for(&rx, |s| !s.notices.is_empty());
     assert!(
-        s.notices[0].text.contains("Internal error"),
+        s.notices[0].text.contains("Something went wrong"),
         "{:?}",
         s.notices
     );
@@ -876,7 +891,7 @@ fn a_confirmed_change_needs_an_identity_it_can_read() {
     mock.hide_identity(&pve);
     engine.delete_vm(pve.clone(), seen, |_| {});
     let s = wait_for(&rx, |s| !s.notices.is_empty());
-    let why = "couldn't confirm it's still the same machine; try again";
+    let why = "Couldn't confirm this is still the same VM. Try again.";
     assert!(s.notices[0].text.ends_with(why), "{:?}", s.notices);
     assert!(row(&s, &pve).is_some());
 }
@@ -1013,4 +1028,31 @@ fn a_change_for_a_vm_that_left_the_list_isnt_sent() {
         let vm = futures::executor::block_on(mock.get_vm(&pve)).expect("not deleted");
         assert_eq!(vm.summary.power, PowerState::Off, "{what}");
     }
+}
+
+/// A rename and a new order show at once, and a sign-in that was under way when the
+/// connection was renamed keeps the new name.
+#[test]
+fn connections_take_a_new_name_and_order() {
+    let (engine, rx, _, a) = demo();
+    let b = ConnectionId::new();
+    engine.add_provider(MockProvider::demo(b));
+    ready(&rx, b);
+    let names = |s: &AppState| -> Vec<(ConnectionId, String)> {
+        s.connections
+            .iter()
+            .map(|c| (c.id, c.name.clone()))
+            .collect()
+    };
+    let before = names(&engine.snapshot());
+    engine.dispatch(Command::RenameConnection(a, "Lab".into()));
+    engine.dispatch(Command::ArrangeConnections(vec![b]));
+    let s = wait_for(&rx, |s| s.connections.first().is_some_and(|c| c.id == b));
+    assert_eq!(names(&s), vec![before[1].clone(), (a, "Lab".into())]);
+
+    // Signing in again, as Retry does, with the name the sign-in began with.
+    let provider = MockProvider::demo(a);
+    let core = &mut *engine.shared.core();
+    core.register(provider, Some(before[0].1.clone()), None);
+    assert_eq!(core.app.connection(a).unwrap().name, "Lab");
 }

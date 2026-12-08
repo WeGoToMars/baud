@@ -4,16 +4,14 @@
 use std::cmp::Reverse;
 use std::time::SystemTime;
 
+use baud_core::tuning::{TASK_POLL, VSPHERE_TASK_PAGE};
 use baud_core::{Error, ObjectRef, Page, PageRequest, Result, TaskInfo, TaskRef, Tasks};
 use futures::stream::BoxStream;
 
 use crate::convert::ctx;
 use crate::vim::{MoRef, ObjSpec, PropSpec};
 use crate::xml::Node;
-use crate::{TASK_POLL, VsphereProvider, convert, first_prop, lock, vim, vm_moref};
-
-/// The most tasks a collector is asked for: a VM's history, the user's last day.
-const HISTORY_PAGE: u32 = 100;
+use crate::{VsphereProvider, convert, first_prop, lock, vim, vm_moref};
 
 /// The `TaskInfo`s in a task collector's `latestPage` (an `ArrayOfTaskInfo`).
 fn latest_page(resp: &Node) -> Vec<&Node> {
@@ -101,7 +99,10 @@ impl Tasks for VsphereProvider {
                 total: None,
             });
         }
-        let size = page.size.unwrap_or(HISTORY_PAGE).clamp(1, HISTORY_PAGE);
+        let size = page
+            .size
+            .unwrap_or(VSPHERE_TASK_PAGE)
+            .clamp(1, VSPHERE_TASK_PAGE);
         let create = vim::create_collector_for_tasks(tm, &vm);
         Ok(Page::last(self.collected(&create, size).await?))
     }
@@ -117,7 +118,7 @@ impl Tasks for VsphereProvider {
             me,
             &baud_core::rfc3339_utc(since),
         );
-        let mut tasks = match self.collected(&create, HISTORY_PAGE).await {
+        let mut tasks = match self.collected(&create, VSPHERE_TASK_PAGE).await {
             Ok(tasks) => tasks,
             // A standalone ESXi host keeps no task history: the recent ones are all there is.
             Err(Error::Unsupported { .. }) => Vec::new(),

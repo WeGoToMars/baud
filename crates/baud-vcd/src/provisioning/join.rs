@@ -2,11 +2,11 @@
 //! vApp keeps its name, lease, networks and other VMs; a failure removes only the VM this call
 //! added.
 
+use baud_core::tuning::VCD_CANCEL_SETTLE;
 use baud_core::{Error, Phase, Progress, Result};
 use serde_json::Value;
 
 use super::bodies::{NewItem, recompose_xml};
-use super::upload::CANCEL_SETTLE;
 use super::{Job, Placement, list, recompose_link};
 use crate::facet::text;
 use crate::model::TaskJson;
@@ -109,7 +109,7 @@ impl VcdProvider {
             let cancelled = self.client().post_empty(&path, "cancel task").await;
             baud_net::warn_cleanup(cancelled, "cancel Cloud Director recompose");
             // However it ended, the vApp says what's left.
-            let _ = self.inner.wait(now, CANCEL_SETTLE, None).await;
+            let _ = self.inner.wait(now, VCD_CANCEL_SETTLE, None).await;
         }
         let vapp: Value = self.client().get(&joined.join.href, "get vapp").await?;
         for vm in added(&vapp, &joined.join.before, &joined.name) {

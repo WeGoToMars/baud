@@ -1,15 +1,17 @@
 //! Calls: every agent call since launch, newest first, under the asks waiting for the
-//! owner. A selected call shows its parameters (typed text masked), what the agent got, the
-//! screenshot it returned (and for `console_act` the one before), how it was permitted and how
-//! long it took, with Stop while it runs. Allow from now on ▾ and Block ▾ write rules for the
-//! call's own keys, where they'd change what it gets.
+//! owner. A selected call shows how it was permitted and how long it took, with Stop while it
+//! runs. It also shows the screenshot it returned, and for `console_act` the one before.
+//! Details holds its parameters, with typed text masked, and what the agent got back. Allow from now on ▾ and Block ▾
+//! write rules for the call's own keys, where they'd change what it gets.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rune::{Align, Cursor, El, Pixels, ScrollSpec, SurfaceFit, col, el, row, text};
 use rune_kit::shell::{RowStatus, SidebarRow};
-use rune_kit::{Button, ButtonVariant, ImageZoom, Kit, Link, Menu, MenuItem, Preview, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, Collapsible, ImageZoom, Kit, Link, Menu, MenuItem, Preview, TextInput,
+};
 
 use crate::State;
 use crate::mcp::asks::AskState;
@@ -26,7 +28,7 @@ pub fn tab(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let running = calls.iter().any(|c| c.took.is_none());
     let search = TextInput::new(&s.mcp.window.search)
         .label("Search calls")
-        .placeholder("Machine, client, tool or status")
+        .placeholder("Action, machine, client or status")
         .on_edit(|s: &mut State| &mut s.mcp.window.search)
         .build(k)
         .key("calls-search");
@@ -127,18 +129,16 @@ fn none_yet(s: &State, k: &Kit) -> El {
         .child(el().pt(8.0).child(setup))
 }
 
-/// Whether `c` matches the search: its machine, client, tool or status.
+/// Whether `c` matches the search: what it did and to which machine, its client or status.
 fn matches(c: &Call, query: &str) -> bool {
-    let fields = [c.action.as_deref(), Some(&c.client), Some(&c.tool)];
-    let fields = fields.into_iter().flatten().chain([c.status.label()]);
+    let fields = [&*c.action, &c.client, c.status.label()];
     query.is_empty() || fields.into_iter().any(|f| f.to_lowercase().contains(query))
 }
 
 fn list_row(c: &Call, selected: bool, k: &Kit) -> El {
     let id = c.id;
-    let title = c.action.clone().unwrap_or_else(|| c.tool.clone());
     let how = c.permitted.as_deref().unwrap_or("");
-    let mut r = SidebarRow::new(title)
+    let mut r = SidebarRow::new(&c.action)
         .height(45.0)
         .subtitle(format!("{} · {} · {how}", c.status.label(), c.client))
         .detail(took(c))
@@ -165,14 +165,14 @@ fn took(c: &Call) -> String {
     }
 }
 
-/// A selected call: what it was, how it went, its parameters and what the agent got.
+/// A selected call: what it was and how it went. Its parameters and what the agent got are
+/// tucked under Details, since they matter only when looking into what an agent did.
 fn details(s: &State, c: &Call, k: &Kit, layer: &mut Vec<El>) -> El {
     let id = c.id;
     let local = crate::format::local(c.at);
     let facts = [
         ("Status", c.status.label().to_owned()),
         ("Client", c.client.clone()),
-        ("Tool", c.tool.clone()),
         ("Permission", c.permitted.clone().unwrap_or_default()),
         (
             "Started",
@@ -203,7 +203,7 @@ fn details(s: &State, c: &Call, k: &Kit, layer: &mut Vec<El>) -> El {
         .h_full()
         .gap(12.0)
         .scroll(ScrollSpec::default())
-        .child(text(c.action.clone().unwrap_or_else(|| c.tool.clone())).font(k.ty.body_medium))
+        .child(text(c.action.clone()).font(k.ty.body_medium))
         .children(facts.into_iter().map(fact));
     if c.took.is_none() {
         let stop = Button::new("Stop")
@@ -214,12 +214,16 @@ fn details(s: &State, c: &Call, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(menus) = rule_menus(s, c, k, layer) {
         d = d.child(menus);
     }
-    d = d.child(block("Parameters", &c.params));
-    if let Some(result) = &c.result {
-        d = d.child(block("Result", result));
-    }
     let titles = ["Screenshot before", "Screenshot returned"];
-    d.children((0..2).filter_map(|i| picture(s, i, titles[i], k)))
+    d = d.children((0..2).filter_map(|i| picture(s, i, titles[i], k)));
+    let mut more = Collapsible::new("Details", s.mcp.window.details)
+        .arrow_always()
+        .on_toggle(|s: &mut State| s.mcp.window.details ^= true)
+        .child(block("Parameters", &c.params).pt(4.0));
+    if let Some(result) = &c.result {
+        more = more.child(block("Result", result).pt(12.0));
+    }
+    d.child(more.build(k).key("call-more"))
 }
 
 /// The selected call's screenshots, decoded to draw: the one before, then the one returned.

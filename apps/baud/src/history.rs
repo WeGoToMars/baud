@@ -1,7 +1,7 @@
 //! The inspector's History section: the machine's recent tasks, newest first, with the
 //! server's own error under each failed one. Read only while the section is open.
 
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use baud_core::{TaskInfo, TaskState};
 use baud_engine::{Command, Facet, HistoryView, VmRow};
@@ -11,9 +11,6 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use crate::State;
 use crate::format::{ago, local};
 use crate::view::{Section, skeleton};
-
-/// An open section rereads a list older than this.
-pub const STALE: Duration = Duration::from_secs(120);
 
 static CANCELLED_ICON: Icon = Icon {
     name: "baud-task-cancelled",

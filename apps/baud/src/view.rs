@@ -307,12 +307,12 @@ fn confirm_dialog(c: &Confirm, app: &AppState, k: &Kit, layer: &mut Vec<El>) {
     let (title, what, label): (String, std::borrow::Cow<'static, str>, &str) = match c {
         Confirm::Delete { target, vapp } => (
             format!("Delete {}?", target.name),
-            crate::power::delete_text(target, vapp.as_deref()).into(),
+            crate::power::delete_text(vapp.as_deref()).into(),
             "Delete",
         ),
         Confirm::Power { op, target } => (
             format!("{} {}?", op.label(), target.name),
-            format!("Unsaved work in it is lost.{}", target.whose).into(),
+            "Unsaved work in it is lost.".into(),
             op.label(),
         ),
         Confirm::Remove { conn, name } => match app.transfers.iter().filter(|t| t.conn == *conn && t.is_running()).count() {
@@ -425,6 +425,14 @@ fn confirm_dialog(c: &Confirm, app: &AppState, k: &Kit, layer: &mut Vec<El>) {
     // Removing a vApp snapshot loses nothing to warn of.
     if !what.is_empty() {
         dialog = dialog.description(what.into_owned());
+    }
+    let owner = match c {
+        Confirm::Delete { target, .. } | Confirm::Power { target, .. } => target.owner.as_ref(),
+        Confirm::Group { owner, .. } => owner.as_ref(),
+        _ => None,
+    };
+    if let Some(owner) = owner {
+        dialog = dialog.child(owner.callout(k));
     }
     dialog
         .open(true)

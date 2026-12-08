@@ -6,27 +6,20 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
-use std::time::Duration;
 
+use baud_core::tuning::{IO_CHUNK, UPLOAD_STALL, UPLOAD_WATCH};
 use baud_core::{Error, Phase, Progress, Result};
 use bytes::Bytes;
 use http_body::{Frame, SizeHint};
 use tokio::io::{AsyncRead, AsyncSeekExt, ReadBuf};
 
-/// How much one frame carries.
-pub const CHUNK: usize = 1 << 20;
-/// An upload that sends nothing (or gets no answer) for this long has failed.
-pub const STALL: Duration = Duration::from_secs(5 * 60);
-/// How often [`guarded`] looks for cancellation and stalls.
-const WATCH: Duration = Duration::from_millis(250);
-
 /// Drives an upload whose bodies count on `meter`, failing it once the meter's progress is
-/// cancelled or when nothing moves for [`STALL`]. A [`FileBody`] sees a cancel only when asked
-/// for more, which never happens while a stalled server isn't reading.
+/// cancelled or when nothing moves for [`UPLOAD_STALL`]. A [`FileBody`] sees a cancel only when
+/// asked for more, which never happens while a stalled server isn't reading.
 pub async fn guarded<T>(send: impl Future<Output = Result<T>>, meter: &Meter) -> Result<T> {
     let progress = meter.progress();
     tokio::pin!(send);
-    let mut tick = tokio::time::interval(WATCH);
+    let mut tick = tokio::time::interval(UPLOAD_WATCH);
     let (mut seen, mut since) = (meter.done(), tokio::time::Instant::now());
     loop {
         tokio::select! {
@@ -39,10 +32,10 @@ pub async fn guarded<T>(send: impl Future<Output = Result<T>>, meter: &Meter) ->
                 let done = meter.done();
                 if done != seen {
                     (seen, since) = (done, tokio::time::Instant::now());
-                } else if since.elapsed() > STALL {
+                } else if since.elapsed() > UPLOAD_STALL {
                     return Err(Error::Network(format!(
                         "Upload stalled for {} minutes",
-                        STALL.as_secs() / 60
+                        UPLOAD_STALL.as_secs() / 60
                     )));
                 }
             }
@@ -161,7 +154,7 @@ impl http_body::Body for FileBody {
         if this.meter.progress.is_cancelled() {
             return Poll::Ready(Some(Err(std::io::Error::other("cancelled"))));
         }
-        let want = this.remaining.min(CHUNK as u64) as usize;
+        let want = this.remaining.min(IO_CHUNK as u64) as usize;
         if this.buf.len() != want {
             this.buf.resize(want, 0);
         }
@@ -213,7 +206,7 @@ mod tests {
     #[tokio::test]
     async fn streams_a_range_and_reports_bytes() {
         let mut f = tempfile::NamedTempFile::new().unwrap();
-        let data: Vec<u8> = (0..(CHUNK * 2 + 10)).map(|i| i as u8).collect();
+        let data: Vec<u8> = (0..(IO_CHUNK * 2 + 10)).map(|i| i as u8).collect();
         f.write_all(&data).unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
@@ -222,16 +215,16 @@ mod tests {
             Phase::Uploading,
             Some(data.len() as u64),
         );
-        let body = FileBody::open(f.path(), 5, (CHUNK + 7) as u64, meter.clone())
+        let body = FileBody::open(f.path(), 5, (IO_CHUNK + 7) as u64, meter.clone())
             .await
             .unwrap();
         assert_eq!(
             http_body::Body::size_hint(&body).exact(),
-            Some((CHUNK + 7) as u64)
+            Some((IO_CHUNK + 7) as u64)
         );
-        assert_eq!(collect(body).await.unwrap(), &data[5..CHUNK + 12]);
-        assert_eq!(meter.done(), (CHUNK + 7) as u64);
-        assert_eq!(*seen.lock().unwrap().last().unwrap(), (CHUNK + 7) as u64);
+        assert_eq!(collect(body).await.unwrap(), &data[5..IO_CHUNK + 12]);
+        assert_eq!(meter.done(), (IO_CHUNK + 7) as u64);
+        assert_eq!(*seen.lock().unwrap().last().unwrap(), (IO_CHUNK + 7) as u64);
         assert!(
             FileBody::open(f.path(), 10, data.len() as u64, meter)
                 .await
@@ -239,7 +232,7 @@ mod tests {
         );
     }
 
-    /// An upload the server stopped reading ends at a cancel, or after [`STALL`]
+    /// An upload the server stopped reading ends at a cancel, or after [`UPLOAD_STALL`]
     /// without progress, though the body is never asked for another frame.
     #[tokio::test(start_paused = true)]
     async fn a_stalled_upload_ends_at_a_cancel_or_after_the_stall_limit() {
@@ -261,7 +254,7 @@ mod tests {
         let started = tokio::time::Instant::now();
         let moving = async {
             for _ in 0..3 {
-                tokio::time::sleep(STALL / 2).await;
+                tokio::time::sleep(UPLOAD_STALL / 2).await;
                 meter.add(1);
             }
             stuck().await
@@ -272,7 +265,11 @@ mod tests {
             "{r:?}"
         );
         // Progress kept it going; the stall counts from the last byte.
-        assert!(started.elapsed() > STALL * 2, "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() > UPLOAD_STALL * 2,
+            "{:?}",
+            started.elapsed()
+        );
         assert_eq!(guarded(async { Ok(7) }, &meter).await.unwrap(), 7);
     }
 }

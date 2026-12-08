@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use baud_core::tuning::WHEEL_NOTCH;
 use baud_rfb::{InputEvent, InputPolicy, buttons, key_for_code};
 use rune::{
     Color, Drag, El, Phase, PhysicalInput, PointerButton, SurfaceFit, SurfacePlace, Tx, WheelEvent,
@@ -13,10 +14,6 @@ use rune::{
 };
 
 use crate::session::{ConsoleMonitor, ConsoleSession, ConsoleStatus};
-
-/// Wheel travel, in points, that counts as one click for a point-precise wheel (a trackpad).
-/// A notched mouse wheel is counted in notches instead: points per notch differ by platform.
-const WHEEL_NOTCH: f32 = 40.0;
 
 /// Builds the console element for one [`ConsoleSession`]. Each key, pointer button and wheel
 /// notch pressed in it counts as the owner's ([`ConsoleSession::owner_input`]); a hover doesn't.

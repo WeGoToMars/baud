@@ -10,8 +10,8 @@ use baud_core::{
 use baud_engine::{AppState, Seen, no_groups};
 use rune::{El, TextEdit, col, row};
 use rune_kit::{
-    Callout, Combobox, ComboboxOption, ComboboxState, Dialog, Field, Kit, NumberField,
-    NumberFieldState, Skeleton, TextArea, TextInput,
+    Combobox, ComboboxOption, ComboboxState, Dialog, Field, Kit, NumberField, NumberFieldState,
+    Skeleton, TextArea, TextInput,
 };
 
 use crate::dialog::{self, Apply, Load, field};
@@ -371,8 +371,17 @@ fn leases(
     storage: &NumberFieldState,
     k: &Kit,
 ) -> El {
+    // A length over the org's limit turns its field red: the server would cut it without a word.
+    let asked = f.renewal();
+    let over = |runtime_lease, storage_lease| {
+        let one = LeaseRenewal {
+            runtime_lease,
+            storage_lease,
+        };
+        limits.refuses(&one).is_some()
+    };
     // Each with the org's limit under it, where it has one.
-    let length = |state: &NumberFieldState, which: &str, key: &str, edit: Lens, max| {
+    let length = |state: &NumberFieldState, which: &str, key: &str, edit: Lens, max, over| {
         let input = NumberField::new(state)
             .label(which)
             .decimals(2)
@@ -381,13 +390,18 @@ fn leases(
             .placeholder("Never")
             .suffix("days")
             .width(None)
+            .invalid(over)
             .on_edit(edit)
             .on_change(|s: &mut State, _| form_mut(s).apply.edited())
             .build(k)
             .key(key.to_owned());
         let fl = Field::new().label(which).control(input);
-        let most = Option::map(max, |m| format!("At most {}", baud_core::span_label(m)));
-        most.into_iter().fold(fl, Field::suffix).build(k)
+        match Option::map(max, at_most) {
+            Some(most) if over => fl.error(most),
+            Some(most) => fl.suffix(most),
+            None => fl,
+        }
+        .build(k)
     };
     let runtime = length(
         runtime,
@@ -395,6 +409,7 @@ fn leases(
         "vapp-lease-runtime",
         runtime_mut,
         limits.runtime,
+        over(asked.runtime_lease, None),
     );
     let storage = length(
         storage,
@@ -402,18 +417,20 @@ fn leases(
         "vapp-lease-storage",
         storage_mut,
         limits.storage,
+        over(None, asked.storage_lease),
     );
-    let mut out = col().w_full().gap(14.0).child(runtime).child(storage);
-    // A length over the org's limit says so here: the server would cut it without a word.
-    if let Some(why) = limits.refuses(&f.renewal()) {
-        out = out.child(
-            Callout::danger()
-                .description(why)
-                .build(k)
-                .key("vapp-leases-refused"),
-        );
+    col().w_full().gap(14.0).child(runtime).child(storage)
+}
+
+/// The org's limit as a lease field says it: in days, as the field takes them, when it's a
+/// whole number of them.
+fn at_most(max: Duration) -> String {
+    let days = max.as_secs_f64() / DAY;
+    match days {
+        1.0 => "At most 1 day".into(),
+        d if d.fract() == 0.0 => format!("At most {d} days"),
+        _ => format!("At most {}", baud_core::span_label(max)),
     }
-    out
 }
 
 /// Where a Lease lengths field keeps what's typed in it.
@@ -472,4 +489,17 @@ fn owner(f: &Form, users: &[OrgUser], picker: &ComboboxState, k: &Kit, popups: &
     let note = "Its machines go with it. Someone else's vApp leaves your list of machines.";
     let owner = Field::new().label("Owner").control(picker).suffix(note);
     row().w_full().child(owner.build(k))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    #[test]
+    fn a_limit_in_whole_days_reads_in_days() {
+        let hours = |h: u64| super::at_most(Duration::from_secs(h * 3600));
+        assert_eq!(hours(14 * 24), "At most 14 days");
+        assert_eq!(hours(24), "At most 1 day");
+        assert_eq!(hours(36), "At most 36 h");
+    }
 }

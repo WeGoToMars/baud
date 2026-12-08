@@ -55,16 +55,14 @@ fn poll(rt: &mut Rt, wall: SystemTime) {
 }
 
 /// A lease that drops under a day while the app runs gets its notice then, and the app asks
-/// to be woken for it, also while the Activity list's sooner wakes run the polls; someone
-/// else's machine gets none.
+/// to be woken for it, also while sooner wakes run the polls; someone else's machine gets
+/// none.
 #[test]
 fn a_lease_dropping_under_a_day_gets_a_notice_then() {
     let wall = SystemTime::now();
     let mut rt = shown("ubuntu-26", wall, |app, vm| {
         lease_ends(app, vm, wall + DAY + Duration::from_secs(30));
     });
-    // The Activity list's five-second reads would wake it before the minute.
-    rt.state.ui.sidebar.set_open(false);
     let vm = rt.state.selected().unwrap().vm.r#ref.clone();
     poll(&mut rt, wall);
     assert!(notices(&rt).is_empty(), "a day and half a minute left");
@@ -78,17 +76,11 @@ fn a_lease_dropping_under_a_day_gets_a_notice_then() {
     poll(&mut rt, wall + Duration::from_secs(31));
     assert_eq!(notices(&rt), std::slice::from_ref(&vm), "under a day now");
 
-    // With the sidebar showing, the Activity list's five-second wakes come first; each poll
-    // they bring still checks the leases.
+    // Polls that sooner wakes bring each check the leases.
     let mut rt = shown("ubuntu-26", wall, |app, vm| {
         lease_ends(app, vm, wall + DAY + Duration::from_secs(3600));
     });
     let vm = rt.state.selected().unwrap().vm.r#ref.clone();
-    let read = crate::activity::sync(&rt.state, Instant::now());
-    assert!(
-        read.is_some(),
-        "the Activity list shows and asks for its wake"
-    );
     for secs in std::iter::once(0).chain((3500..3600).step_by(5)) {
         poll(&mut rt, wall + Duration::from_secs(secs));
         assert!(notices(&rt).is_empty(), "{secs} s on");

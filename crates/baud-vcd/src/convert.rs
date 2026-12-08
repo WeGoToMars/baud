@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use baud_core::{
     Action, ActionSet, ConnectionId, DenyReason, Expiry, ExpiryKind, GuestAgentState, LeaseInfo,
     LeaseRenewal, ObjectKind, ObjectRef, PowerOp, PowerState, Principal, RemoteError, TaskInfo,
-    TaskRef, TaskState, Verdict, VmGroup, VmSummary,
+    TaskRef, TaskState, Verdict, VmGroup, VmSummary, spell_out,
 };
 use url::Url;
 
@@ -386,11 +386,9 @@ fn op_label(code: &str) -> Option<&'static str> {
 /// A task's operation in plain words: a known code's label, else the code spelled out
 /// (`vappFooBar` → "Foo bar"). On a vApp, power operations say so.
 pub fn operation(code: Option<&str>, on_vapp: bool) -> String {
-    let Some(code) = code.filter(|c| !c.is_empty()) else {
-        return "Task".into();
-    };
+    let code = code.unwrap_or_default();
     let Some(label) = op_label(code) else {
-        return spell_out(code);
+        return spell_out(code, &["vapp", "vdc", "vm", "job", "org", "catalog"]);
     };
     match label {
         "Power on" | "Power off" | "Shut down" | "Reboot" | "Reset" | "Suspend" if on_vapp => {
@@ -398,36 +396,6 @@ pub fn operation(code: Option<&str>, on_vapp: bool) -> String {
         }
         _ => label.into(),
     }
-}
-
-/// `vappFooBarVm` → "Foo bar VM": the object prefix dropped, camel case split.
-fn spell_out(code: &str) -> String {
-    let rest = ["vapp", "vdc", "vm", "job", "org", "catalog"]
-        .iter()
-        .find_map(|p| {
-            code.strip_prefix(p)
-                .filter(|r| r.starts_with(|c: char| c.is_ascii_uppercase()))
-        })
-        .unwrap_or(code);
-    let mut words: Vec<String> = Vec::new();
-    for ch in rest.chars() {
-        match words.last_mut() {
-            Some(w) if !ch.is_ascii_uppercase() => w.push(ch),
-            _ => words.push(ch.to_string()),
-        }
-    }
-    let words: Vec<String> = words
-        .into_iter()
-        .enumerate()
-        .map(|(i, w)| match w.to_ascii_lowercase().as_str() {
-            "vm" => "VM".into(),
-            "vapp" => "vApp".into(),
-            "cd" => "CD".into(),
-            lower if i == 0 => w[..1].to_uppercase() + &lower[1..],
-            lower => lower.to_owned(),
-        })
-        .collect();
-    words.join(" ")
 }
 
 pub(crate) fn task_state(status: &str) -> TaskState {

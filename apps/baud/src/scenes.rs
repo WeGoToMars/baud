@@ -26,6 +26,7 @@ pub const ALL: &[(&str, fn(&mut State))] = &[
     ("new-vm", fill_new_vm),
     ("new-vm-vapp", fill_new_vm_vapp),
     ("delete-confirm", fill_delete_confirm),
+    ("delete-confirm-other", fill_delete_confirm_other),
     ("sign-in", fill_sign_in),
     ("usage", fill_usage),
     ("transfers", fill_transfers),
@@ -41,6 +42,7 @@ pub const ALL: &[(&str, fn(&mut State))] = &[
     ("vapp-section", fill_vapp_section),
     ("loading", fill_loading),
     ("favorites", fill_favorites),
+    ("connections-edit", fill_connections_edit),
     ("agent-ask", agents::fill_agent_ask),
     ("agents-calls", agents::fill_agents_calls),
     ("agents-calls-allow", agents::fill_agents_calls_allow),
@@ -126,6 +128,12 @@ fn demo_state() -> AppState {
 pub fn fill(s: &mut State) {
     s.set_app(Arc::new(demo_state()));
     select(s, "pfsense-edge");
+}
+
+/// `connections-edit`: the demo with the sidebar's connections in edit mode.
+fn fill_connections_edit(s: &mut State) {
+    fill(s);
+    crate::connections::edit::start(s);
 }
 
 /// Selects the named demo machine so the inspector shows it.
@@ -421,6 +429,16 @@ pub fn fill_delete_confirm(s: &mut State) {
     fill_off(s);
     if let Some(r) = s.selected().cloned() {
         crate::power::confirm_delete(s, &r);
+    }
+}
+
+/// `delete-confirm-other`: deleting the instructor's ctf-scoreboard, as an org admin may.
+pub fn fill_delete_confirm_other(s: &mut State) {
+    fill(s);
+    let provider = MockProvider::demo(s.app.connections[0].id);
+    let vms = block_on(provider.list_vms(false)).unwrap_or_default();
+    if let Some(vm) = vms.into_iter().find(|vm| vm.name == "ctf-scoreboard") {
+        crate::power::confirm_delete(s, &VmRow { vm });
     }
 }
 

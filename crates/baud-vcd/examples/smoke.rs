@@ -11,7 +11,7 @@
 //!
 //! - `BAUD_VCD_VDC=<uuid>`: list only that VDC.
 //! - `BAUD_VCD_FINGERPRINT=<SHA-256>`: pin the site's certificate instead of what the OS trusts.
-//! - `BAUD_VCD_FEED=1`: follow the change feed for two polls (about 25 s).
+//! - `BAUD_VCD_FEED=1`: follow the change feed for 25 s (three polls).
 //! - `BAUD_VCD_RENEW=<vApp name>`: renew that vApp's lease (it must be yours) and print the
 //!   expiry before and after.
 //! - `BAUD_VCD_CONSOLE=<VM name>`: acquire one console ticket (prints its shape, never the
@@ -122,7 +122,7 @@ async fn run(p: &Arc<VcdProvider>) -> Result<()> {
     }
 
     if env("BAUD_VCD_FEED").as_deref() == Some("1") {
-        println!("\nfollowing the change feed for two polls…");
+        println!("\nfollowing the change feed for 25 s…");
         let mut feed = p.changes();
         let deadline = tokio::time::sleep(Duration::from_secs(25));
         tokio::pin!(deadline);

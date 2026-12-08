@@ -3,8 +3,9 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Instant, SystemTime};
 
+use baud_core::tuning::PROXMOX_STOP_WAIT;
 use baud_core::{
     Error, Firmware, ImageKind, IsoImage, LocalImage, NewVm, ObjectKind, ObjectRef, Phase,
     Progress, Result, TaskRef, TaskState, Upload, VmSource, VmdkVariant,
@@ -27,8 +28,6 @@ use crate::model::{ContentItem, GuestStatus, ImportMetadata, StorageEntry, TaskL
 use crate::multipart::{self, UploadBody};
 
 const GIB: u64 = 1 << 30;
-/// How long a task gets to end after it was told to stop.
-const STOP_WAIT: Duration = Duration::from_secs(60);
 
 /// One long call: what it made on the server, so a failure can take it away again.
 pub(super) struct Job<'a> {
@@ -75,7 +74,8 @@ impl<'a> Job<'a> {
         self.progress
             .report(phase, 0, (phase == Phase::Importing).then_some(100));
         let inner = self.inner;
-        let mut polls = baud_core::poll_until_done(|| inner.task_status(upid), crate::TASK_POLL);
+        let mut polls =
+            baud_core::poll_until_done(|| inner.task_status(upid), baud_core::tuning::TASK_POLL);
         while let Some(info) = polls.next().await {
             let info = info?;
             if info.state.is_terminal() {
@@ -97,7 +97,7 @@ impl<'a> Job<'a> {
                     }),
                 };
             }
-            if stopped_at.is_some_and(|at| at.elapsed() > STOP_WAIT) {
+            if stopped_at.is_some_and(|at| at.elapsed() > PROXMOX_STOP_WAIT) {
                 return Err(Error::Cancelled);
             }
             if phase == Phase::Importing {
@@ -195,11 +195,11 @@ impl<'a> Job<'a> {
             .find(|c| c.volid == volid)
         {
             Some(c) if content != "iso" || c.size.is_none_or(|s| s == len) => Ok(volid),
-            Some(c) => Err(Error::Protocol(format!(
+            Some(c) => Err(invalid(format!(
                 "{name} arrived with {} bytes instead of {len}",
                 c.size.unwrap_or(0)
             ))),
-            None => Err(Error::Protocol(format!(
+            None => Err(invalid(format!(
                 "{name} isn't on '{storage}' after the upload finished"
             ))),
         }
@@ -363,7 +363,7 @@ impl<'a> Job<'a> {
                 let read = image.clone();
                 let package = tokio::task::spawn_blocking(move || baud_image::ovf::read(&read))
                     .await
-                    .map_err(|e| Error::Protocol(format!("reading the OVA: {e}")))??;
+                    .map_err(|_| Error::internal())??;
                 if package.files.iter().any(|f| f.compression.is_some()) {
                     return Err(invalid(format!(
                         "Proxmox VE can't import an OVA with compressed disks. Export {} again without compression.",
@@ -599,11 +599,11 @@ impl<'a> Job<'a> {
         if let Some(vmid) = self.vm.take()
             && let Err(err) = self.destroy(vmid).await
         {
-            left.push(format!("VM {vmid} ({err})"));
+            left.push(format!("VM {vmid} ({})", err.user_message()));
         }
         for volid in std::mem::take(&mut self.staged) {
             if let Err(err) = self.delete_volume(&volid, Phase::CleaningUp).await {
-                left.push(format!("{volid} ({err})"));
+                left.push(format!("{volid} ({})", err.user_message()));
             }
         }
         if left.is_empty() {

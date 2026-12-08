@@ -1,4 +1,4 @@
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use baud_core::mock::{Call, DEMO_USER, MockProvider, demo_vms};
 use baud_core::{ConnectionId, ObjectKind, ObjectRef, RemoteError, TaskInfo, TaskRef, TaskState};
@@ -135,6 +135,72 @@ fn cancelling_a_task_only_stops_the_confirmed_connections_task() {
     assert!(ui.find("task-cancel").is_none());
     assert_eq!(primary.calls(Call::CancelTask), 1);
     assert_eq!(sibling.calls(Call::CancelTask), 0);
+}
+
+/// Activity reads at sign-in, as it's expanded and as a window shows again, which also retries
+/// a read that failed. While it lists a task baud doesn't follow that hasn't ended (one started
+/// elsewhere, or only cancelled from baud), it reads every `FEED_POLL` until none is left; then
+/// not again.
+#[test]
+fn activity_reads_again_while_a_task_baud_doesnt_follow_runs() {
+    let engine = Engine::new();
+    let conn = ConnectionId::new();
+    let lab = MockProvider::new(conn, "Build lab", demo_vms(conn, SystemTime::now()));
+    let vm = ObjectRef::new(conn, ObjectKind::Vm, "vm-pve-test");
+    lab.add_past_task(task(&vm, "clone", "Clone", TaskState::Running));
+    engine.add_provider(lab.clone());
+    let mut ui = rt(Some(engine), (1240.0, 1000.0));
+    ui.wait_for("Activity", |rt| rt.find("activity/trigger").is_some());
+
+    let at = crate::activity::due(&ui.state.app, conn, Instant::now());
+    let at = at.expect("a reread while Clone runs");
+    // Had baud started it, its row would move with what baud hears.
+    let mut followed = (*ui.state.app).clone();
+    followed
+        .tasks
+        .push(task(&vm, "clone", "Clone", TaskState::Running));
+    assert_eq!(crate::activity::due(&followed, conn, Instant::now()), None);
+    lab.add_past_task(task(&vm, "clone", "Clone", TaskState::Succeeded));
+    crate::activity::sync(&ui.state, at);
+    let ended = |s: &crate::State| {
+        s.app.activity[&conn]
+            .tasks
+            .iter()
+            .all(|t| t.state.is_terminal())
+    };
+    ui.pump_until("Clone's end", ended);
+    let later = at + Duration::from_secs(3600);
+    assert_eq!(
+        crate::activity::sync(&ui.state, later),
+        None,
+        "nothing runs"
+    );
+    let reads = lab.calls(Call::RecentTasks);
+
+    let remote = task(&vm, "remote", "Reboot", TaskState::Succeeded);
+    lab.add_past_task(remote.clone());
+    ui.click("activity/trigger");
+    let row = crate::activity::key(&remote.r#ref);
+    ui.wait_for("the task started elsewhere", |rt| rt.find(&row).is_some());
+
+    lab.panic_on(Call::RecentTasks, None);
+    ui.click("activity/trigger");
+    ui.click("activity/trigger");
+    let failed = |s: &crate::State| s.app.activity[&conn].error.is_some();
+    ui.pump_until("the failed read", failed);
+    let due = crate::activity::due(&ui.state.app, conn, later);
+    assert_eq!(due, None, "not tried again by itself");
+    assert_eq!(lab.calls(Call::RecentTasks), reads + 2);
+    hide_and_show(&mut ui);
+    ui.pump_until("the read tried again", |s| !failed(s));
+}
+
+/// Hides the window and shows it again, as minimising it and back does.
+fn hide_and_show(ui: &mut Rt) {
+    ui.set_live_visible(false);
+    ui.pump_until("baud hidden", |s| !crate::attention::awake(s));
+    ui.set_live_visible(true);
+    ui.pump_until("baud shown", crate::attention::awake);
 }
 
 fn task(target: &ObjectRef, id: &str, operation: &str, state: TaskState) -> TaskInfo {

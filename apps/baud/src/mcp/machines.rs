@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant, SystemTime};
 
+use baud_core::tuning::{CALL_WAIT, LIST_PAGE, LIST_PAGE_MOST, TEXT_CHARS, WAIT_FOR_MOST};
 use baud_core::{ConnectionId, ExpiryKind, GuestAgentState, ObjectRef, PowerState};
 use baud_engine::{AppState, ConnStatus, Op, Platform, VmRow};
 use schemars::JsonSchema;
@@ -12,13 +13,6 @@ use serde::{Deserialize, Serialize};
 
 use super::ToolError;
 use super::bridge::{self, Bridge};
-
-/// Text longer than this is cut, so one long field can't fill an agent's context.
-const LONGEST: usize = 2000;
-
-/// `vm_list`'s page size, unless the call gives one, and the largest it may give.
-pub(super) const PAGE: u32 = 50;
-pub(super) const MOST: u32 = 200;
 
 /// `connection_list`'s answer.
 #[derive(Serialize)]
@@ -130,7 +124,7 @@ pub struct VmListParams {
     /// Only machines in this group (vApp or pool), by its name.
     pub group: Option<String>,
     /// Machines per page: 50 unless given, 200 at most.
-    #[schemars(range(min = 1, max = 200))]
+    #[schemars(range(min = 1, max = LIST_PAGE_MOST))]
     pub limit: Option<u32>,
     /// The `next_cursor` of the page before, passed with the same filters.
     pub cursor: Option<String>,
@@ -291,7 +285,7 @@ pub async fn vm_list(b: &Bridge, p: VmListParams) -> Result<MachineList, ToolErr
             rows.partition_point(|(key, _)| *key <= after)
         }
     };
-    let limit = p.limit.unwrap_or(PAGE).clamp(1, MOST) as usize;
+    let limit = p.limit.unwrap_or(LIST_PAGE).clamp(1, LIST_PAGE_MOST) as usize;
     let page = &rows[start..rows.len().min(start + limit)];
     let left = rows.len() - start - page.len();
     let detail = p.detail.unwrap_or_default();
@@ -404,7 +398,7 @@ pub struct WaitForParams {
     /// What to wait for.
     pub until: Until,
     /// Seconds to wait: 45 unless given, 600 at most. Keep it under your own tool time limit.
-    #[schemars(range(max = 600))]
+    #[schemars(range(max = WAIT_FOR_MOST.as_secs()))]
     pub timeout_s: Option<u64>,
 }
 
@@ -493,10 +487,11 @@ pub async fn wait_for(b: &Bridge, p: WaitForParams) -> Result<Waited, ToolError>
     })
 }
 
-/// How long `wait_for` waits: 45 s unless asked, under most clients' own time limit for a call,
-/// which progress doesn't extend; 600 s at most.
+/// How long `wait_for` waits: [`CALL_WAIT`] unless asked, [`WAIT_FOR_MOST`] at most.
 pub(super) fn timeout(asked: Option<u64>) -> Duration {
-    Duration::from_secs(asked.unwrap_or(45).min(600))
+    asked
+        .map_or(CALL_WAIT, Duration::from_secs)
+        .min(WAIT_FOR_MOST)
 }
 
 fn reached(vm: &baud_core::VmSummary, until: Until) -> bool {
@@ -534,7 +529,7 @@ fn agent(a: GuestAgentState) -> &'static str {
 
 /// `s`, or its first 2,000 characters marked as cut.
 pub(super) fn cut(s: &str) -> String {
-    match s.char_indices().nth(LONGEST) {
+    match s.char_indices().nth(TEXT_CHARS) {
         None => s.to_owned(),
         Some((end, _)) => {
             let more = s[end..].chars().count();

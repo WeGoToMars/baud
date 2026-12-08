@@ -134,7 +134,7 @@ mod tests {
 
     #[tokio::test]
     async fn streams_head_file_tail_with_exact_size_and_progress() {
-        let data: Vec<u8> = (0..(baud_image::body::CHUNK * 2 + 3))
+        let data: Vec<u8> = (0..(baud_core::tuning::IO_CHUNK * 2 + 3))
             .map(|i| (i % 251) as u8)
             .collect();
         let path = temp_file(&data);

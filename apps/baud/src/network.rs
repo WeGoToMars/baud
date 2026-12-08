@@ -2,16 +2,17 @@
 //! MAC, model, primary), and a dialog per adapter to change it, add one or remove it.
 //!
 //! Adapters load only while the section is open: `poll` asks the engine (`sync_reads`) when
-//! nothing is cached for the VM, the cache is older than [`STALE`], or the VM's power changed
-//! since. Edits go through
+//! nothing is cached for the VM, the cache is older than [`NETWORK_STALE`], or the VM's power
+//! changed since. Edits go through
 //! `Engine::change_network`; the dialog stays open with a working Apply until the platform's
 //! task ends, and checks every edit with `NetworkConfig::check` so a refusal is explained
 //! before anything is sent.
+//!
+//! [`NETWORK_STALE`]: baud_core::tuning::NETWORK_STALE
 
 mod editor;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use baud_core::{
     IpMode, NetworkChoice, NetworkConfig, Nic, NicChange, NicField, NicSpec, ObjectRef, PowerState,
@@ -30,9 +31,6 @@ use crate::view::{Section, skeleton};
 use crate::{Modal, State};
 
 pub use editor::dialog;
-
-/// How long adapters read from the platform are shown before the open section reads them again.
-pub const STALE: Duration = Duration::from_secs(120);
 
 static EDIT: Icon = Icon {
     name: "baud-nic-edit",

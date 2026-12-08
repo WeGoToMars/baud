@@ -2,6 +2,7 @@
 //! goes to a server: only the tags or text an edit changes are written anew, every other byte
 //! (sections baud doesn't read, vendor extensions, comments, formatting) goes as it was.
 
+use baud_core::tuning::OVF_DEPTH;
 use baud_core::{Error, Result};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
@@ -148,7 +149,7 @@ pub fn vmware_system_type(doc: &str, hardware: &str) -> Result<String> {
 
 /// The value of the VMware `ExtraConfig` entry `key`.
 pub fn extra_config(doc: &str, key: &str) -> Option<String> {
-    let root = crate::xml::parse(doc, super::MAX_DEPTH).ok()?;
+    let root = crate::xml::parse(doc, OVF_DEPTH).ok()?;
     let entry = root
         .descendants()
         .find(|n| n.name == "ExtraConfig" && n.attr("key") == Some(key));

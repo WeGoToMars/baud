@@ -13,6 +13,7 @@ use std::future::Future;
 use std::ops::Deref;
 use std::sync::Arc;
 
+use baud_core::tuning::LOGOUT_TIMEOUT;
 use baud_core::{ConnectionId, Error, ObjectRef, Provider};
 use futures::StreamExt;
 use tokio::task::AbortHandle;
@@ -21,8 +22,8 @@ use crate::inventory::{self, RefreshJob};
 use crate::state::{Inventory, Platform, VmRow};
 use crate::vm::VmRecord;
 use crate::{
-    AppState, ConnStatus, ConnectionView, Engine, GuestSupport, LOGOUT_TIMEOUT, NoticeKind, Shared,
-    UsageWatch, track,
+    AppState, ConnStatus, ConnectionView, Engine, GuestSupport, NoticeKind, Shared, UsageWatch,
+    track,
 };
 
 /// Everything the engine knows, behind its one lock: the records that own each connection and
@@ -452,7 +453,9 @@ impl Core {
         if self.closing || ticket.is_some_and(|t| !self.attempt_current(conn, t)) {
             return None;
         }
-        let name = name.or_else(|| self.app.connection(conn).map(|c| c.name.clone()));
+        // A name the row has wins: the connection may have been renamed while signing in.
+        let shown = self.app.connection(conn).map(|c| c.name.clone());
+        let name = shown.or(name);
         let replaced = self.end_session(conn);
         let session = Session {
             provider: provider.clone(),
@@ -552,17 +555,20 @@ impl Core {
     }
 }
 
-/// Follows `session`'s change feed. Runs after registration released the lock; if the session
-/// was replaced or removed meanwhile, the task is stopped at once.
+/// Follows `session`'s change feed within [`baud_core::SHOWN`], so a polled feed pauses while
+/// no baud window shows and no agent is connected. Runs after registration released the lock.
+/// If the session was replaced or removed meanwhile, the task is stopped at once.
 pub(crate) fn start_feed(shared: &Arc<Shared>, session: &Session) {
     let mut feed = session.changes();
     let sh = shared.clone();
     let follower = session.clone();
-    let task = shared.runtime.spawn(async move {
+    let follow = async move {
         while let Some(change) = feed.next().await {
             inventory::apply_change(&sh, &follower, change);
         }
-    });
+    };
+    let shown = shared.shown.subscribe();
+    let task = shared.runtime.spawn(baud_core::SHOWN.scope(shown, follow));
     let handle = task.abort_handle();
     match shared.core().live_mut(session) {
         Some((_, live)) => live.feed = Some(handle),

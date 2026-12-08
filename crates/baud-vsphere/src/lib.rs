@@ -44,8 +44,9 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
+use baud_core::tuning::VSPHERE_PAGE;
 use baud_core::{
     Action, ActionSet, Change, ConnectionId, Consoles, Error, ObjectKind, ObjectRef, PlatformKind,
     PowerOp, Provider, ProviderInfo, Result, Snapshot, SnapshotFeatures, SnapshotSpec, Snapshots,
@@ -71,10 +72,6 @@ pub struct VsphereConfig {
     /// The usual self-signed certificate needs a pin (see `baud_net::probe_fingerprint`).
     pub tls: Trust,
 }
-
-/// `RetrievePropertiesEx` asks for this many objects per page; the server may send fewer.
-const PAGE_SIZE: u32 = 250;
-const TASK_POLL: Duration = Duration::from_secs(1);
 
 struct Inner {
     client: Client,
@@ -122,7 +119,10 @@ pub async fn connect(cfg: VsphereConfig) -> Result<Arc<VsphereProvider>> {
             password: cfg.password,
         },
     )?;
-    let sc = client.service_content().await?;
+    let sc = client
+        .service_content()
+        .await
+        .map_err(|e| e.at_sign_in("vCenter or ESXi"))?;
     let session = client.login().await?;
     let vcenter = sc.about.is_vcenter();
 
@@ -284,7 +284,7 @@ impl Inner {
                 }],
                 &[ObjSpec::View(&view)],
             );
-            match self.retrieve(&spec, Some(PAGE_SIZE), "list vms").await {
+            match self.retrieve(&spec, Some(VSPHERE_PAGE), "list vms").await {
                 Err(Error::NotFound { .. }) if attempt == 0 => continue,
                 other => return other,
             }

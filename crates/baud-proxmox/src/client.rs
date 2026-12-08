@@ -2,8 +2,9 @@
 //! re-login on 401, and mapping PVE errors to `baud_core::Error`. Tokens, tickets and
 //! passwords never reach logs or error messages.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use baud_core::tuning::{PROXMOX_TICKET_RENEW, UPLOAD_TIMEOUT};
 use baud_core::{AuthError, Error, PlatformKind, Result, Trust};
 use baud_net::{SessionCell, send};
 use reqwest::{Method, RequestBuilder, StatusCode, header};
@@ -13,11 +14,6 @@ use url::Url;
 
 use crate::convert;
 use crate::model::TicketReply;
-
-/// Tickets are valid for two hours; renew well before that.
-const TICKET_RENEW_AFTER: Duration = Duration::from_secs(60 * 60);
-/// Uploads replace the 60-second request timeout with this; stalls are caught by the caller.
-const UPLOAD_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub enum Credentials {
     /// `user@realm!tokenid` and the token's secret.
@@ -49,7 +45,7 @@ pub struct Client {
 pub fn api_base(endpoint: &Url) -> Result<Url> {
     if endpoint.scheme() != "https" {
         return Err(Error::Invalid {
-            message: "the endpoint must be https://".into(),
+            message: "The address must start with https://".into(),
             ctx: convert::ctx("connect"),
         });
     }
@@ -171,7 +167,7 @@ impl Client {
             return Ok((req.header(header::AUTHORIZATION, token), 0));
         }
         let (mut t, mut generation) = self.session.get(|| self.login(None)).await?;
-        if t.issued.elapsed() > TICKET_RENEW_AFTER {
+        if t.issued.elapsed() > PROXMOX_TICKET_RENEW {
             let renew = || self.login(Some(t.ticket.clone()));
             (t, generation) = self.session.relogin(generation, renew).await?;
         }

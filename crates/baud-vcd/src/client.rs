@@ -3,6 +3,7 @@
 //! error messages.
 
 use base64::Engine as _;
+use baud_core::tuning::VCD_PUT_TIMEOUT;
 use baud_core::{AuthError, Error, ErrorCtx, PlatformKind, Result, Trust};
 use baud_net::{SessionCell, VCLOUD_REQUEST_ID, json, send};
 use reqwest::{Method, StatusCode, header, redirect};
@@ -15,8 +16,6 @@ use crate::model::{SessionJson, VcdError};
 pub const API_VERSION: &str = "39.1";
 const ACCESS_TOKEN: &str = "x-vmware-vcloud-access-token";
 const SESSION: &str = "cloudapi/1.0.0/sessions/current";
-/// How long one upload PUT may take.
-pub const TRANSFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 pub struct Login {
     pub user: String,
@@ -46,9 +45,10 @@ fn same_https_origin(url: &Url, origin: &Origin) -> bool {
 impl Client {
     pub fn new(base: Url, trust: &Trust, login: Login) -> Result<Self> {
         if base.scheme() != "https" || !base.has_host() {
-            return Err(Error::Protocol(
-                "Cloud Director endpoint must be HTTPS".into(),
-            ));
+            return Err(Error::Invalid {
+                message: "The address must start with https://".into(),
+                ctx: ctx("connect", None),
+            });
         }
         let origin = base.origin();
         let redirect_limit = redirect::Policy::default();
@@ -301,7 +301,7 @@ impl Client {
     /// `range` (first byte, file size) is set. A single attempt: the caller re-sends the chunk.
     /// On 401 it logs in again and fails with `SessionExpired`, so the re-send has a fresh token.
     /// Upload links are capabilities too: they never reach logs or errors (the URL is dropped).
-    /// One PUT may take [`TRANSFER_TIMEOUT`]; the usual 60 s is for API calls.
+    /// One PUT may take [`VCD_PUT_TIMEOUT`]; the usual 60 s is for API calls.
     pub async fn put_transfer(
         &self,
         href: &str,
@@ -318,7 +318,7 @@ impl Client {
             .bearer_auth(token.expose_secret())
             .header(header::CONTENT_TYPE, content_type)
             .header(header::CONTENT_LENGTH, len)
-            .timeout(TRANSFER_TIMEOUT)
+            .timeout(VCD_PUT_TIMEOUT)
             .body(body);
         if let Some((start, total)) = range {
             // An empty range can't be written as `bytes a-b/n`; callers never send one.
@@ -381,7 +381,7 @@ pub(crate) fn map_error(
         .and_then(|b| b.message.as_deref())
         .map(crate::convert::clean_message)
         .filter(|m| !m.is_empty())
-        .unwrap_or_else(|| status.to_string());
+        .unwrap_or_else(|| Error::status_reason(status.as_u16()).into());
     let code = body.and_then(|b| b.minor_error_code);
     match status {
         StatusCode::UNAUTHORIZED => AuthError::SessionExpired.into(),
@@ -436,6 +436,24 @@ mod tests {
             Error::NotFoundOrForbidden { .. }
         ));
         assert!(matches!(forbidden(Method::POST), Error::Forbidden { .. }));
+    }
+
+    /// A failure status with no words of its own says what it means to the user, and keeps
+    /// the status for the log; when the server does say why, that shows.
+    #[test]
+    fn a_bare_status_says_what_it_means() {
+        let fail = |status, body| map_error(status, &Method::GET, body, ctx("get vm", None));
+        let busy = fail(StatusCode::SERVICE_UNAVAILABLE, None);
+        assert_eq!(
+            busy.user_message(),
+            "The server isn't answering right now. Try again in a moment."
+        );
+        assert!(matches!(busy, Error::Server { status: 503, .. }) && busy.is_retryable());
+        let broken = fail(StatusCode::INTERNAL_SERVER_ERROR, None);
+        assert_eq!(broken.user_message(), "The server ran into a problem.");
+        let said = body(r#"{"message":"The disk is full"}"#);
+        let said = fail(StatusCode::INTERNAL_SERVER_ERROR, said);
+        assert_eq!(said.user_message(), "The disk is full");
     }
 
     fn test_client(endpoint: &str, trust: &Trust) -> Client {

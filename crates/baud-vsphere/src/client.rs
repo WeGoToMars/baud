@@ -5,6 +5,7 @@
 use std::sync::RwLock;
 use std::time::Duration;
 
+use baud_core::tuning::VSPHERE_REPLY_BYTES;
 use baud_core::{AuthError, Error, PlatformKind, Result, Trust};
 use baud_net::SessionCell;
 use reqwest::{StatusCode, header};
@@ -18,8 +19,6 @@ use crate::xml::{self, Node};
 const COOKIE: &str = "vmware_soap_session";
 /// What we send when the server's version is unknown (before `RetrieveServiceContent`).
 const BASE_VERSION: &str = "6.5";
-/// Longer replies are refused rather than held in memory.
-const MAX_REPLY: usize = 64 << 20;
 
 pub struct Login {
     pub user: String,
@@ -47,7 +46,7 @@ pub struct Client {
 pub fn sdk_url(endpoint: &Url) -> Result<Url> {
     if endpoint.scheme() != "https" {
         return Err(Error::Invalid {
-            message: "the endpoint must be https://".into(),
+            message: "The address must start with https://".into(),
             ctx: ctx("connect"),
         });
     }
@@ -78,7 +77,7 @@ pub(crate) fn unwrap_envelope(text: &str, status: StatusCode, op: &'static str) 
             Error::Server {
                 status: status.as_u16(),
                 code: None,
-                message: status.to_string(),
+                message: Error::status_reason(status.as_u16()).into(),
                 ctx: ctx(op),
             }
         }
@@ -178,30 +177,20 @@ impl Client {
         let new_cookie = session_cookie(resp.headers());
         // Faults come back as 500 with a SOAP body; anything else non-XML is a server problem.
         if !(status.is_success() || status == StatusCode::INTERNAL_SERVER_ERROR) {
-            let e = match status {
-                StatusCode::SERVICE_UNAVAILABLE
-                | StatusCode::BAD_GATEWAY
-                | StatusCode::GATEWAY_TIMEOUT => Error::Server {
-                    status: status.as_u16(),
-                    code: None,
-                    message: status.to_string(),
-                    ctx: ctx(op),
-                },
-                StatusCode::NOT_FOUND => {
-                    Error::Protocol("no VIM API at /sdk (is this a vCenter or ESXi host?)".into())
-                }
+            // Nothing at /sdk: the address isn't a vCenter or ESXi host, as sign-in says.
+            return Err(match status {
+                StatusCode::NOT_FOUND => Error::Protocol("nothing answers at /sdk".into()),
                 _ => Error::Server {
                     status: status.as_u16(),
                     code: None,
-                    message: status.to_string(),
+                    message: Error::status_reason(status.as_u16()).into(),
                     ctx: ctx(op),
                 },
-            };
-            return Err(e);
+            });
         }
         let mut body = Vec::new();
         while let Some(chunk) = resp.chunk().await.map_err(baud_net::error)? {
-            if body.len() + chunk.len() > MAX_REPLY {
+            if body.len() + chunk.len() > VSPHERE_REPLY_BYTES {
                 return Err(Error::Protocol(format!("{op}: the reply is over 64 MiB")));
             }
             body.extend_from_slice(&chunk);
@@ -364,6 +353,7 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    use baud_core::tuning::VSPHERE_REPLY_BYTES as MAX_REPLY;
     use baud_net::testing::{CERT_SHA256, Resp, tls_server};
 
     use super::*;

@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::util::Src;
 use crate::xml::{Node, escape};
+use baud_core::tuning::{OVF_DEPTH, OVF_DESCRIPTOR_BYTES};
 use baud_core::{
     Appliance, ApplianceVm, Compression, Firmware, ImageKind, LocalImage, Result, VmdkVariant,
 };
@@ -18,10 +19,6 @@ pub mod edit;
 /// The `ovf:format` of a stream-optimized VMDK, which VCD and vSphere require.
 pub const STREAM_OPTIMIZED_FORMAT: &str =
     "http://www.vmware.com/interfaces/specifications/vmdk.html#streamOptimized";
-/// The largest descriptor baud reads; real ones are tens of kilobytes.
-const MAX_DESCRIPTOR: u64 = 1 << 20;
-/// The deepest nesting baud reads; real descriptors are under 12 levels deep.
-const MAX_DEPTH: usize = 64;
 
 /// A parsed OVF package, wherever its files are.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,7 +85,7 @@ fn read_ova(path: &Path) -> Result<Package> {
         .iter()
         .find(|m| m.name.to_ascii_lowercase().ends_with(".ovf"))
         .ok_or_else(|| crate::local(format!("{name} is a tar archive without an OVF descriptor; extract it and pick the disk image inside.")))?;
-    if desc.size > MAX_DESCRIPTOR {
+    if desc.size > OVF_DESCRIPTOR_BYTES {
         return Err(src.bad("its OVF descriptor is too large"));
     }
     let descriptor = text(&src.read_vec(desc.offset, desc.size as usize)?);
@@ -124,7 +121,7 @@ fn read_ovf(path: &Path) -> Result<Package> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if src.len > MAX_DESCRIPTOR {
+    if src.len > OVF_DESCRIPTOR_BYTES {
         return Err(src.bad("the descriptor is too large"));
     }
     let descriptor = text(&src.read_vec(0, src.len as usize)?);
@@ -264,7 +261,7 @@ struct Parsed {
 }
 
 fn parse(xml: &str) -> std::result::Result<Parsed, String> {
-    let root = crate::xml::parse(xml, MAX_DEPTH)?;
+    let root = crate::xml::parse(xml, OVF_DEPTH)?;
     let env = root.child("Envelope").ok_or("it has no Envelope element")?;
     let mut files = Vec::new();
     for f in env.children("References").flat_map(|r| r.children("File")) {

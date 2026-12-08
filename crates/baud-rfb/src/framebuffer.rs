@@ -1,5 +1,7 @@
 //! The client-side copy of the remote screen: straight RGBA8, rows top first, always opaque.
 
+use baud_core::tuning::DAMAGE_RECTS;
+
 /// A rectangle in framebuffer pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rect {
@@ -23,10 +25,6 @@ impl Rect {
         Rect::new(x, y, w, h)
     }
 }
-
-/// Past this many changed rectangles, the whole screen counts as changed: Rune uploads a whole
-/// image past 64 anyway, and a long list costs more to walk than it saves.
-const DAMAGE_RECTS: usize = 64;
 
 /// The decoded remote screen.
 #[derive(Clone, Debug)]

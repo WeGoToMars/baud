@@ -7,8 +7,9 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use baud_core::tuning::GROUP_FRESH;
 use baud_core::{Error, GroupChange, GroupDetail, ObjectRef, PowerState, VmSummary};
 
 use crate::change::says;
@@ -18,9 +19,6 @@ use crate::load::{self, Read};
 use crate::state::Cached;
 use crate::vm::{Op, Slot, Ticket, VmRecord};
 use crate::{AppState, Engine, Facet, Reply, Seen, Shared, caught, later, refresh_vm};
-
-/// How long a group's details stay fresh while its machines look the same.
-pub const GROUP_FRESH: Duration = Duration::from_secs(60);
 
 /// What the engine knows about one group beyond its machines' summaries.
 #[derive(Clone, Debug, Default)]
@@ -56,7 +54,7 @@ impl GroupView {
 }
 
 /// A change confirmed for a group's machines, refused once the platform lists others.
-const MACHINES_CHANGED: &str = "the vApp's machines changed since; open it again";
+const MACHINES_CHANGED: &str = "This vApp's VMs changed. Check the vApp and try again.";
 
 /// Which machines `d` lists, as its [`Seen::record`]: a group is the one it was while it has
 /// the same machines, since its platform (Cloud Director) never gives an id out again.
@@ -128,11 +126,14 @@ impl Live {
         change: &GroupChange,
     ) -> Result<(u64, Vec<(ObjectRef, u64)>), String> {
         if self.groups.get(group).is_some_and(|v| v.reserved.is_some()) {
-            return Err("a change to this vApp is already running".into());
+            return Err("Another change to this vApp is still running.".into());
         }
         let members = self.members(group);
         for vm in &members {
-            Op::Group.clash(self.record(vm).expect("a member").view())?;
+            // The person acted on the vApp, so the reason speaks of it, not of one VM.
+            Op::Group
+                .clash(self.record(vm).expect("a member").view())
+                .map_err(|_| "A change to one of its VMs is still running.")?;
         }
         let power = match change {
             GroupChange::Power(op) => Some(*op),

@@ -76,7 +76,8 @@ fn powers_down_vapp_members_before_deleting_the_group() {
 
     let power_off = provider.hold(Call::GroupApply, Some(&group));
     menu(&mut rt, "vapp/Off");
-    assert!(rt.find("confirm-dialog").is_some());
+    let dialog = node(&rt, "confirm-dialog").to_string();
+    assert!(dialog.contains("Owned by you"), "{dialog}");
     rt.click("confirm-ok");
     power_off.wait_entered();
     rt.wait_for("progress on both members", |ui| {
@@ -171,11 +172,20 @@ fn renews_a_vapp_from_a_member_then_changes_its_lease_length() {
     rt.click("vapp-name");
     menu(&mut rt, "vapp-leases");
     rt.wait_for("the organisation's lease limit", |ui| {
-        shows(ui, "At most 14 d")
+        shows(ui, "At most 14 days")
     });
+    // The field's spin button, under its keyed group, carries the state.
+    let invalid = |rt: &Rt| {
+        node(rt, "vapp-lease-runtime")
+            .to_string()
+            .contains(r#""invalid""#)
+    };
+    assert!(!invalid(&rt));
     for value in ["20", ""] {
         type_over(&mut rt, "vapp-lease-runtime", value);
-        assert!(shows(&rt, "The runtime lease can be at most 14 d."));
+        // The limit turns red in place: nothing else repeats it.
+        assert!(invalid(&rt) && shows(&rt, "At most 14 days"));
+        assert!(!shows(&rt, "The runtime lease can be at most 14 d."));
         assert!(disabled(&rt, "vapp-leases-submit"));
     }
     type_over(&mut rt, "vapp-lease-runtime", "7");

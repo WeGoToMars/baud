@@ -205,7 +205,7 @@ impl Run {
             let place = o.places.into_iter().find(|pl| pl.r#ref.id.as_str() == at);
             place
                 .map(|pl| pl.r#ref)
-                .ok_or_else(|| Error::Protocol("the place isn't listed".into()))
+                .ok_or_else(|| super::fail("the place isn't listed"))
         });
         self.at = Some(found.expect("the place, as the platform lists it"));
     }
@@ -671,5 +671,5 @@ fn big_iso(dir: &Path, name: &str, mib: u64) -> PathBuf {
 
 fn provisioning(p: &dyn Provider) -> baud_core::Result<&dyn baud_core::Provisioning> {
     p.provisioning()
-        .ok_or_else(|| Error::Protocol("no provisioning".into()))
+        .ok_or_else(|| super::fail("no provisioning"))
 }

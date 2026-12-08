@@ -6,6 +6,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use baud_core::tuning::{CALL_WAIT, CALLS_AT_ONCE};
 use baud_core::{ConnectionId, ObjectKind, ObjectRef, VmGroup};
 use baud_engine::{AppState, VmRow};
 use rmcp::model::{ProgressNotificationParam, ProgressToken};
@@ -20,14 +21,11 @@ use super::asks::{Ask, Asks, Outcome};
 use super::calls::{self, Calls};
 use crate::State;
 
-/// How many calls run at once; more wait their turn.
-const RUNNING: usize = 8;
-
-/// How often a wait reports progress.
+/// How often a wait reports progress: more often in tests.
 const PROGRESS_EVERY: Duration = if cfg!(test) {
     Duration::from_millis(200)
 } else {
-    Duration::from_secs(5)
+    baud_core::tuning::PROGRESS_EVERY
 };
 
 /// Connection ids are shortened to this many hex digits, or more where two would clash.
@@ -53,13 +51,13 @@ impl Shared {
         app: AppHandle<State>,
         stop: CancellationToken,
     ) -> Self {
-        let calls = Arc::new(Semaphore::new(RUNNING));
+        let calls = Arc::new(Semaphore::new(CALLS_AT_ONCE));
         Self {
             feed,
             app,
             calls,
             stop,
-            asks: Arc::new(Asks::new(super::asks::WAIT, || {})),
+            asks: Arc::new(Asks::new(CALL_WAIT, || {})),
             log: Arc::new(Calls::new(|| {})),
         }
     }

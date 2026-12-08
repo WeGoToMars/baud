@@ -10,6 +10,7 @@
 mod about;
 mod activity;
 mod agents;
+mod attention;
 mod boot;
 mod config;
 mod connect_form;
@@ -40,6 +41,7 @@ mod sign_in;
 mod snapshots;
 #[cfg(test)]
 mod testing;
+mod ui;
 mod usage;
 mod vapp;
 mod view;
@@ -49,12 +51,16 @@ mod workflows;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use baud_core::{Action, ConnectionId, DenyReason, ObjectRef, PowerOp, Verdict};
+use baud_core::{Action, ConnectionId, DenyReason, ObjectRef, Verdict};
 use baud_engine::{AppState, Command, Engine, Facet};
 use rows::Filter;
 use rune::{App, AppHandle, AppSpec, Chrome, CloseResponse, QuitCleanup, QuitResponse, Tx};
-use rune_kit::TableState;
-use rune_kit::shell::PaneState;
+pub use ui::{Confirm, Exit, Modal, Popup, Ui};
+
+use baud_core::tuning::{
+    ABOUT_STALE, GUEST_STATUS_STALE, HISTORY_STALE, MINUTE_TICK, NETWORK_STALE, PERMISSIONS_FRESH,
+    QUIT_CLEANUP, RECORDING_QUIT_WAIT, SNAPSHOTS_FRESH,
+};
 
 /// Hands a change to the UI thread. The window and the tests wire it to `AppHandle::update`; a
 /// test can wire its own to hold changes back.
@@ -77,235 +83,6 @@ pub struct State {
     pub ui: Ui,
     /// The agent server (`mcp.rs`).
     pub mcp: mcp::Mcp,
-}
-
-/// What the window keeps between snapshots: pane sizes, the table's selection and sort, which
-/// connection the list shows, and the open dialog and menu.
-pub struct Ui {
-    pub table: TableState,
-    pub sidebar: PaneState,
-    /// The window was narrower than [`view::SIDEBAR_BELOW`] when last laid out.
-    pub narrow: bool,
-    /// Whether the sidebar was open before the window narrowed, for when it widens again.
-    pub wide_open: bool,
-    pub inspector: PaneState,
-    /// What the table lists: the sidebar row selected.
-    pub filter: Filter,
-    /// The starred machines and groups (`favorites.rs`).
-    pub favorites: config::favorites::Favorites,
-    /// The table's rows, filtered, grouped and in its sort order.
-    pub rows: Vec<rows::Row>,
-    /// Each shown row's index in `rows`, by its table key.
-    pub row_at: std::collections::HashMap<String, usize>,
-    /// The groups the user closed. They start open, and stay closed until baud quits.
-    pub closed: std::collections::HashSet<ObjectRef>,
-    /// The engine's last notice before the open dialog: later ones wait for it to close.
-    pub notices_seen: u64,
-    /// How many machines each connection has, for the sidebar.
-    pub counts: std::collections::HashMap<ConnectionId, usize>,
-    pub modal: Modal,
-    /// Fences what dialogs and consoles ask the engine: each request takes its own attempt, so
-    /// an answer for one that closed, moved or asked again changes nothing.
-    pub seq: rune::machine::Seq,
-    pub popup: Popup,
-    /// The console shown in the main pane, if one is open.
-    pub console: Option<console::Console>,
-    /// Whether the console's status bar (frame rate, resolution, traffic) is shown.
-    pub console_stats: bool,
-    /// Whether consoles keep the guest's resolution matched to their pane or window (VMware
-    /// Tools, or a display the server can resize).
-    pub console_fit: bool,
-    /// Consoles in pop-out and picture-in-picture windows.
-    pub console_windows: console_window::ConsoleWindows,
-    /// The "Type text" dialog's delay between keys, in milliseconds, as last used.
-    pub type_delay_ms: u32,
-    /// The screenshot settings, and a screenshot on its way to the clipboard.
-    pub capture: console::CaptureUi,
-    /// The ISO picker's uploads under way, and the store last used on each connection.
-    pub iso_uploads: media::Uploads,
-    /// The ffmpeg recordings use, and the recordings finishing their files.
-    pub record: console::RecordUi,
-    /// Inspector sections the user opened or closed; the rest follow their defaults.
-    pub sections: std::collections::HashMap<view::Section, bool>,
-    /// Whether the app is asking to quit or signing out to do so.
-    pub exit: Exit,
-    /// Machines being powered on whose console opens as soon as they run, with their names.
-    pub console_when_on: std::collections::HashMap<ObjectRef, String>,
-    /// The guest's screen thumbnail and the window's focus (`guest.rs`).
-    pub guest: guest::GuestUi,
-    /// The Usage section's range and hovered chart.
-    pub usage: usage::UsageUi,
-    /// The lease notices of this run.
-    pub leases: lease::LeaseUi,
-    /// The notes being edited in the About section.
-    pub notes: Option<about::NotesEdit>,
-    /// Whether the sidebar's Activity list is collapsed. It starts so on every launch and
-    /// isn't saved.
-    pub activity_collapsed: bool,
-    /// The Activity task whose details show.
-    pub activity_open: Option<baud_core::TaskRef>,
-    /// The time "5 min ago" and lease ends count from: moved on by each snapshot, and by
-    /// `poll` once a minute while one shows.
-    pub now: SystemTime,
-}
-
-/// The dialog up over the window, if any. There's one at a time ([`Ui::open`]).
-#[allow(clippy::large_enum_variant)] // one, held in `State`
-pub enum Modal {
-    None,
-    Confirm(Confirm),
-    /// "Add connection".
-    Connect(connect_form::ConnectForm),
-    /// Typing the credentials for a connection whose stored ones didn't work.
-    SignIn(sign_in::SignIn),
-    /// "Type text", in the window of the console it types into.
-    TypeText(console::TypeText),
-    Hardware(hardware::HardwareForm),
-    /// "Insert ISO".
-    Media(media::IsoPicker),
-    NewVm(new_vm::NewVmForm),
-    Boot(boot::BootForm),
-    /// Editing, adding or removing a network adapter.
-    Nic(network::NicForm),
-    TakeSnapshot(snapshots::TakeForm),
-    /// Reverting to or deleting a snapshot, waiting for the user to confirm it.
-    SnapshotConfirm(snapshots::SnapConfirm),
-    /// A recording's custom video size.
-    VideoSize(console::CustomSize),
-    /// Renaming a vApp, its lease lengths or its owner.
-    Vapp(vapp::Form),
-}
-
-/// The open menu and what it was opened for. A machine's menus show only while that machine
-/// is selected, so one opened on a machine never acts on another.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Popup {
-    None,
-    /// The inspector's "More" menu of a machine, or of a vApp.
-    PowerMore(ObjectRef),
-    /// The menu beside Power on.
-    Start(ObjectRef),
-    /// A snapshot's ⋯ menu.
-    Snapshot(ObjectRef),
-    /// A toolbar menu of the console there.
-    ConsoleMenu(console::Place, console::ToolMenu),
-}
-
-impl Ui {
-    /// Opens `m` unless a dialog is up already, and says whether it did. Only another window can
-    /// ask while one is up (a window's controls are behind its own dialog), so the window
-    /// showing that dialog comes to the front instead.
-    pub fn open(&mut self, m: Modal) -> bool {
-        let w = &self.console_windows;
-        match &self.modal {
-            Modal::None => {
-                self.modal = m;
-                return true;
-            }
-            Modal::TypeText(t) if let console::Place::Slot(i) = t.place => {
-                console_window::focus(w, i)
-            }
-            _ => w.app.iter().for_each(AppHandle::focus),
-        }
-        false
-    }
-}
-
-impl Popup {
-    /// Opens `p`, or closes it if it's the one open.
-    pub fn toggle(&mut self, p: Popup) {
-        *self = if *self == p { Popup::None } else { p };
-    }
-}
-
-/// Whether the app is on its way out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Exit {
-    Running,
-    /// Asking whether to quit while this many uploads and new VMs run, over any open dialog.
-    Asking(usize),
-}
-
-/// Something destructive waiting for the user to confirm it.
-pub enum Confirm {
-    Power {
-        target: power::Target,
-        op: PowerOp,
-    },
-    /// Delete a machine and its disks, and `vapp`, the vApp that goes with its last machine.
-    Delete {
-        target: power::Target,
-        vapp: Option<String>,
-    },
-    /// Forget a connection: log out, and drop it from the file and the keychain.
-    Remove {
-        conn: ConnectionId,
-        name: String,
-    },
-    /// Quit while uploads or new VMs are on their way ([`Exit::Asking`]).
-    Quit {
-        running: usize,
-    },
-    /// Put the VMware Tools installer in the VM's CD/DVD drive, taking the place of `replaces`.
-    InstallTools {
-        vm: ObjectRef,
-        /// The machine as it was when the dialog opened.
-        seen: baud_engine::Seen,
-        name: String,
-        replaces: Option<String>,
-    },
-    /// Ask the server to stop a task of the user's; `what` is "Clone on web".
-    CancelTask {
-        task: baud_core::TaskRef,
-        what: String,
-    },
-    /// A change to a whole vApp that loses work or can't be undone, as `about` says.
-    Group {
-        group: ObjectRef,
-        change: baud_core::GroupChange,
-        title: String,
-        about: String,
-    },
-}
-
-impl Default for Ui {
-    fn default() -> Self {
-        Self {
-            table: TableState::new(),
-            sidebar: PaneState::new(232.0).range(180.0, 420.0),
-            narrow: false,
-            wide_open: true,
-            inspector: PaneState::new(300.0).range(260.0, 460.0),
-            filter: Filter::All,
-            favorites: Default::default(),
-            rows: Vec::new(),
-            row_at: std::collections::HashMap::new(),
-            closed: Default::default(),
-            notices_seen: 0,
-            counts: std::collections::HashMap::new(),
-            modal: Modal::None,
-            seq: Default::default(),
-            popup: Popup::None,
-            console: None,
-            console_stats: true,
-            console_fit: true,
-            console_windows: Default::default(),
-            type_delay_ms: baud_console::TYPE_INTERVAL.as_millis() as u32,
-            capture: Default::default(),
-            iso_uploads: Default::default(),
-            record: Default::default(),
-            sections: std::collections::HashMap::new(),
-            exit: Exit::Running,
-            console_when_on: std::collections::HashMap::new(),
-            guest: guest::GuestUi::default(),
-            usage: Default::default(),
-            leases: Default::default(),
-            notes: None,
-            activity_collapsed: true,
-            activity_open: None,
-            now: SystemTime::now(),
-        }
-    }
 }
 
 /// The table's row id for a machine: unique across connections.
@@ -344,6 +121,7 @@ impl State {
         let inventory_changed = !Arc::ptr_eq(&self.app.inventory, &app.inventory);
         favorites::on_snapshot(self, &app);
         agents::on_snapshot(self, &app);
+        attention::on_snapshot(self, &app);
         self.app = app;
         self.ui.now = SystemTime::now();
         if inventory_changed {
@@ -398,12 +176,23 @@ impl State {
         what: &'static str,
         work: impl FnOnce() -> Result<(), String> + Send + 'static,
     ) {
+        self.off_thread_or(what, work, |_| {});
+    }
+
+    /// Like [`Self::off_thread`], and a failure also runs `undo` on the UI thread.
+    pub fn off_thread_or(
+        &self,
+        what: &'static str,
+        work: impl FnOnce() -> Result<(), String> + Send + 'static,
+        undo: impl FnOnce(&mut State) + Send + 'static,
+    ) {
         let post = self.post.clone();
         let run = move || {
             let Err(e) = work() else { return };
             let why = format!("{what}\n{e}");
             match post {
                 Some(post) => post(Box::new(move |s: &mut State| {
+                    undo(s);
                     s.dispatch(Command::Notify(baud_engine::NoticeKind::Error, why))
                 })),
                 None => tracing::warn!("{what} ({e})"),
@@ -446,11 +235,11 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
 
 /// [`poll`] at `now`, with the wall clock at `wall`.
 fn poll_at(s: &mut State, now: Instant, wall: SystemTime, tx: &mut Tx) -> bool {
+    attention::on_poll(s, tx);
     if !view::dialog_open(s) {
         s.ui.notices_seen = s.app.notices.last().map_or(0, |n| n.id);
     }
-    // Even while the window is hidden: pop-out windows show the stats too.
-    let changed = console::poll(s, tx)
+    let changed = console::poll(s.ui.console.as_mut(), s.ui.console_stats, tx)
         | console::poll_clipboard(s, tx)
         | console::record::poll(s, tx)
         | guest::poll(s, now, tx)
@@ -461,14 +250,13 @@ fn poll_at(s: &mut State, now: Instant, wall: SystemTime, tx: &mut Tx) -> bool {
         usage::stop(s);
         return changed;
     }
-    let reads = [sync_reads(s, now), vapp::reads(s, now)];
+    let reads = [
+        sync_reads(s, now),
+        vapp::reads(s, now),
+        activity::sync(s, now),
+    ];
     let due = reads.into_iter().flatten().min();
     wake(tx, Wake::Reads, due.map(|due| due - now));
-    wake(
-        tx,
-        Wake::Activity,
-        activity::sync(s, now).map(|due| due - now),
-    );
     changed | lease::poll(s, wall, tx) | tick(s, wall, tx)
 }
 
@@ -478,7 +266,6 @@ fn poll_at(s: &mut State, now: Instant, wall: SystemTime, tx: &mut Tx) -> bool {
 #[derive(Clone, Copy)]
 enum Wake {
     Reads,
-    Activity,
     Lease,
     Minute,
     Stats,
@@ -487,6 +274,8 @@ enum Wake {
 }
 
 /// Arms `wake` to fire `after` from now, in place of where it was, or with `None` disarms it.
+/// Rune's `frame-profile` waker log names the line that called this, not this one.
+#[track_caller]
 fn wake(tx: &mut Tx, wake: Wake, after: Option<Duration>) {
     let key = rune::WakeKey::new(wake as u64);
     match after {
@@ -520,7 +309,7 @@ fn sync_reads(s: &State, now: Instant) -> Option<Instant> {
     // missing or aged, showing the old ones meanwhile. A failure waits for the user's Retry.
     let permissions = app.vm(vm).and_then(|v| v.permissions.as_ref());
     if permissions.is_none_or(|c| c.ok().is_some()) {
-        let fresh = permissions.map(|c| c.at + baud_engine::PERMISSIONS_FRESH);
+        let fresh = permissions.map(|c| c.at + PERMISSIONS_FRESH);
         keep(Facet::Permissions, fresh);
     }
     let platform = app.platform(vm.conn)?;
@@ -543,7 +332,7 @@ fn sync_reads(s: &State, now: Instant) -> Option<Instant> {
     if open(Section::Details) {
         if platform.guest.is_some() {
             let g = app.guest(vm).filter(|g| g.power == power);
-            keep(Facet::Guest, g.map(|g| g.at + guest::STATUS_STALE));
+            keep(Facet::Guest, g.map(|g| g.at + GUEST_STATUS_STALE));
         }
         if offered(Action::EditBoot) && boot::stale(app, r) {
             read(Facet::Boot);
@@ -555,36 +344,33 @@ fn sync_reads(s: &State, now: Instant) -> Option<Instant> {
         read(Facet::Leases);
     }
     if open(Section::Snapshots) && platform.snapshots.is_some() && !r.vm.is_template {
-        let at = app
-            .snapshots(vm)
-            .map(|c| c.at + baud_engine::SNAPSHOTS_FRESH);
+        let at = app.snapshots(vm).map(|c| c.at + SNAPSHOTS_FRESH);
         keep(Facet::Snapshots, at);
     }
     if open(Section::Network) && platform.networking {
         let c = app.network(vm).filter(|c| c.power == power);
-        keep(Facet::Network, c.map(|c| c.at + network::STALE));
+        keep(Facet::Network, c.map(|c| c.at + NETWORK_STALE));
     }
     if open(Section::About) {
-        keep(Facet::About, app.about(vm).map(|c| c.at + about::STALE));
+        keep(Facet::About, app.about(vm).map(|c| c.at + ABOUT_STALE));
     }
     let history = app.history(vm);
     if open(Section::History) && !history.is_some_and(|h| h.unsupported) {
         let at = history.and_then(|h| h.read_at);
-        keep(Facet::History, at.map(|at| at + history::STALE));
+        keep(Facet::History, at.map(|at| at + HISTORY_STALE));
     }
     next
 }
 
 /// Moves the clock relative times count from on, once a minute while one shows.
 fn tick(s: &mut State, wall: SystemTime, tx: &mut Tx) -> bool {
-    const MINUTE: Duration = Duration::from_secs(60);
     let shows = shows_times(s);
     // A clock set back a minute or more counts too, or the labels would count from the future.
-    let ticked = shows && (s.ui.now + MINUTE <= wall || wall + MINUTE <= s.ui.now);
+    let ticked = shows && (s.ui.now + MINUTE_TICK <= wall || wall + MINUTE_TICK <= s.ui.now);
     if ticked {
         s.ui.now = wall;
     }
-    let left = (s.ui.now + MINUTE).duration_since(wall);
+    let left = (s.ui.now + MINUTE_TICK).duration_since(wall);
     wake(tx, Wake::Minute, shows.then(|| left.unwrap_or_default()));
     ticked
 }
@@ -623,6 +409,7 @@ fn app(
         )
     });
     let on_change = app.handle();
+    let windows = app.handle();
     // rune-kit's SplitView draws a 48 point title band; with the toolbar inside the framed
     // pane (8 points down) the traffic lights centre on it at y = 8 + 17.
     app.chrome(Chrome {
@@ -660,7 +447,11 @@ fn app(
         s
     })
     // The guest thumbnail stops refreshing while the window is in the background.
-    .on_focus(guest::on_focus)
+    .on_focus(|s: &mut State, focused, tx: &mut Tx| {
+        guest::on_focus(s, focused, tx);
+        attention::on_focus(s, attention::MAIN, focused, tx);
+    })
+    .on_window(attention::on_window(windows))
     // In the app menu on macOS; Windows has no menu bar here and Linux no native menu.
     .menu_item(agents::menu_item())
     .menu_item(logging::open_folder_item())
@@ -669,13 +460,6 @@ fn app(
     .on_quit(on_quit)
     .on_quit_cleanup(QUIT_CLEANUP, quit_cleanup)
 }
-
-/// How long a quit waits for [`sign_out`] before Rune ends the process anyway: the sum of its
-/// own bounds. Recordings get 3 s ([`console::record::QUIT_WAIT`]); cancelled uploads and new
-/// VMs get 60 s to remove what they made, then each logout 5 s, in the engine's
-/// `shutdown` (which also lets sign-ins finish for 5 s meanwhile, and the runtime 1 s). A hung
-/// server or keychain can't hold the quit longer.
-const QUIT_CLEANUP: Duration = Duration::from_secs(75);
 
 /// A logout or shutdown signs out here, before the OS ends the session: Rune skips
 /// [`quit_cleanup`] then, and a process that is still waiting is cut off. Every other quit
@@ -705,7 +489,7 @@ fn sign_out(s: &mut State) -> impl FnOnce() + Send + use<> {
     let recordings = console::record::stop_all(s);
     let engine = s.engine.take();
     move || {
-        ffmpeg::wait(recordings, console::record::QUIT_WAIT);
+        ffmpeg::wait(recordings, RECORDING_QUIT_WAIT);
         if let Some(engine) = engine {
             engine.shutdown();
         }

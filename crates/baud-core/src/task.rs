@@ -9,6 +9,7 @@ use futures::stream::{self, BoxStream};
 use crate::error::{AuthError, Error, Result};
 use crate::ids::{ConnectionId, ObjectRef};
 use crate::page::{Page, PageRequest};
+use crate::tuning::TASK_FAILURE_BUDGET;
 use crate::vm::{PowerState, VmSummary};
 
 /// A server-side task: a VCD task id, a VIM task MoRef, a Proxmox UPID.
@@ -54,7 +55,8 @@ pub struct RemoteError {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskInfo {
     pub r#ref: TaskRef,
-    /// Provider label: "Power on", "qmstart", "PowerOnVM_Task".
+    /// What the task does, in plain words for its title ("Power on", "Create snapshot"); never
+    /// the server's code for it.
     pub operation: String,
     pub target: Option<ObjectRef>,
     /// The target's display name, so a task list can say what it acted on.
@@ -86,6 +88,60 @@ impl TaskInfo {
         let elapsed = self.finished_at?.duration_since(self.started_at?).ok()?;
         (elapsed.as_secs() > 0).then(|| crate::span_label(elapsed))
     }
+}
+
+/// Turns an operation code that no label table knows into plain words, so a title never shows
+/// the code. `prefixes` holds the object names a camel-case code may start with, which are
+/// dropped. Returns "Task" when nothing is left. For example:
+///
+/// - `vappUpgradeHwVersion`, with `vapp` in `prefixes`, becomes "Upgrade hw version".
+/// - `ReconfigVM_Task` becomes "Reconfig VM".
+/// - `VirtualMachine.upgradeVirtualHardware` becomes "Upgrade virtual hardware".
+pub fn spell_out(code: &str, prefixes: &[&str]) -> String {
+    let code = code.rsplit('.').next().unwrap_or_default();
+    let code = code.strip_suffix("_Task").unwrap_or(code);
+    let code = (prefixes.iter())
+        .find_map(|p| {
+            code.strip_prefix(p)
+                .filter(|r| r.starts_with(|c: char| c.is_ascii_uppercase()))
+        })
+        .unwrap_or(code)
+        .replace("VApp", "Vapp");
+    // A capital starts a word, except inside a run of capitals (`VM`), whose last capital
+    // starts the next word when lowercase follows (`VMDisks` → `VM`, `Disks`).
+    let mut words: Vec<String> = Vec::new();
+    let mut chars = code.chars().peekable();
+    let mut after_capital = false;
+    while let Some(ch) = chars.next() {
+        let capital = ch.is_ascii_uppercase();
+        let starts =
+            capital && (!after_capital || chars.peek().is_some_and(char::is_ascii_lowercase));
+        match words.last_mut() {
+            Some(w) if !starts => w.push(ch),
+            _ => words.push(ch.to_string()),
+        }
+        after_capital = capital;
+    }
+    let words: Vec<String> = (words.into_iter().enumerate())
+        .map(|(i, w)| match w.to_ascii_lowercase().as_str() {
+            "vm" => "VM".into(),
+            "vapp" => "vApp".into(),
+            "cd" => "CD".into(),
+            // A run of capitals is an acronym: `NMI`.
+            _ if w.len() > 1 && w.bytes().all(|b| b.is_ascii_uppercase()) => w,
+            lower if i == 0 => {
+                let mut c = lower.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().chain(c).collect())
+                    .unwrap_or_default()
+            }
+            lower => lower.to_owned(),
+        })
+        .collect();
+    if words.is_empty() {
+        return "Task".into();
+    }
+    words.join(" ")
 }
 
 /// Every mutation returns one, even when the platform answered synchronously (then
@@ -152,12 +208,9 @@ pub enum ChangeHint {
     Summary(Box<VmSummary>),
 }
 
-/// How long a task's status may keep failing with retryable errors before a watch gives up.
-const FAILURE_BUDGET: Duration = Duration::from_secs(120);
-
 /// Reads a task with `get` every `every` until it's terminal, yielding each reading: what
 /// [`Tasks::watch`] returns. Retryable errors (a 502, a dropped connection) are retried until
-/// they have lasted `FAILURE_BUDGET`; that error, or any other, is the last item. There is
+/// they have lasted `TASK_FAILURE_BUDGET`; that error, or any other, is the last item. There is
 /// no overall time limit.
 pub fn poll_until_done<'a, F, Fut>(get: F, every: Duration) -> BoxStream<'a, Result<TaskInfo>>
 where
@@ -179,7 +232,7 @@ where
                         && failing_since
                             .get_or_insert_with(tokio::time::Instant::now)
                             .elapsed()
-                            < FAILURE_BUDGET => {}
+                            < TASK_FAILURE_BUDGET => {}
                 Err(e) => return Some((Err(e), None)),
             }
         }
@@ -187,9 +240,18 @@ where
     .boxed()
 }
 
+tokio::task_local! {
+    /// Whether the change feeds the app follows may poll: in the app, true while a baud window
+    /// shows or an agent is connected. A [`polling_feed`] run within it waits for true before
+    /// each poll. Outside it (tests, tools), feeds don't wait.
+    pub static SHOWN: tokio::sync::watch::Receiver<bool>;
+}
+
 /// A change feed made by polling: `poll` runs at once, then `every` after each run, and
-/// reports changes since the last successful poll. A failed sign-in ends it with
-/// [`Change::SessionLost`]. If `closed` reports our own logout, it ends silently.
+/// reports changes since the last successful poll. The first poll doesn't wait for [`SHOWN`].
+/// While it is false, later polls wait until it turns true. Once it turns true again, the next
+/// poll runs at once. A failed sign-in ends it with [`Change::SessionLost`]. If `closed` reports
+/// our own logout, it ends silently.
 pub fn polling_feed<S, F>(
     every: Duration,
     state: S,
@@ -209,10 +271,26 @@ where
                     return Some((change, Some((state, closed, poll, delay, pending))));
                 }
                 if !delay.is_zero() {
-                    tokio::time::sleep(delay).await;
-                    if closed(&state) {
-                        break;
+                    let mut shown = SHOWN.try_with(Clone::clone).ok();
+                    // A window showing or hiding ends the wait early. A hide and a show that
+                    // come together count as one change.
+                    let flip = async {
+                        let Some(shown) = &mut shown else {
+                            return std::future::pending().await;
+                        };
+                        shown.borrow_and_update();
+                        shown.changed().await
+                    };
+                    tokio::select! {
+                        () = tokio::time::sleep(delay) => {}
+                        Ok(()) = flip => {}
                     }
+                    if let Some(shown) = &mut shown {
+                        let _ = shown.wait_for(|shown| *shown).await;
+                    }
+                }
+                if closed(&state) {
+                    break;
                 }
                 delay = every;
                 match poll(&mut state).await {
@@ -240,6 +318,31 @@ mod tests {
     use super::*;
 
     const SECOND: Duration = Duration::from_secs(1);
+
+    /// The codes servers send for operations no label covers read as words: Cloud Director's
+    /// object-first camel case, vSphere's method names and its dotted description ids.
+    #[test]
+    fn operation_codes_are_spelled_out() {
+        let (vcd, none): (&[&str], &[&str]) = (&["vapp", "vdc", "vm"], &[]);
+        for (code, prefixes, words) in [
+            ("vappEnterMaintenanceMode", vcd, "Enter maintenance mode"),
+            ("vdcRecomposeVapp", vcd, "Recompose vApp"),
+            ("vappInsertCdFloppyVm", vcd, "Insert CD floppy VM"),
+            ("vmotion", vcd, "Vmotion"),
+            ("ReconfigVM_Task", none, "Reconfig VM"),
+            ("ConsolidateVMDisks_Task", none, "Consolidate VM disks"),
+            ("CloneVApp_Task", none, "Clone vApp"),
+            ("SendNMI", none, "Send NMI"),
+            (
+                "VirtualMachine.upgradeVirtualHardware",
+                none,
+                "Upgrade virtual hardware",
+            ),
+            ("", none, "Task"),
+        ] {
+            assert_eq!(spell_out(code, prefixes), words, "{code}");
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn logout_discards_remaining_changes_from_a_poll() {
@@ -289,5 +392,103 @@ mod tests {
             }));
             assert_eq!(feed, want);
         }
+    }
+
+    /// The first poll takes its baseline at once, even while no window shows.
+    #[tokio::test(start_paused = true)]
+    async fn a_polling_feed_takes_its_baseline_while_no_window_shows() {
+        let (_shown, gate) = tokio::sync::watch::channel(false);
+        let (polled, mut polls) = tokio::sync::mpsc::unbounded_channel();
+        let feed = polling_feed(
+            SECOND,
+            (),
+            |_| false,
+            move |_| {
+                polled.send(tokio::time::Instant::now()).unwrap();
+                futures::FutureExt::boxed(std::future::ready(Ok(Vec::new())))
+            },
+        );
+        tokio::spawn(SHOWN.scope(gate, feed.for_each(|_| async {})));
+        let start = tokio::time::Instant::now();
+        tokio::time::sleep(SECOND * 60).await;
+        assert_eq!(polls.try_recv(), Ok(start));
+        assert!(
+            polls.try_recv().is_err(),
+            "a later poll while no window shows"
+        );
+    }
+
+    /// A window that hides and shows again within one interval brings the next poll forward.
+    #[tokio::test(start_paused = true)]
+    async fn a_polling_feed_polls_as_a_window_shows_again() {
+        let (shown, gate) = tokio::sync::watch::channel(true);
+        let (polled, mut polls) = tokio::sync::mpsc::unbounded_channel();
+        let feed = polling_feed(
+            SECOND * 10,
+            (),
+            |_| false,
+            move |_| {
+                polled.send(tokio::time::Instant::now()).unwrap();
+                futures::FutureExt::boxed(std::future::ready(Ok(Vec::new())))
+            },
+        );
+        tokio::spawn(SHOWN.scope(gate, feed.for_each(|_| async {})));
+        let start = tokio::time::Instant::now();
+        assert_eq!(polls.recv().await, Some(start));
+        shown.send_replace(false);
+        tokio::time::sleep(SECOND).await;
+        shown.send_replace(true);
+        assert_eq!(polls.recv().await, Some(start + SECOND));
+        assert_eq!(polls.recv().await, Some(start + SECOND * 11));
+    }
+
+    /// A hide and a show that come before the feed sees either still bring the next poll forward.
+    #[tokio::test(start_paused = true)]
+    async fn a_polling_feed_polls_after_a_quick_hide_and_show() {
+        let (shown, gate) = tokio::sync::watch::channel(true);
+        let (polled, mut polls) = tokio::sync::mpsc::unbounded_channel();
+        let feed = polling_feed(
+            SECOND * 10,
+            (),
+            |_| false,
+            move |_| {
+                polled.send(tokio::time::Instant::now()).unwrap();
+                futures::FutureExt::boxed(std::future::ready(Ok(Vec::new())))
+            },
+        );
+        tokio::spawn(SHOWN.scope(gate, feed.for_each(|_| async {})));
+        let start = tokio::time::Instant::now();
+        assert_eq!(polls.recv().await, Some(start));
+        tokio::time::sleep(SECOND).await;
+        shown.send_replace(false);
+        shown.send_replace(true);
+        assert_eq!(polls.recv().await, Some(start + SECOND));
+    }
+
+    /// While no window shows, the feed doesn't poll; as one shows, it polls at once, then at its
+    /// pace again.
+    #[tokio::test(start_paused = true)]
+    async fn a_polling_feed_waits_while_no_window_shows() {
+        let (shown, gate) = tokio::sync::watch::channel(true);
+        let (polled, mut polls) = tokio::sync::mpsc::unbounded_channel();
+        let feed = polling_feed(
+            SECOND,
+            (),
+            |_| false,
+            move |_| {
+                polled.send(tokio::time::Instant::now()).unwrap();
+                futures::FutureExt::boxed(std::future::ready(Ok(Vec::new())))
+            },
+        );
+        tokio::spawn(SHOWN.scope(gate, feed.for_each(|_| async {})));
+        let start = tokio::time::Instant::now();
+        assert_eq!(polls.recv().await, Some(start));
+        shown.send_replace(false);
+        tokio::time::sleep(SECOND * 60).await;
+        assert!(polls.try_recv().is_err(), "a poll while no window shows");
+        shown.send_replace(true);
+        let back = tokio::time::Instant::now();
+        assert_eq!(polls.recv().await, Some(back));
+        assert_eq!(polls.recv().await, Some(back + SECOND));
     }
 }

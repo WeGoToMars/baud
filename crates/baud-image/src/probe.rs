@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use baud_core::tuning::IO_CHUNK;
 use baud_core::{
     Compression, ImageClass, ImageKind, LocalImage, Phase, Progress, Result, VmdkVariant,
 };
@@ -336,10 +337,10 @@ pub fn unpack(image: &LocalImage, dir: &Path, progress: &Progress) -> Result<Loc
         .map_err(|e| crate::io(&image.path, e))?
         .len();
     let mut gz = flate2::read::MultiGzDecoder::new(Counting {
-        inner: std::io::BufReader::with_capacity(1 << 20, file),
+        inner: std::io::BufReader::with_capacity(IO_CHUNK, file),
         read: 0,
     });
-    let mut chunk = vec![0u8; 1 << 20];
+    let mut chunk = vec![0u8; IO_CHUNK];
     let bad = |e: std::io::Error| {
         crate::local(format!(
             "{}: its gzip data can't be read ({e}).",

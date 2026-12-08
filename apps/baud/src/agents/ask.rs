@@ -1,5 +1,5 @@
-//! An ask as the owner sees it: what the call would do, to which machine, why it asks
-//! and who asks, with the answers. Text an agent gave (its client's name, or a vApp's name it
+//! An ask as the owner sees it: what the call would do, to which machine, a rule that made it
+//! ask and who asks, with the answers. Text an agent gave (its client's name, or a vApp's name it
 //! set) is plain text, cut at 80 characters, and no line of the card breaks. "This VM" and 30
 //! minutes need a machine a rule can name: a Proxmox machine whose identity couldn't be read
 //! gets neither. On a console, 30 minutes is the primary answer: under Allow once, every look
@@ -69,7 +69,7 @@ fn title(ask: &Ask) -> String {
 }
 
 /// The fixed fields: the machine and its connection and owner, what a console grant means,
-/// someone else's machine, and why it asks.
+/// someone else's machine, and the rule that made it ask.
 fn facts(s: &State, ask: &Ask, k: &Kit) -> Vec<El> {
     let app = &*s.app;
     let conn = app.connection(ask.conn).map_or("", |c| c.name.as_str());
@@ -98,7 +98,7 @@ fn facts(s: &State, ask: &Ask, k: &Kit) -> Vec<El> {
             false => "It's someone else's machine.".into(),
         });
     }
-    lines.push(ask.why.clone());
+    lines.extend(ask.why.clone());
     // A line break an agent's text brought into a sentence would add lines of its own.
     let line = |l: String| {
         let l = l.replace(char::is_control, " ");

@@ -8,13 +8,10 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use baud_core::{ConnectionId, ObjectKind, ObjectRef, PlatformKind, PowerOp};
 use baud_engine::{AppState, Cached};
-
-/// How long "30 minutes" console access lasts.
-pub const CONSOLE_GRANT: Duration = Duration::from_secs(30 * 60);
 
 /// What an action risks, which is what a mode goes by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

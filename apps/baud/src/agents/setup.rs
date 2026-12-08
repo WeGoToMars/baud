@@ -2,8 +2,8 @@
 //! clients seen since launch.
 
 use std::borrow::Cow;
-use std::time::Duration;
 
+use baud_core::tuning::TOKEN_ON_CLIPBOARD;
 use rune::{El, ScrollSpec, TextEdit, Transition, Tx, col, el, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, Callout, IconButton, IconButtonMetrics, Kit, SegmentedControl, Switch,
@@ -11,9 +11,6 @@ use rune_kit::{
 };
 
 use crate::State;
-
-/// How long a copied token stays on the clipboard.
-const ON_CLIPBOARD: Duration = Duration::from_secs(120);
 
 /// How long the copy button shows its check, in seconds.
 const COPIED: f64 = 1.5;
@@ -188,8 +185,7 @@ fn clients(s: &State, k: &Kit) -> Vec<El> {
     let mut seen: Vec<(String, String)> = Vec::new();
     for c in s.mcp.calls.list().iter().rev() {
         if !seen.iter().any(|(name, _)| *name == c.client) {
-            let last = c.action.clone().unwrap_or_else(|| c.tool.clone());
-            seen.push((c.client.clone(), last));
+            seen.push((c.client.clone(), c.action.clone()));
         }
     }
     let line = |(name, last): (String, String)| text(format!("{name}  {last}")).font(k.ty.small);
@@ -289,7 +285,10 @@ fn token(s: &State) -> Option<String> {
 /// when there's no token to put in it.
 fn copy_snippet(s: &mut State, tx: &mut Tx, which: Snippet) -> bool {
     let Some(token) = token(s) else { return false };
-    tx.copy_secret(snippet(which, s.mcp.settings.port, &token), ON_CLIPBOARD);
+    tx.copy_secret(
+        snippet(which, s.mcp.settings.port, &token),
+        TOKEN_ON_CLIPBOARD,
+    );
     true
 }
 

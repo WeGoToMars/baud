@@ -13,7 +13,7 @@ use crate::{Engine, How, Seen, Shared, change, says};
 
 /// What [`Engine::set_notes`] fails with when the notes on the server are no longer the ones
 /// the editor started from. By then the About facet has been read again and shows theirs.
-pub const NOTES_CHANGED: &str = "the notes were changed since you started editing";
+pub const NOTES_CHANGED: &str = "The notes changed since you started editing.";
 
 impl Engine {
     /// Replaces `vm`'s notes with `notes` if they're still `was` on the server, and hands the

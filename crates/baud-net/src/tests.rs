@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::time::Duration;
 
 use baud_core::AuthError;
 
@@ -74,6 +75,51 @@ async fn a_cut_body_is_a_network_error_and_a_bad_one_is_not() {
         "{cut:?}"
     );
     assert!(matches!(read("/bad").await, Err(Error::Protocol(_))));
+}
+
+/// A name lookup that finds nothing, without asking a real DNS server.
+struct NoSuchName;
+
+impl reqwest::dns::Resolve for NoSuchName {
+    fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async { Err(std::io::Error::other("no such host").into()) })
+    }
+}
+
+/// A request that never gets an answer says what happened in plain words, not reqwest's
+/// "error sending request": refused, dropped, out of time, or no such name.
+#[tokio::test]
+async fn a_failed_request_says_what_happened() {
+    use tokio::net::TcpListener;
+
+    let listen = || async { TcpListener::bind("127.0.0.1:0").await.unwrap() };
+    let url = |l: &TcpListener| format!("http://{}/", l.local_addr().unwrap());
+    let http = http_client(&Trust::WebPki).unwrap();
+    let http = http.timeout(Duration::from_secs(1));
+    let http = http.dns_resolver(Arc::new(NoSuchName)).build().unwrap();
+    let shown = |to: String| {
+        let http = http.clone();
+        async move { error(http.get(to).send().await.unwrap_err()).user_message() }
+    };
+
+    let unknown = "http://baud-test.invalid/".to_owned();
+    assert_eq!(shown(unknown).await, "The server's name couldn't be found.");
+
+    let closed = url(&listen().await);
+    assert_eq!(shown(closed).await, "The server refused the connection.");
+
+    let dropping = listen().await;
+    let dropped = url(&dropping);
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = dropping.accept().await {
+            drop(socket);
+        }
+    });
+    assert_eq!(shown(dropped).await, "The connection was dropped.");
+
+    // Connected (the OS accepts for it), but nothing ever answers.
+    let silent = listen().await;
+    assert_eq!(shown(url(&silent)).await, "The connection timed out.");
 }
 
 /// A certificate the OS doesn't trust is reported as one, and like every transport

@@ -83,31 +83,20 @@ impl Op {
     /// Refuses this change, saying why, while `v` shows one it can't run beside.
     pub(crate) fn clash(self, v: &VmView) -> Result<(), String> {
         if v.busy(Op::Delete) {
-            return Err("this VM is being deleted".into());
+            return Err("This VM is being deleted.".into());
         }
         if v.busy(Op::Group) {
-            return Err("a change to its vApp is running".into());
+            return Err("A change to its vApp is still running.".into());
         }
         let clash: &[Op] = match self {
             Op::Power | Op::Boot => &[Op::Power, Op::Boot],
             Op::Delete | Op::Group => &OPS_ALL,
             _ => std::slice::from_ref(&self),
         };
-        if !clash.iter().any(|op| v.busy(*op)) {
-            return Ok(());
+        if clash.iter().any(|op| v.busy(*op)) {
+            return Err("Another change to this VM is still running.".into());
         }
-        Err(match self {
-            Op::Power | Op::Boot => "a power or boot operation on this VM is already running",
-            Op::Renew => "a lease renewal of this VM is already running",
-            Op::Reconfigure => "a change to this VM is already running",
-            Op::Media => "a change to this VM's media is already running",
-            Op::Network => "a change to this VM's network is already running",
-            Op::Snapshot => "a snapshot change on this VM is already running",
-            Op::Delete => "wait for the change on its way to finish",
-            Op::Notes => "the notes of this VM are already being saved",
-            Op::Group => "wait for the change to one of its VMs to finish",
-        }
-        .into())
+        Ok(())
     }
 }
 

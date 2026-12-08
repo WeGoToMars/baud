@@ -271,88 +271,6 @@ fn call_tool(
     serde_json::from_str(text(&got)).unwrap()
 }
 
-/// Setup starts the server on the port typed there, and what it copies sets up real MCP
-/// clients. A client's calls show in Calls and among Setup's clients. The server moves with
-/// the port and stops when switched off, and each change is kept for the next launch.
-#[test]
-fn an_agent_connects_with_what_setup_copies() {
-    let [first, second] = free_ports();
-    let mut lab = Lab::new(WAIT, "");
-    let clipboard = rune::clipboard::memory();
-    let tokio = tokio::runtime::Runtime::new().unwrap();
-    lab.open_agents(2);
-    lab.in_agents(|w| {
-        type_in(w, "setup-port", &first.to_string());
-        w.key(KeyEvent::from(Press::Enter));
-        w.click("setup-server");
-    });
-    let listening = |port: u16| format!("On at 127.0.0.1:{port}");
-    lab.wait_in_agents("the server", |w| shows(w, &listening(first)));
-    lab.wait_saved("on, and its port", |m| m.enabled && m.port == first);
-
-    let setup = lab.copy(&clipboard, "copy/Json");
-    let listed = call_tool(&mut lab, &tokio, &setup, "connection_list", json!({}));
-    assert_eq!(listed["connections"][0]["name"], "Demo lab");
-    lab.wait_in_agents("the client", |w| {
-        shows(w, "Workflow agent  connection_list")
-    });
-
-    // Each client's setup names the same server and token.
-    let url = format!("http://127.0.0.1:{first}/mcp");
-    let token = lab.copy(&clipboard, "copy/Token");
-    let bearer = format!("Bearer {token}");
-    assert!(setup.contains(&bearer), "{setup}");
-    let claude = lab.copy(&clipboard, "copy/ClaudeCode");
-    assert_eq!(
-        claude,
-        format!("claude mcp add --transport http baud {url} --header \"Authorization: {bearer}\"")
-    );
-    let codex: toml_edit::DocumentMut = lab.copy(&clipboard, "copy/Codex").parse().unwrap();
-    let codex = &codex["mcp_servers"]["baud"];
-    assert_eq!(codex["url"].as_str(), Some(url.as_str()));
-    assert_eq!(
-        codex["http_headers"]["Authorization"].as_str(),
-        Some(bearer.as_str())
-    );
-    let approval = codex["default_tools_approval_mode"].as_str();
-    assert_eq!(approval, Some("approve"), "baud asks the owner");
-
-    lab.in_agents(|w| w.click("agents-tab/segment0"));
-    lab.wait_in_agents("the call", |w| {
-        shows(w, "Done · Workflow agent · Always runs")
-    });
-    lab.in_agents(|w| {
-        w.click("agents-tab/segment2");
-        type_in(w, "setup-port", &second.to_string());
-        w.key(KeyEvent::from(Press::Enter));
-    });
-    lab.wait_in_agents("the server moved", |w| shows(w, &listening(second)));
-    lab.wait_saved("the new port", |m| m.port == second);
-    assert!(refused(first));
-    let setup = lab.copy(&clipboard, "copy/Json");
-    let got = call_tool(
-        &mut lab,
-        &tokio,
-        &setup,
-        "vm_get",
-        json!({"vm": "agentbox"}),
-    );
-    assert_eq!(got.get("errors"), None, "{got}");
-    lab.in_agents(|w| w.click("agents-tab/segment0"));
-    lab.wait_in_agents("both calls, each a read", |w| {
-        let reads = w
-            .elements()
-            .into_iter()
-            .filter(|e| e.text.as_deref() == Some("Done · Workflow agent · Always runs"));
-        shows(w, "vm_get") && reads.count() == 2
-    });
-
-    lab.in_agents(|w| w.click("agents-server"));
-    lab.wait_in_agents("the server off", |w| shows(w, "Agent server off"));
-    lab.wait_saved("off", |m| !m.enabled);
-    assert!(refused(second));
-}
-
 /// Switching the server off, or resetting its token, withdraws what agents asked (even an ask
 /// no call waits on any more) and stops their running calls. The token is made once, kept in
 /// the keychain, and replaced there by a reset.
@@ -437,10 +355,8 @@ fn the_owner_denies_with_a_reason_then_allows_on_the_connection() {
         dialog.contains("Test agent asks to power on · pfsense-edge"),
         "{dialog}"
     );
-    assert!(shows(
-        &lab.rt,
-        "Asks because the mode everywhere is Ask every time."
-    ));
+    // It asks as the mode says, which Permissions shows: the dialog gives no reason.
+    assert!(!dialog.contains("Ask every time"), "{dialog}");
     lab.rt
         .wait_for("the sidebar to count the waiting ask", |ui| {
             shows(ui, "1 waiting")
@@ -497,10 +413,6 @@ fn full_access_still_asks_before_someone_elses_machine() {
     let one_line = |ui: &Runtime<State>| shows_part(ui, "by instructor It's yours.");
     lab.rt.wait_for("its owner", one_line);
     assert!(shows(&lab.rt, "It's someone else's machine."));
-    assert!(shows(
-        &lab.rt,
-        "Asks because Demo lab's mode is Full access."
-    ));
     lab.rt.click("ask-deny-open");
     lab.rt.click("ask-deny");
     assert_eq!(failed(&lab.result(agent)), "The owner denied this.");
@@ -606,9 +518,9 @@ fn an_ask_waits_its_turn_moves_to_agents_and_ends_with_stop_or_cancel() {
 }
 
 /// An ask outlives the call's wait: the agent gets `waiting_for_owner`, which isn't an error,
-/// and its repeat picks up the answer. Neither then waits in Calls, which shows the call with
-/// its typed text masked, but the keys and modifiers pressed, how it was permitted, and the
-/// screenshot it returned, which a click shows at full size.
+/// and its repeat picks up the answer. Neither then waits in Calls, which shows how the call
+/// was permitted and the screenshot it returned, which a click shows at full size; its Details,
+/// closed at first, show its typed text masked, but the keys and modifiers pressed.
 #[test]
 fn an_ask_waits_for_the_agents_repeat() {
     let mut lab = Lab::new(Duration::from_millis(300), "");
@@ -636,8 +548,12 @@ fn an_ask_waits_for_the_agents_repeat() {
     ran(&lab.result(call(&lab)));
 
     lab.open_agents(0);
-    lab.in_agents(|w| click_text(w, "See and use the console · agentbox"));
+    lab.in_agents(|w| click_text(w, "Use the console · agentbox"));
     lab.wait_in_agents("its details", |w| shows(w, "Your answer"));
+    lab.in_agents(|w| {
+        assert!(!shows_part(w, "\"Return\""), "Details start closed");
+        w.click("call-more/trigger");
+    });
     lab.in_agents(|w| {
         assert!(shows_part(w, "•••• (7 characters)"));
         assert!(!shows_part(w, "hunter2") && !shows_part(w, "Waiting for"));
@@ -711,7 +627,7 @@ fn an_approval_doesnt_reach_a_machine_made_again() {
     });
     lab.rt.click("ask-approve");
     let refused = lab.result(agent);
-    assert!(failed(&refused).contains("found again"), "{refused:?}");
+    assert!(failed(&refused).contains("was replaced"), "{refused:?}");
 
     // Made again between two looks, so its row stays: the window, showing it, reads its
     // permissions again once its summary changes, and they carry another identity.
@@ -736,11 +652,11 @@ fn an_approval_doesnt_reach_a_machine_made_again() {
     });
     lab.rt.click("ask-approve");
     let refused = lab.result(agent);
-    assert!(failed(&refused).contains("found again"), "{refused:?}");
+    assert!(failed(&refused).contains("was replaced"), "{refused:?}");
 
     lab.open_agents(0);
     lab.in_agents(|w| {
-        click_text(w, "See and use the console · pfsense-edge");
+        click_text(w, "Look at the screen · pfsense-edge");
         w.click("call-allow-trigger");
     });
     lab.in_agents(|w| w.click("call-allow/Machine"));

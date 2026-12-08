@@ -44,8 +44,10 @@ pub struct Window {
     pub selected: Option<u64>,
     /// Its screenshots, decoded to draw.
     shots: calls::Shots,
-    /// Calls' search: a machine, client, tool or status.
+    /// Calls' search: what a call did, its machine, client or status.
     pub search: TextEdit,
+    /// Whether Calls' Details, a call's parameters and result, are open.
+    pub details: bool,
     /// The ask whose Deny is being written, and its reason.
     pub deny: Option<(String, TextEdit)>,
     /// The ask whose Allow ▾ menu is open.
@@ -113,9 +115,16 @@ pub fn menu_item() -> MenuItem<State> {
 pub fn spec() -> SharedWindowSpec<State> {
     SharedWindowSpec::new(KEY, "Agents", (860.0, 600.0), view)
         .min_size((620.0, 420.0))
-        .on_focus(|s: &mut State, focused, _| s.mcp.window.focused = focused)
-        .poll(|s: &mut State, now, tx| calls::poll(s, now, tx) | setup::poll(s, now, tx))
+        .on_focus(|s: &mut State, focused, tx: &mut Tx| {
+            s.mcp.window.focused = focused;
+            crate::attention::on_focus(s, KEY, focused, tx);
+        })
+        .poll(|s: &mut State, now, tx| {
+            crate::attention::on_poll(s, tx);
+            calls::poll(s, now, tx) | setup::poll(s, now, tx)
+        })
         .on_close(|s: &mut State, _| {
+            crate::attention::on_close(s, KEY);
             let w = &mut s.mcp.window;
             w.handle = None;
             w.focused = false;

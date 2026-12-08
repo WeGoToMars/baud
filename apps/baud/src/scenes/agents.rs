@@ -3,13 +3,14 @@
 
 use std::time::{Duration, Instant};
 
+use baud_core::tuning::CONSOLE_GRANT;
 use baud_core::{ObjectKind, ObjectRef, PowerOp};
 use rune::{PointerPress, TextEdit};
 
 use super::{fill, select};
 use crate::State;
 use crate::agents::{Shown, Tab};
-use crate::mcp::policy::{CONSOLE_GRANT, Call, Key, Machine, Mode, Scope, Target, Value};
+use crate::mcp::policy::{Call, Key, Machine, Mode, Scope, Target, Value};
 
 /// `agent-ask`: an agent asks to hard power off agentbox, in a dialog over the main window.
 pub fn fill_agent_ask(s: &mut State) {
@@ -227,11 +228,7 @@ fn agent_calls(s: &mut State) {
             "Codex",
             "console_screenshot",
             json!({"vm": "pfsense-edge"}),
-            Some((
-                "See and use the console · pfsense-edge",
-                "vm-pfsense",
-                console,
-            )),
+            Some(("Look at the screen · pfsense-edge", "vm-pfsense", console)),
             "Ask every time (everywhere)",
             Status::Waiting,
             None,
@@ -242,7 +239,7 @@ fn agent_calls(s: &mut State) {
             json!({"vm": "agentbox", "screen": "1280x800", "actions": [
                 {"action": "type", "text": "sudo apt upgrade -y\n"}
             ]}),
-            Some(("See and use the console · agentbox", "vm-agentbox", console)),
+            Some(("Use the console · agentbox", "vm-agentbox", console)),
             "agentbox rule",
             Status::Running,
             None,

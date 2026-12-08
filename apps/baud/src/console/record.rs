@@ -35,9 +35,6 @@ static RECORD: Icon = Icon {
     body: r#"<circle cx="8" cy="8" r="4.5" fill="currentColor"/>"#,
 };
 
-/// How long quitting waits for recordings to finish their files.
-pub const QUIT_WAIT: Duration = Duration::from_secs(3);
-
 /// The video sizes the menu offers between Native and Custom.
 const PRESETS: [(&str, (u32, u32)); 4] = [
     ("720p", (1280, 720)),
@@ -50,6 +47,9 @@ const PRESETS: [(&str, (u32, u32)); 4] = [
 #[derive(Default)]
 pub struct RecordUi {
     pub ffmpeg: Probe,
+    /// Set at launch. The first console to open looks for ffmpeg, so ffmpeg never runs in a
+    /// session that opens no console.
+    pub look_on_open: bool,
     /// The latest look for ffmpeg: an older one's answer is dropped.
     looking: Attempt,
     /// The main pane's "● REC" time as last shown, in whole seconds.
@@ -67,9 +67,16 @@ pub enum Probe {
     Found(Ffmpeg),
 }
 
-/// Looks for ffmpeg off the UI thread: the one the user chose, else on PATH and in the usual
-/// folders. At launch, and after "Choose ffmpeg…".
+/// At launch: the first console to open looks for ffmpeg
+/// ([`crate::console::look_for_ffmpeg_once`]), so ffmpeg never runs in a session that opens no
+/// console.
 pub fn look_for_ffmpeg(s: &mut State) {
+    s.ui.record.look_on_open = true;
+}
+
+/// Looks for ffmpeg off the UI thread: the one the user chose, else on PATH and in the usual
+/// folders. When the first console opens, and after "Choose ffmpeg…".
+pub fn find_ffmpeg(s: &mut State) {
     let attempt = s.ui.seq.next();
     s.ui.record.looking = attempt;
     s.ui.record.ffmpeg = Probe::Looking;
@@ -195,7 +202,7 @@ fn choose_ffmpeg(s: &State, tx: &mut Tx, place: Place) {
                 save_setting(s, "ffmpeg", p);
             }
             s.ui.capture.settings.ffmpeg = Some(path);
-            look_for_ffmpeg(s);
+            find_ffmpeg(s);
         }
         Ok(None) => {}
         Err(e) => tell(s, &vm, Note::failed("Couldn't open the file picker", e.0)),

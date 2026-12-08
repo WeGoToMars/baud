@@ -86,7 +86,8 @@ pub enum Error {
     TaskFailed { task: TaskRef, message: String },
     #[error("Cancelled")]
     Cancelled,
-    /// Unparseable response or console decode error.
+    /// A server's reply that can't be read: not what its API documents. `Display` and `Debug`
+    /// keep the detail for the log; [`Error::user_message`] shows one fixed line instead.
     #[error("{}", sentence(.0))]
     Protocol(String),
 }
@@ -110,7 +111,8 @@ impl Error {
         Self::Local(format!("{error} ({})", path.display()))
     }
 
-    /// Appends a note, including its leading punctuation, to the error's message.
+    /// Appends a note, including its leading punctuation, to the error's message, in place of
+    /// the message's own closing full stop.
     pub fn with_note(mut self, note: &str) -> Self {
         let message = match &mut self {
             Self::TaskFailed { message, .. }
@@ -118,15 +120,16 @@ impl Error {
             | Self::InvalidState { message, .. }
             | Self::Server { message, .. }
             | Self::Local(message)
-            | Self::Network(message)
-            | Self::Protocol(message) => message,
+            | Self::Network(message) => message,
             _ => {
+                let message = self.user_message();
                 return Self::InvalidState {
-                    message: format!("{self}{note}"),
+                    message: format!("{}{note}", message.trim_end_matches('.')),
                     ctx: ErrorCtx::new("clean up"),
                 };
             }
         };
+        message.truncate(message.trim_end_matches('.').len());
         message.push_str(note);
         self
     }
@@ -152,11 +155,46 @@ impl Error {
         }
     }
 
-    /// Safe to show: no secrets, plus the request id when there is one.
+    /// Safe to show: no secrets, plus the request id when there is one. A reply that can't be
+    /// read shows one fixed line, and its detail goes to the log.
     pub fn user_message(&self) -> String {
+        if let Self::Protocol(detail) = self {
+            tracing::warn!(detail, "unexpected server reply");
+            return "The server sent an unexpected reply.".into();
+        }
         match self.ctx().and_then(|c| c.request_id.as_deref()) {
             Some(id) => format!("{self} (request {id})"),
             None => self.to_string(),
+        }
+    }
+
+    /// Work that panicked: a bug, whose details the log has.
+    pub fn internal() -> Self {
+        Self::InvalidState {
+            message: "Something went wrong. The log has the details.".into(),
+            ctx: ErrorCtx::new("internal"),
+        }
+    }
+
+    /// What a server's failure status says when the server sends no words of its own.
+    pub fn status_reason(status: u16) -> &'static str {
+        match status {
+            502..=504 => "The server isn't answering right now. Try again in a moment.",
+            500..=599 => "The server ran into a problem.",
+            _ => "The server refused the request.",
+        }
+    }
+
+    /// A failure of the first request at sign-in. A reply baud can't read, or a 404, means the
+    /// address points at something other than `platform`, such as a web page. `platform` is the
+    /// name people know it by, such as "Proxmox VE".
+    pub fn at_sign_in(self, platform: &str) -> Self {
+        match self {
+            Self::Protocol(_) | Self::NotFound { .. } => Self::Invalid {
+                message: format!("This address doesn't answer as {platform}. Check the address."),
+                ctx: ErrorCtx::new("connect"),
+            },
+            e => e,
         }
     }
 }
@@ -164,6 +202,20 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::Error;
+
+    /// A reply that can't be read shows one line, whatever the API's words; `Display`, which
+    /// the log gets, keeps them. A note on what was left behind still shows after it.
+    #[test]
+    fn an_unreadable_reply_shows_one_line() {
+        let e = Error::Protocol("VmSpecSection has no numCpus".into());
+        assert_eq!(e.to_string(), "VmSpecSection has no numCpus");
+        assert_eq!(e.user_message(), "The server sent an unexpected reply.");
+        let noted = e.with_note(". Couldn't clean up VM 104.");
+        assert_eq!(
+            noted.user_message(),
+            "The server sent an unexpected reply. Couldn't clean up VM 104."
+        );
+    }
 
     /// A reason from a server or a library starts its line with a capital, but a name keeps
     /// its own spelling.
