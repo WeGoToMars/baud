@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use baud_core::{
     Change, ConnectionId, Error, HardwareChange, ImageKind, IsoImage, LocalImage, NewVm,
-    ObjectKind, ObjectRef, Progress, Provider, Provisioning, SnapshotSpec, Trust, VmSource,
-    VmdkVariant, conformance,
+    ObjectKind, ObjectRef, Progress, PropertyValues, Provider, Provisioning, SnapshotSpec, Trust,
+    VmSource, VmdkVariant, conformance,
 };
 use baud_net::testing::{CERT_SHA256, Req, Resp, Server, Sessions, tls_server};
 use futures::StreamExt;
@@ -428,6 +428,139 @@ async fn a_failed_staging_template_delete_keeps_the_new_vm() {
     assert!(
         notes[0].starts_with("Couldn't clean up the template uploaded for new"),
         "{notes:?}"
+    );
+}
+
+/// An appliance at a size, with a property set: its descriptor goes up at that size, without
+/// the disk file only another size uses, and the value goes into the new VM's product sections
+/// before it first starts.
+#[tokio::test]
+async fn an_appliance_goes_up_at_its_size_with_its_values_set_before_it_starts() {
+    const VDC: &str = "aaaaaaaa-0000-4000-8000-000000000009";
+    const CATALOG: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const VM: &str = "/api/vApp/vm-bbbbbbbb-0000-4000-8000-000000000001";
+    const SECTIONS: &str = r#"<ProductSectionList xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1"><ovf:ProductSection><ovf:Property ovf:key="workers" ovf:type="uint16" ovf:value="4"/></ovf:ProductSection></ProductSectionList>"#;
+    let (log, puts) = (Log::default(), Arc::new(Mutex::new(Vec::new())));
+    let put = puts.clone();
+    let server = log.serve(move |req, base| {
+        let at = |p: &str| base.join(p).unwrap().to_string();
+        let ok = |v| reply(200, v);
+        let task = |id: &str| json!({"href": at(&format!("api/task/{id}")), "status": "success"});
+        let p = req.path.as_str();
+        if req.method == "PUT" {
+            put.lock().unwrap().push((p.to_owned(), req.body.clone()));
+        }
+        match (req.method.as_str(), p) {
+            ("POST", "/cloudapi/1.0.0/sessions") => session(1),
+            ("GET", _) if p == format!("/api/vdc/{VDC}") => ok(json!({
+                "name": "VDC", "href": at(&format!("api/vdc/{VDC}")),
+                "link": [{"rel": "add",
+                          "href": at(&format!("api/vdc/{VDC}/action/instantiateVAppTemplate"))}],
+                "capabilities": {"supportedHardwareVersions": {"supportedHardwareVersion":
+                    [{"name": "vmx-21", "isDefault": true}]}},
+            })),
+            ("GET", _) if p == format!("/api/catalog/{CATALOG}") => ok(json!({
+                "name": "Cat", "href": at(&format!("api/catalog/{CATALOG}")),
+                "link": [{"rel": "add", "href": at(&format!("api/catalog/{CATALOG}/action/upload"))}],
+            })),
+            ("POST", _) if p.ends_with("/action/upload") => {
+                ok(json!({"entity": {"href": at("api/vAppTemplate/vappTemplate-t")}}))
+            }
+            ("GET", "/api/vAppTemplate/vappTemplate-t") => ok(json!({
+                "name": "staging", "tasks": {"task": []},
+                "files": {"file": [
+                    {"name": "descriptor.ovf", "size": -1,
+                     "link": [{"rel": "upload:default", "href": at("transfer/x/descriptor.ovf")}]},
+                    {"name": "disk1.vmdk", "size": 512,
+                     "link": [{"rel": "upload:default", "href": at("transfer/x/disk1.vmdk")}]},
+                    {"name": "data.vmdk", "size": 512,
+                     "link": [{"rel": "upload:default", "href": at("transfer/x/data.vmdk")}]}]},
+                "children": {"vm": [{"href": at("api/vAppTemplate/vm-tv"), "name": "tv"}]},
+            })),
+            ("PUT", _) if p.starts_with("/transfer/") => ok(json!({})),
+            ("POST", _) if p.ends_with("/action/instantiateVAppTemplate") => reply(
+                201,
+                json!({"href": at("api/vApp/vapp-a"), "tasks": {"task": [task("inst")]}}),
+            ),
+            ("GET", "/api/vApp/vapp-a") => ok(json!({
+                "href": at("api/vApp/vapp-a"), "tasks": {"task": []},
+                "children": {"vm": [{"href": at(&VM[1..]), "name": "new"}]},
+            })),
+            ("GET", VM) => ok(json!({
+                "name": "new", "status": 8,
+                "section": [{"_type": "VmSpecSectionType", "numCpus": 2, "numCoresPerSocket": 1,
+                             "memoryResourceMb": {"configured": 512}}],
+            })),
+            ("GET", _) if p == format!("{VM}/productSections/") => Resp::new(200, SECTIONS),
+            ("PUT", _) if p == format!("{VM}/productSections/") => reply(202, task("props")),
+            ("POST", _) if p == format!("{VM}/power/action/powerOn") => reply(202, task("on")),
+            ("DELETE", _) => reply(202, task("del")),
+            _ => reply(404, json!({})),
+        }
+    });
+    let p = provider(server.url.clone()).await;
+    let conn = p.info().conn;
+    let dir = baud_image::scratch_dir("baud-vcd-test-").unwrap();
+    let ovf = dir.path().join("appliance.ovf");
+    // Its large size's data disk with a file of its own.
+    let fixture = include_str!("../../baud-image/tests/fixtures/appliance.ovf")
+        .replace(
+            r#"ovf:diskId="data""#,
+            r#"ovf:diskId="data" ovf:fileRef="file2""#,
+        )
+        .replace(
+            "<References>",
+            r#"<References><File ovf:href="data.vmdk" ovf:id="file2"/>"#,
+        );
+    std::fs::write(&ovf, fixture).unwrap();
+    for disk in ["disk1.vmdk", "data.vmdk"] {
+        std::fs::write(dir.path().join(disk), [0u8; 512]).unwrap();
+    }
+    let catalog = format!("urn:vcloud:catalog:{CATALOG}");
+    let spec = NewVm {
+        name: "new".into(),
+        place: ObjectRef::new(conn, ObjectKind::Vdc, format!("urn:vcloud:vdc:{VDC}")),
+        storage: None,
+        network: None,
+        cpus: None,
+        memory_mib: None,
+        guest_os: None,
+        firmware: None,
+        nested_virtualization: false,
+        source: VmSource::Appliance {
+            image: baud_image::probe(&ovf).unwrap(),
+            store: Some(ObjectRef::new(conn, ObjectKind::Catalog, catalog)),
+            size: Some("tiny".into()),
+            properties: PropertyValues([("workers".into(), "8".into())].into()),
+        },
+        power_on: true,
+        group: None,
+    };
+    let made = p.create_vm(spec, Progress::ignore()).await;
+    made.map_err(|e| e.user_message()).unwrap();
+    let puts = puts.lock().unwrap().clone();
+    let body = |path: &str| (puts.iter()).find_map(|(p, b)| (p == path).then_some(b.as_str()));
+    let descriptor = body("/transfer/x/descriptor.ovf").expect("the descriptor went up");
+    // Resolved at the tiny size, not the default: no sizes left, its memory, no data disk.
+    let tiny = !descriptor.contains("DeploymentOptionSection")
+        && descriptor.contains("<rasd:VirtualQuantity>128<")
+        && !descriptor.contains("data.vmdk");
+    assert!(tiny, "{descriptor}");
+    assert!(body("/transfer/x/disk1.vmdk").is_some());
+    assert!(
+        body("/transfer/x/data.vmdk").is_none(),
+        "only the large size uses it"
+    );
+    let sections = body(&format!("{VM}/productSections/")).expect("the values went in");
+    assert!(
+        sections.contains(r#"<ovf:Value ovf:value="8"/>"#),
+        "{sections}"
+    );
+    let order = log.take();
+    let step = |s: &str| order.iter().position(|r| r.ends_with(s)).unwrap();
+    assert!(
+        step("/productSections/") < step("/power/action/powerOn"),
+        "{order:?}"
     );
 }
 

@@ -5,9 +5,9 @@ use std::time::SystemTime;
 use baud_core::tuning::SERVER_TASK_LIMIT;
 use baud_core::{
     Error, Firmware, HardwareChange, ImageClass, IsoImage, LocalImage, Media, NewVm, ObjectKind,
-    ObjectRef, Phase, Progress, Result, VmSource, clean_name,
+    ObjectRef, Phase, Progress, PropertyValues, Result, VmSource, clean_name,
 };
-use baud_image::ovf::edit::vmware_system_type;
+use baud_image::ovf::edit::{resolve_size, set_property_values, vmware_system_type};
 use baud_image::{Outgoing, Package, Staging};
 use serde_json::{Value, json};
 
@@ -23,6 +23,8 @@ const INSTANTIATE_TYPE: &str = "application/vnd.vmware.vcloud.instantiateVAppTem
 const DISK_FILE: &str = "disk1.vmdk";
 /// The guest id when none is given.
 pub(super) const OTHER_64: &str = "otherGuest64";
+const PRODUCT_SECTIONS_TYPE: &str = "application/vnd.vmware.vcloud.productSections+xml";
+const XML_ACCEPT: &str = "application/*+xml;version=39.1";
 
 impl VcdProvider {
     /// Makes a VM named `name` from the template's first VM, in a new vApp of that name or in
@@ -131,6 +133,31 @@ impl VcdProvider {
             self.wait(&task, Phase::Creating, progress).await?;
         }
         Ok(())
+    }
+
+    /// Gives the new VM the property values the user set, before it first starts: in its
+    /// product sections, which Cloud Director passes to the guest as its OVF environment.
+    async fn set_properties(
+        &self,
+        vm_href: &str,
+        values: &PropertyValues,
+        progress: &Progress,
+    ) -> Result<()> {
+        if values.0.is_empty() {
+            return Ok(());
+        }
+        progress.check()?;
+        let href = format!("{vm_href}/productSections/");
+        let (_, xml) = (self.client())
+            .get_bytes(&href, XML_ACCEPT, "get vm properties")
+            .await?;
+        let xml = String::from_utf8(xml)
+            .map_err(|_| Error::Protocol("the product sections aren't UTF-8".into()))?;
+        let body = set_property_values(&xml, &values.0)?;
+        let task: TaskJson = (self.client())
+            .put(&href, (PRODUCT_SECTIONS_TYPE, body), "set vm properties")
+            .await?;
+        self.wait(&task, Phase::Creating, progress).await
     }
 
     /// Powers the finished VM on. Once sent it isn't cancelled; a failure keeps the VM (it
@@ -283,13 +310,20 @@ impl VcdProvider {
         &self,
         spec: &NewVm,
         name: &str,
-        image: &LocalImage,
-        store: Option<&ObjectRef>,
         job: &mut Job<'_>,
     ) -> Result<String> {
+        let VmSource::Appliance {
+            image,
+            store,
+            size,
+            properties,
+        } = &spec.source
+        else {
+            unreachable!("called for appliances")
+        };
         let progress = job.progress;
         let at = self.placement(spec, "instantiateVAppTemplate").await?;
-        let catalog = self.catalog(store, "create vm").await?;
+        let catalog = self.catalog(store.as_ref(), "create vm").await?;
         if image.kind.class() != ImageClass::Appliance {
             return Err(Error::Invalid {
                 message: format!("{} isn't an OVF or OVA.", image.kind.label()),
@@ -299,12 +333,19 @@ impl VcdProvider {
         let staging = Staging::new()?;
         let mut package = staging.vmware_package(image, progress).await?;
         package.descriptor = vmware_system_type(&package.descriptor, &at.hardware)?;
+        // Cloud Director deploys only the default size, so the uploaded descriptor is already pruned.
+        if let Some(size) = (image.appliance.as_ref()).and_then(|a| a.size(size.as_deref())) {
+            let (descriptor, unused) = resolve_size(&package.descriptor, &size.id)?;
+            package.descriptor = descriptor;
+            package.files.retain(|f| !unused.contains(&f.name));
+        }
         let template = self
             .upload_template(&catalog, &Self::staging_name(name), &package, &staging, job)
             .await?;
         drop(staging);
         let vm_href = self.instantiate(&at, &template, name, job).await?;
         self.adjust(&vm_href, spec, progress).await?;
+        self.set_properties(&vm_href, properties, progress).await?;
         Ok(vm_href)
     }
 
@@ -326,10 +367,7 @@ impl VcdProvider {
                 self.create_from_disk(spec, &name, image, *grow_to_gib, store.as_ref(), job)
                     .await?
             }
-            VmSource::Appliance { image, store, .. } => {
-                self.create_from_appliance(spec, &name, image, store.as_ref(), job)
-                    .await?
-            }
+            VmSource::Appliance { .. } => self.create_from_appliance(spec, &name, job).await?,
         };
         let vm = self.vm_ref(&vm_href)?;
         // From here the VM stays, whatever happens.

@@ -13,6 +13,6 @@ Requires **VCD 10.6+** (API 39.1).
 | **CD/DVD** | Insert/eject catalog ISOs, upload ISOs to catalog |
 | **Boot** | View firmware, Secure Boot, boot delay, boot into setup |
 | **Networking** | View, add, edit, remove NICs |
-| **Provisioning** | Blank VM, ISO, disk image, OVF/OVA (new or existing vApp); delete VM (last VM deletes its vApp) |
+| **Provisioning** | Blank VM, ISO, disk image, OVF/OVA (new or existing vApp); delete VM (last VM deletes its vApp). VCD always makes an appliance at its default size, so baud rewrites the descriptor for the chosen size before upload. Properties are set with `PUT …/productSections` |
 | **vApps & leases** | Power (plus discard suspended state), rename, Markdown description, lease renewal/limits, change owner, group snapshot, delete |
 | **Monitoring & notes** | Usage, VMware Tools status/install, guest thumbnails, task history, Activity (with cancel), Markdown notes |

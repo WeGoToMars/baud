@@ -917,16 +917,51 @@ async fn created(p: &VcdProvider, vm: &ObjectRef) -> Result<baud_core::HardwareC
     Ok(hw)
 }
 
+/// The VM's property values as Cloud Director keeps them in its product sections, by
+/// `class.key.instance`; a password's only as whether it's set.
+async fn properties(p: &VcdProvider, vm: &ObjectRef) -> Result<Vec<(String, String)>> {
+    let href = crate::convert::object_href(&p.inner.client.base, vm);
+    let href = format!(
+        "{}/productSections/",
+        href.ok_or_else(|| fail("no VM href"))?
+    );
+    let accept = "application/*+xml;version=39.1";
+    let (_, xml) = p
+        .inner
+        .client
+        .get_bytes(&href, accept, "lab properties")
+        .await?;
+    let doc = baud_image::xml::parse(&String::from_utf8_lossy(&xml), 32).map_err(fail)?;
+    let mut out = Vec::new();
+    for section in doc.descendants().filter(|n| n.name == "ProductSection") {
+        let at = |a| section.attr(a);
+        for prop in section.children("Property") {
+            let key = prop.attr("key").unwrap_or_default();
+            let id = baud_core::property_id(at("class"), key, at("instance"));
+            let set = prop.child("Value").and_then(|v| v.attr("value"));
+            let value = set.or(prop.attr("value")).unwrap_or_default();
+            let value = match prop.attr("password") {
+                Some("true") => format!("(a password, set: {})", !value.is_empty()),
+                _ => value.to_owned(),
+            };
+            out.push((id, value));
+        }
+    }
+    println!("    properties {out:?}");
+    Ok(out)
+}
+
 /// `Provisioning` with throwaway objects named `baud-test-<timestamp>…`, the steps
 /// `BAUD_VCD_PROVISION` lists: `iso` (uploaded in 128 KiB ranges and listed), `cancel` (an
 /// upload cancelled after its first range leaves nothing), `blank` (EFI, with that ISO),
 /// `space` (a blank VM named `<prefix> with space`: the name New VM promises against what the
 /// site made), `disk` (a 64 MB raw disk grown to 1 GB), `disk-cancel`, `ova` (a stream-optimized
 /// VMDK, sent unconverted), `ova-qcow2` (a qcow2 disk, converted on the way), `stuck` (an
-/// upload that never got a byte, removed the way a failed call cleans up) and `add-vm` (a
+/// upload that never got a byte, removed the way a failed call cleans up), `add-vm` (a
 /// vApp of one blank VM that New VM offers to join, then a blank VM, with that ISO, one from a
 /// disk image and one from an OVA added to it; deleting them one by one leaves the vApp until
-/// its last VM).
+/// its last VM) and `appliance` (the test appliance at its large size with
+/// `lab::APPLIANCE_VALUES` and hardware virtualization exposed, read back).
 /// Creates print the notes they ended with. Nothing is powered on.
 /// `BAUD_VCD_PROVISION_NETWORK` names an org network for the VMs' adapters. At the end
 /// everything of this run that is the user's goes.
@@ -1183,6 +1218,34 @@ async fn provisioning() {
                                 (vapps, members().await?.len()),
                                 (usize::from(left > 0), left)
                             );
+                        }
+                    }
+                    "appliance" => {
+                        let source = VmSource::Appliance {
+                            image: baud_image::probe(&lab::appliance_ova(&work, false))?,
+                            store: None,
+                            size: Some("large".into()),
+                            properties: lab::appliance_values(),
+                        };
+                        let new = NewVm {
+                            cpus: None,
+                            memory_mib: None,
+                            nested_virtualization: true,
+                            ..spec(step, source)
+                        };
+                        let vm = make(prov, new, step).await?;
+                        let hw = created(p, &vm).await?;
+                        let disks: Vec<u64> = hw.disks.iter().map(|d| d.size_mib).collect();
+                        let got = (hw.cpus, hw.memory_mib, disks, hw.nested_virtualization);
+                        assert_eq!(got, (2, 512, vec![32, 64], Some(true)));
+                        let kept = properties(p, &vm).await?;
+                        for (id, want) in lab::APPLIANCE_VALUES {
+                            let got = kept.iter().find(|(k, _)| k == id).map(|(_, v)| v);
+                            let ok = match id {
+                                "root.password" => got.is_some_and(|v| v.ends_with("set: true)")),
+                                _ => got.is_some_and(|v| v == want),
+                            };
+                            assert!(ok, "{id} isn't as set");
                         }
                     }
                     other => return Err(fail(format!("unknown step {other}"))),

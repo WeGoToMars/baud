@@ -2,6 +2,8 @@
 //! descriptor `single_disk` writes.
 #![allow(clippy::single_range_in_vec_init)] // byte ranges of test patterns, not arrays
 
+use std::collections::BTreeMap;
+
 use baud_core::{ApplianceHardware, Compression, Firmware, PropertyKind};
 
 use super::*;
@@ -342,6 +344,98 @@ fn reads_sizes_with_their_hardware_and_properties() {
     );
     assert!(!p("build").configurable);
     assert_eq!(a.settable().count(), 5);
+}
+
+/// For a platform that takes only an OVF's default, a size is resolved in the descriptor: what
+/// other sizes have goes (a disk only they use too), and property values become that size's.
+#[test]
+fn resolves_a_size_in_the_descriptor() {
+    let (tiny, unused) = edit::resolve_size(APPLIANCE, "tiny").unwrap();
+    assert!(unused.is_empty(), "the data disk has no file");
+    for gone in [
+        "DeploymentOptionSection",
+        "configuration=",
+        "<Value",
+        "diskId=\"data\"",
+    ] {
+        assert!(!tiny.contains(gone), "{gone} is left");
+    }
+    let p = parse(&tiny).unwrap();
+    assert!(p.appliance.sizes.is_empty());
+    let hw = &p.appliance.vms[0].hardware[0];
+    assert_eq!((hw.cpus, hw.memory_mib), (Some(1), Some(128)));
+    assert_eq!(hw.disk_bytes, [32 << 20]);
+    assert_eq!(p.disks.len(), 1);
+    assert_eq!(p.files.len(), 1, "the system disk's file stays");
+
+    let large = parse(&edit::resolve_size(APPLIANCE, "large").unwrap().0).unwrap();
+    let hw = &large.appliance.vms[0].hardware[0];
+    assert_eq!((hw.cpus, hw.memory_mib), (Some(2), Some(512)));
+    assert_eq!(hw.disk_bytes, [32 << 20, 64 << 20]);
+    let workers = large
+        .appliance
+        .properties
+        .iter()
+        .find(|p| p.id == "workers")
+        .unwrap();
+    assert_eq!(workers.default, "4");
+
+    // A disk with a file of its own that only another size uses: the file goes too.
+    let filed = APPLIANCE
+        .replace(
+            r#"ovf:diskId="data""#,
+            r#"ovf:diskId="data" ovf:fileRef="file2""#,
+        )
+        .replace(
+            "<References>",
+            r#"<References><File ovf:href="data.vmdk" ovf:id="file2"/>"#,
+        );
+    let (tiny, unused) = edit::resolve_size(&filed, "tiny").unwrap();
+    assert_eq!(unused, ["data.vmdk"]);
+    assert_eq!(parse(&tiny).unwrap().files.len(), 1);
+    assert!(edit::resolve_size(&filed, "large").unwrap().1.is_empty());
+}
+
+/// A Cloud Director `ProductSectionList` (shaped after API 39.1's): the values go in each
+/// property's `Value`, replacing the one there, and nothing else changes.
+#[test]
+fn sets_property_values_in_a_product_section_list() {
+    let list = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ProductSectionList xmlns="http://www.vmware.com/vcloud/v1.5" xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1">
+    <ovf:ProductSection ovf:class="vami" ovf:instance="baud-appliance" ovf:required="false">
+        <ovf:Info>Network settings</ovf:Info>
+        <ovf:Property ovf:key="hostname" ovf:type="string" ovf:userConfigurable="true" ovf:value="appliance">
+            <ovf:Label>Host name</ovf:Label>
+            <ovf:Value ovf:value="appliance"/>
+        </ovf:Property>
+        <ovf:Property ovf:key="mode" ovf:type="string" ovf:userConfigurable="true" ovf:value="dhcp"/>
+    </ovf:ProductSection>
+    <ovf:ProductSection ovf:required="false">
+        <ovf:Info>Appliance settings</ovf:Info>
+        <ovf:Property ovf:key="root.password" ovf:password="true" ovf:type="string" ovf:userConfigurable="true" ovf:value=""/>
+        <ovf:Property ovf:key="hostname" ovf:type="string" ovf:value="other"/>
+    </ovf:ProductSection>
+</ProductSectionList>"#;
+    let values: BTreeMap<String, String> = [
+        ("vami.hostname.baud-appliance", "web-01"),
+        ("root.password", "s3cret&<\""),
+    ]
+    .iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    let out = edit::set_property_values(list, &values).unwrap();
+    let want = list
+        .replace(
+            r#"<ovf:Value ovf:value="appliance"/>
+        </ovf:Property>"#,
+            r#"
+        <ovf:Value ovf:value="web-01"/></ovf:Property>"#,
+        )
+        .replace(
+            r#"ovf:userConfigurable="true" ovf:value=""/>"#,
+            r#"ovf:userConfigurable="true" ovf:value=""><ovf:Value ovf:value="s3cret&amp;&lt;&quot;"/></ovf:Property>"#,
+        );
+    assert_eq!(out, want);
 }
 
 /// The OVF environment a guest reads: every property under its full key, escaped.
