@@ -389,6 +389,15 @@ async fn guest_type() {
             let c = read().await?;
             assert_eq!(c.guest_os.as_deref(), Some("vmkernel8Guest"));
             assert_eq!(c.nested_virtualization, Some(true));
+            // ESXi's installer finds a disk only on paravirtual SCSI ("5").
+            let made = p.inner.vm_entity(&vm, "get vm").await?;
+            let adapters: Vec<&Value> = (crate::provisioning::list(&made, "/section").iter())
+                .flat_map(|s| crate::provisioning::list(s, "/diskSection/diskSettings"))
+                .map(|d| &d["adapterType"])
+                .collect();
+            println!("    disk adapters: {adapters:?}");
+            let pvscsi = adapters.iter().all(|a| a["value"] == "5");
+            assert!(!adapters.is_empty() && pvscsi, "{adapters:?}");
             let listed = c.limits.guest_os.iter().any(|g| g.id == "vmkernel7Guest");
             assert!(listed, "the picker lacks ESXi 7");
 

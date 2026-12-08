@@ -170,10 +170,13 @@ fn family(os: &str) -> OsFamily {
     }
 }
 
-/// The new disk's controller: paravirtual SCSI for Linux; LSI Logic SAS where the installer may
-/// have no paravirtual driver (Windows, BSDs, anything else).
+/// The new disk's controller: paravirtual SCSI for Linux and ESXi 6.5 or later (ESXi 7.0
+/// dropped the LSI Logic drivers, so its installer would find no disk); LSI Logic SAS where the
+/// installer may have no paravirtual driver (Windows, BSDs, older ESXi, anything else).
 fn disk_adapter(os: &str) -> &'static str {
-    if family(os) == OsFamily::Linux {
+    let new_esxi = os.starts_with("vmkernel")
+        && !matches!(os, "vmkernelGuest" | "vmkernel5Guest" | "vmkernel6Guest");
+    if family(os) == OsFamily::Linux || new_esxi {
         "5"
     } else {
         "4"

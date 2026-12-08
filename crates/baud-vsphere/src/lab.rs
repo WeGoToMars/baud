@@ -484,6 +484,29 @@ async fn guest_type() {
                 "    the host lists {} types; ESXi: {esxi:?}",
                 c.limits.guest_os.len()
             );
+            let moref = crate::vm_moref(&vm)?;
+            // ESXi's installer finds a disk only on paravirtual SCSI.
+            let props = crate::vim::PropSpec {
+                kind: "VirtualMachine",
+                paths: &["config.hardware"],
+            };
+            let spec = crate::vim::filter_spec(&[props], &[crate::vim::ObjSpec::One(&moref)]);
+            let resp = p.inner.retrieve(&spec, None, "lab").await?;
+            let (objs, _) = crate::convert::retrieve_result(&resp);
+            let hardware = (objs.first().into_iter().flat_map(|o| &o.props))
+                .find_map(|(_, v)| *v)
+                .ok_or_else(|| fail("no hardware"))?;
+            let devices: Vec<_> = hardware.children("device").collect();
+            let controllers: Vec<_> = (devices.iter())
+                .filter(|d| d.xsi_type() == Some("VirtualDisk"))
+                .filter_map(|d| {
+                    let key = d.parse_of::<i32>("controllerKey");
+                    let c = devices.iter().find(|c| c.parse_of::<i32>("key") == key)?;
+                    c.xsi_type()
+                })
+                .collect();
+            println!("    disk controllers: {controllers:?}");
+            assert_eq!(controllers, ["ParaVirtualSCSIController"]);
             assert!(
                 esxi.iter().any(|g| g.starts_with("vmkernel7Guest ")),
                 "no ESXi 7"

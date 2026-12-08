@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::bodies::{Nic, SourcedVm, instantiate_xml};
+use super::bodies::{BlankVm, Nic, SourcedVm, compose_xml, instantiate_xml};
 
 fn golden(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -50,4 +50,28 @@ fn instantiation_puts_the_first_nic_on_the_network_and_the_rest_on_none() {
     };
     let none = instantiate_xml("t", &item, None);
     assert!(!none.contains("InstantiationParams"), "{none}");
+}
+
+/// ESXi 7.0 dropped the LSI Logic drivers, so its installer finds a disk only on paravirtual
+/// SCSI; ESXi 6.0 and older have no paravirtual driver and keep LSI Logic SAS.
+#[test]
+fn a_new_esxi_vm_gets_a_disk_its_installer_sees() {
+    let adapter = |os| {
+        let blank = BlankVm {
+            name: "esx",
+            os,
+            cpus: 2,
+            memory_mib: 8192,
+            disk_mib: 32768,
+            hardware: "vmx-21",
+            storage: None,
+        };
+        let xml = compose_xml(&blank, None);
+        let disk = xml.split_once("<DiskSettings>").unwrap().1;
+        let code = disk.split_once("<AdapterType>").unwrap().1;
+        code.split_once('<').unwrap().0.to_owned()
+    };
+    assert_eq!(adapter("vmkernel8Guest"), "5", "paravirtual SCSI");
+    assert_eq!(adapter("vmkernel7Guest"), "5");
+    assert_eq!(adapter("vmkernel6Guest"), "4", "LSI Logic SAS");
 }
