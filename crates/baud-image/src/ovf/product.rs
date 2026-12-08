@@ -1,12 +1,12 @@
-//! What an OVF lets the user choose: its sizes (`DeploymentOptionSection`) and its properties
-//! (`ProductSection`s).
+//! Parsing for OVF deployment sizes (`DeploymentOptionSection`) and configurable properties
+//! (`ProductSection`), plus OVF environment XML generation.
 
 use baud_core::{ApplianceProperty, ApplianceSize, PropertyKind, property_id};
 
-use crate::xml::{Node, parse_bool};
+use crate::xml::{Node, escape, parse_bool};
 
-/// The `Configuration`s of the envelope's `DeploymentOptionSection`, the default marked: the
-/// first `ovf:default` one, else the first.
+/// Parses `Configuration` entries from `DeploymentOptionSection`, marking the default (`ovf:default`
+/// or the first entry).
 pub(super) fn sizes(env: &Node) -> Vec<ApplianceSize> {
     let mut out: Vec<ApplianceSize> = (env.children("DeploymentOptionSection"))
         .flat_map(|s| s.children("Configuration"))
@@ -149,4 +149,29 @@ fn value_map(qualifiers: &str) -> Vec<String> {
     out.push(cur);
     out.retain(|v| !v.is_empty());
     out
+}
+
+/// Builds the `ovf-env.xml` document delivered to the guest (written to `guestinfo.ovfEnv` on
+/// standalone ESXi). `platform` is `(kind, version)`, e.g. `("VMware ESXi", "8.0.3")`.
+pub fn environment(platform: (&str, &str), values: &[(&str, &str)]) -> String {
+    let mut x = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<Environment xmlns="http://schemas.dmtf.org/ovf/environment/1" xmlns:oe="http://schemas.dmtf.org/ovf/environment/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" oe:id="">
+  <PlatformSection>
+"#,
+    );
+    x.push_str(&format!(
+        "    <Kind>{}</Kind>\n    <Version>{}</Version>\n    <Vendor>VMware, Inc.</Vendor>\n    <Locale>en</Locale>\n  </PlatformSection>\n  <PropertySection>\n",
+        escape(platform.0),
+        escape(platform.1)
+    ));
+    for (key, value) in values {
+        x.push_str(&format!(
+            "    <Property oe:key=\"{}\" oe:value=\"{}\"/>\n",
+            escape(*key),
+            escape(*value)
+        ));
+    }
+    x.push_str("  </PropertySection>\n</Environment>\n");
+    x
 }

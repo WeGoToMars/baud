@@ -343,3 +343,22 @@ fn reads_sizes_with_their_hardware_and_properties() {
     assert!(!p("build").configurable);
     assert_eq!(a.settable().count(), 5);
 }
+
+/// The OVF environment a guest reads: every property under its full key, escaped.
+#[test]
+fn writes_the_ovf_environment() {
+    let doc = environment(
+        ("VMware ESXi", "8.0.3"),
+        &[("vami.ip0.vm", "10.0.0.2"), ("note", "a&b\"<")],
+    );
+    let root = crate::xml::parse(&doc, OVF_DEPTH).unwrap();
+    let env = root.child("Environment").unwrap();
+    assert_eq!(
+        env.path(&["PlatformSection", "Kind"]).unwrap().text,
+        "VMware ESXi"
+    );
+    let props: Vec<(&str, &str)> = (env.child("PropertySection").unwrap().children.iter())
+        .map(|p| (p.attr("key").unwrap(), p.attr("value").unwrap()))
+        .collect();
+    assert_eq!(props, [("vami.ip0.vm", "10.0.0.2"), ("note", "a&b\"<")]);
+}

@@ -192,7 +192,13 @@ impl VsphereProvider {
         r: &Resolved<'_>,
         progress: &Progress,
     ) -> Result<MoRef> {
-        let VmSource::Appliance { image, .. } = &spec.source else {
+        let VmSource::Appliance {
+            image,
+            size,
+            properties,
+            ..
+        } = &spec.source
+        else {
             unreachable!("called for appliances")
         };
         if image.kind.class() != baud_core::ImageClass::Appliance {
@@ -204,6 +210,22 @@ impl VsphereProvider {
         progress.report(Phase::Preparing, 0, None);
         let staging = Staging::new()?;
         let pkg = staging.vmware_package(image, progress).await?;
+        let set: Vec<(&str, &str)> = (properties.0.iter())
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        // vCenter gives the guest its OVF environment at power-on; a standalone host doesn't,
+        // so it goes in as `ovftool --X:injectOvfEnv` puts it.
+        let about = &self.inner.sc.about;
+        let env = match image.appliance.as_ref() {
+            Some(a) if !about.is_vcenter() && !a.properties.is_empty() => {
+                let values = a.values_at(size.as_deref(), properties);
+                Some(baud_image::ovf::environment(
+                    ("VMware ESXi", &about.version),
+                    &values,
+                ))
+            }
+            _ => None,
+        };
         let overrides = Overrides {
             cpus: spec.cpus,
             memory_mib: spec.memory_mib,
@@ -211,6 +233,9 @@ impl VsphereProvider {
             firmware: spec.firmware,
             drop_nics: r.network.is_none(),
             nested: spec.nested_virtualization,
+            size: size.as_deref(),
+            properties: &set,
+            ovf_env: env.as_deref(),
         };
         import::run(&self.inner, name, &pkg, &placement(r), &overrides, progress).await
     }

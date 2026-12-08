@@ -19,6 +19,8 @@ use baud_core::{
 pub mod edit;
 mod product;
 
+pub use product::environment;
+
 /// The `ovf:format` of a stream-optimized VMDK, which VCD and vSphere require.
 pub const STREAM_OPTIMIZED_FORMAT: &str =
     "http://www.vmware.com/interfaces/specifications/vmdk.html#streamOptimized";

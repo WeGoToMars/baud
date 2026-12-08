@@ -164,6 +164,8 @@ pub async fn run(
         entity_name: name,
         host: place.host.as_ref(),
         networks: &networks,
+        deployment_option: overrides.size,
+        properties: overrides.properties,
     };
     let body = vim::create_import_spec(om, &pkg.descriptor, &place.pool, &place.datastore, &params);
     let mut is = import_spec(&inner.client.call(&body, "import").await?)?;
@@ -374,6 +376,42 @@ async fn host_fingerprint(inner: &Inner, vm: &MoRef) -> Option<String> {
 mod tests {
     use super::*;
     use crate::xml::response;
+
+    /// hostd takes OvfCreateImportSpecParams only in schema order: the size before the name,
+    /// the property values after the networks and before the disks' provisioning.
+    #[test]
+    fn asks_for_a_size_and_property_values_in_schema_order() {
+        let mo = |kind, value| MoRef::new(kind, value);
+        let networks = [("VM Network".to_owned(), mo("Network", "network-1"))];
+        let body = vim::create_import_spec(
+            &mo("OvfManager", "OvfManager"),
+            "<Envelope/>",
+            &mo("ResourcePool", "pool-1"),
+            &mo("Datastore", "ds-1"),
+            &vim::ImportParams {
+                entity_name: "web",
+                host: None,
+                networks: &networks,
+                deployment_option: Some("large"),
+                properties: &[("vami.hostname.web", "a&b"), ("workers", "8")],
+            },
+        );
+        let at = |part: &str| {
+            body.find(part)
+                .unwrap_or_else(|| panic!("{part} in {body}"))
+        };
+        let order = [
+            at("<deploymentOption>large</deploymentOption>"),
+            at("<entityName>web</entityName>"),
+            at("<networkMapping>"),
+            at(
+                "<propertyMapping><key>vami.hostname.web</key><value>a&amp;b</value></propertyMapping>",
+            ),
+            at("<propertyMapping><key>workers</key><value>8</value></propertyMapping>"),
+            at("<diskProvisioning>"),
+        ];
+        assert!(order.is_sorted(), "{body}");
+    }
 
     #[test]
     fn reads_the_import_spec_and_its_files() {

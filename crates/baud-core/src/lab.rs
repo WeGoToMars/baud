@@ -4,7 +4,7 @@
 
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
@@ -306,6 +306,59 @@ pub fn ova(dir: &Path, ova: &Path, members: &[&str]) {
         .args(["--format", "ustar", "-cf"])
         .arg(ova)
         .args(members));
+}
+
+/// The OVF disk format of a streamOptimized VMDK.
+const STREAM_OPTIMIZED: &str =
+    "http://www.vmware.com/interfaces/specifications/vmdk.html#streamOptimized";
+
+/// The values the lab sets on the test appliance ([`appliance_ova`]) at its large size. The
+/// password is a dummy, made up for these checks.
+pub const APPLIANCE_VALUES: [(&str, &str); 5] = [
+    ("vami.hostname.baud-appliance", "baud-lab"),
+    ("vami.mode.baud-appliance", "static"),
+    ("root.password", "baud-dummy-pass"),
+    ("ssh.enabled", "True"),
+    ("workers", "8"),
+];
+
+/// [`APPLIANCE_VALUES`] as a VM's appliance source takes them.
+pub fn appliance_values() -> crate::PropertyValues {
+    let set = APPLIANCE_VALUES
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()));
+    crate::PropertyValues(set.collect())
+}
+
+/// Builds `appliance.ova` in `dir` from `appliance.ovf` with a 32 MiB system disk.
+/// When `qcow2` is true, writes a qcow2 disk so baud exercises conversion (standalone ESXi 8.0.3
+/// rejects raw `qemu-img` streamOptimized VMDKs directly).
+pub fn appliance_ova(dir: &Path, qcow2: bool) -> PathBuf {
+    write_raw_disk(&dir.join("appliance.img"), 32 << 20, 2 << 20);
+    let (disk, to) = match qcow2 {
+        false => ("disk1.vmdk", "vmdk -o subformat=streamOptimized"),
+        true => ("disk1.qcow2", "qcow2"),
+    };
+    let mut convert = Command::new("qemu-img");
+    convert
+        .args(["convert", "-q", "-f", "raw", "-O"])
+        .args(to.split(' '));
+    sh(convert.arg(dir.join("appliance.img")).arg(dir.join(disk)));
+    let size = std::fs::metadata(dir.join(disk)).unwrap().len();
+    let mut ovf = include_str!("../../baud-image/tests/fixtures/appliance.ovf").replace(
+        "ovf:href=\"disk1.vmdk\"",
+        &format!("ovf:href=\"{disk}\" ovf:size=\"{size}\""),
+    );
+    if qcow2 {
+        let format = "ovf:fileRef=\"file1\" ovf:format=";
+        let stream = format!("{format}\"{}\"", STREAM_OPTIMIZED);
+        let qcow = format!("{format}\"http://www.gnome.org/~markmc/qcow-image-format.html\"");
+        ovf = ovf.replace(&stream, &qcow);
+    }
+    std::fs::write(dir.join("appliance.ovf"), ovf).unwrap();
+    let path = dir.join("appliance.ova");
+    ova(dir, &path, &["appliance.ovf", disk]);
+    path
 }
 
 /// Bytes that don't compress, so transfers take several chunks.
