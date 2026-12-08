@@ -6,6 +6,7 @@
 //! Create hands the job to the engine and closes the dialog: converting, uploading and
 //! creating can take a long time, so progress and Cancel live in the sidebar's Activity list.
 
+mod appliance;
 mod source;
 mod view;
 
@@ -15,8 +16,8 @@ use std::sync::Arc;
 
 use baud_core::tuning::{NEW_VM_CPUS, NEW_VM_DISK_GB, NEW_VM_MEMORY_MIB};
 use baud_core::{
-    ConnectionId, ImageClass, IsoImage, LocalImage, NewVm, NewVmOptions, ObjectRef, Place,
-    Provider, Upload, VmSource,
+    Appliance, ConnectionId, ImageClass, IsoImage, LocalImage, NewVm, NewVmOptions, ObjectRef,
+    Place, PropertyValues, Provider, Upload, VmSource,
 };
 use baud_engine::{ConnStatus, no_provisioning};
 use rune::TextEdit;
@@ -26,6 +27,7 @@ use rune_kit::{NumberFieldState, SelectState};
 use crate::dialog::{self, Apply, Load, form};
 use crate::{Modal, State};
 
+pub use appliance::ApplianceForm;
 pub(crate) use source::{Kinds, choose_file, file_field};
 pub use view::dialog;
 
@@ -62,6 +64,8 @@ pub struct NewVmForm {
     pub memory_gb: NumberFieldState,
     pub disk_gb: NumberFieldState,
     pub guest_os: Option<String>,
+    /// The appliance's size and property fields, once one is read.
+    pub appliance: ApplianceForm,
     pub network: Option<String>,
     /// `None` is the place's default.
     pub storage: Option<String>,
@@ -94,6 +98,7 @@ impl NewVmForm {
             memory_gb: NumberFieldState::new(Some(NEW_VM_MEMORY_MIB as f64 / 1024.0)),
             disk_gb: NumberFieldState::new(Some(NEW_VM_DISK_GB as f64)),
             guest_os: None,
+            appliance: ApplianceForm::default(),
             network: None,
             storage: None,
             nested: false,
@@ -130,6 +135,31 @@ impl NewVmForm {
         (self.source == Source::File)
             .then(|| self.image().map(|i| i.kind.class()))
             .flatten()
+    }
+
+    /// The appliance chosen, while the source is one.
+    fn appliance(&self) -> Option<&Appliance> {
+        let a = self.image()?.appliance.as_ref();
+        a.filter(|_| self.file_class() == Some(ImageClass::Appliance))
+    }
+
+    /// Whether the platform takes an appliance's size and properties.
+    fn takes_sizes(&self) -> bool {
+        self.options()
+            .is_some_and(|o| o.sizes_and_properties_refused.is_none())
+    }
+
+    /// The appliance's size, where the platform takes one.
+    fn appliance_size(&self) -> Option<String> {
+        self.appliance.size.clone().filter(|_| self.takes_sizes())
+    }
+
+    /// The appliance's properties as set, where the platform takes them.
+    fn property_values(&self) -> PropertyValues {
+        match self.appliance() {
+            Some(a) if self.takes_sizes() => self.appliance.values(a),
+            _ => PropertyValues::default(),
+        }
     }
 
     /// The stores the chosen source can use.
@@ -204,6 +234,13 @@ impl NewVmForm {
                 }
             },
         }
+        if let Some(a) = self.appliance() {
+            let size = self.appliance_size();
+            let problems = a.problems(size.as_deref(), &self.property_values());
+            if let Some(why) = problems.into_iter().next() {
+                return Some(why);
+            }
+        }
         let appliance = self.file_class() == Some(ImageClass::Appliance);
         if !appliance && (self.cpus.value().is_none() || self.memory_gb.value().is_none()) {
             return Some("Set CPUs and memory".into());
@@ -269,8 +306,8 @@ impl NewVmForm {
                     ImageClass::Appliance => VmSource::Appliance {
                         image,
                         store: self.store.clone(),
-                        size: None,
-                        properties: Default::default(),
+                        size: self.appliance_size(),
+                        properties: self.property_values(),
                     },
                 }
             }
@@ -335,23 +372,41 @@ impl NewVmForm {
                 .unwrap_or_else(|| stem(&image.file_name()));
             self.name = TextEdit::new(baud_core::clean_name(&name, 80));
         }
+        self.appliance = (image.appliance.as_ref())
+            .map(ApplianceForm::new)
+            .unwrap_or_default();
         match image.kind.class() {
-            ImageClass::Appliance => {
-                if let Some(hw) = image.appliance.as_ref().and_then(|a| a.hardware(None)) {
-                    if let Some(c) = hw.cpus {
-                        self.cpus.set_value(Some(f64::from(c)));
-                    }
-                    if let Some(m) = hw.memory_mib {
-                        self.memory_gb.set_value(Some(m as f64 / 1024.0));
-                    }
-                }
-            }
+            ImageClass::Appliance => self.fit_hardware(),
             ImageClass::Disk => self.disk_gb.set_value(Some(gib_ceil(
                 image.virtual_bytes.unwrap_or(image.file_bytes),
             ) as f64)),
             ImageClass::Optical => {}
         }
         self.fit_store();
+    }
+
+    /// Selects appliance size `id`, updating CPU, memory, and unmodified property defaults.
+    fn resize(&mut self, id: String) {
+        let Some(a) = self.image().and_then(|i| i.appliance.clone()) else {
+            return;
+        };
+        self.appliance.resize(&a, id);
+        self.fit_hardware();
+    }
+
+    /// Applies the selected appliance size's CPU and memory defaults.
+    fn fit_hardware(&mut self) {
+        let image = self.image().and_then(|i| i.appliance.as_ref());
+        let size = self.appliance.size.as_deref();
+        let Some(hw) = image.and_then(|a| a.hardware(size)).cloned() else {
+            return;
+        };
+        if let Some(c) = hw.cpus {
+            self.cpus.set_value(Some(f64::from(c)));
+        }
+        if let Some(m) = hw.memory_mib {
+            self.memory_gb.set_value(Some(m as f64 / 1024.0));
+        }
     }
 }
 

@@ -8,6 +8,7 @@ use rune_kit::{
     Skeleton, Switch, TextInput,
 };
 
+use super::appliance::{properties, size};
 use super::source::{catalog_iso, file};
 use super::{
     NewVmForm, Source, connections, create, edit, form_mut, load_isos, probe, switch_connection,
@@ -287,6 +288,7 @@ fn form(f: &NewVmForm, o: &NewVmOptions, k: &Kit, popups: &mut Vec<El>) -> El {
         Source::CatalogIso => out = out.child(catalog_iso(f, k, popups)),
         Source::File => out = out.child(file(f, k, popups)),
     }
+    out = out.children(size(f, k, popups));
 
     // Hardware.
     let appliance = f.file_class() == Some(ImageClass::Appliance);
@@ -438,5 +440,5 @@ fn form(f: &NewVmForm, o: &NewVmOptions, k: &Kit, popups: &mut Vec<El>) -> El {
             .help("Lets the guest run a hypervisor of its own, such as ESXi");
         switches = switches.child(nested);
     }
-    out.child(switches)
+    out.child(switches).children(properties(f, k, popups))
 }

@@ -1,7 +1,7 @@
-use baud_core::{Hardware, Provider, mock::Call};
+use baud_core::{Hardware, Provider, VmSource, mock::Call};
 use rune::{Ime, Key, KeyEvent, Mods};
 
-use crate::testing::{Rt, demo, iso_file, node, shown_text, states};
+use crate::testing::{Rt, appliance_ova, demo, iso_file, node, shown_text, states};
 
 const SIZE: (f32, f32) = (1240.0, 920.0);
 
@@ -153,4 +153,125 @@ fn recovers_from_an_unreadable_file_and_creates_a_vm_with_the_uploaded_iso() {
     rt.wait_for("the ISO description", |ui| ui.find("newvm-image").is_some());
     rt.click("newvm-submit");
     drive_shows(&mut rt, &*provider, "local-lab", "install-lab.iso");
+}
+
+/// Clicks `key` in the New VM dialog, scrolling its body down with the wheel, as the user
+/// would, until it's in view.
+#[track_caller]
+fn click_below(rt: &mut Rt, key: &str) {
+    for _ in 0..30 {
+        if rt.try_click(key).is_ok() {
+            return;
+        }
+        let (area, _) = rt.presented("new-vm-dialog").expect("the dialog");
+        rt.wheel(area[0] + area[2] / 2.0, area[1] + area[3] / 2.0, -120.0);
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+    panic!("couldn't scroll {key} into view");
+}
+
+/// Replaces what the field keyed `key` holds with `value`.
+fn retype(rt: &mut Rt, key: &str, value: &str) {
+    click_below(rt, key);
+    let all = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: all,
+    });
+    // Typed key by key: a password field takes no input method.
+    for ch in value.chars() {
+        rt.key(KeyEvent::from(Key::Text(ch.into())));
+    }
+}
+
+/// Whether some shown element under `key` reads `text`.
+fn shows(rt: &rune::Runtime<crate::State>, key: &str, text: &str) -> bool {
+    (rt.elements().iter())
+        .any(|e| !e.exiting && e.path.contains(key) && e.text.as_deref() == Some(text))
+}
+
+#[test]
+fn creates_an_appliance_at_a_picked_size_with_its_properties_set() {
+    const PASSWORD: &str = "newvm-prop-root.password";
+    let dir = tempfile::tempdir().unwrap();
+    let ova = appliance_ova(dir.path());
+    let (mut rt, provider) = demo(SIZE);
+    rt.wait_for("New VM", |ui| ui.find("new-vm").is_some());
+    rt.click("new-vm");
+    ready(&mut rt);
+    enter(&mut rt, "newvm-name", "appliance-lab");
+    rt.click("newvm-source/segment2");
+    choose(&mut rt, ova);
+    rt.wait_for("the Size picker", |ui| {
+        ui.find("newvm-size-trigger").is_some()
+    });
+
+    // A size brings its hardware, and the defaults that differ by size.
+    rt.click("newvm-size-trigger");
+    let large = (rt.elements().into_iter())
+        .find(|e| !e.exiting && e.path.contains("newvm-size") && e.text.as_deref() == Some("Large"))
+        .expect("the Large size");
+    rt.click(&large.path);
+    rt.wait_for("the large size's workers", |ui| {
+        shows(ui, "newvm-prop-workers", "4")
+    });
+
+    // A value its property won't take holds Create back, saying why, and isn't shown.
+    retype(&mut rt, PASSWORD, "short");
+    rt.wait_for("the password's limit", |ui| {
+        shows(ui, "newvm-properties", "at least 8 characters")
+    });
+    assert!(states(&rt, "newvm-submit").iter().any(|s| s == "disabled"));
+    let shown = rt.elements();
+    assert!(
+        !shown
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains("short")))
+    );
+    retype(&mut rt, PASSWORD, "dummy-password");
+
+    // A boolean is picked as true or false, as a list of values is.
+    for (key, choice) in [
+        ("ssh.enabled", "true"),
+        ("vami.mode.baud-appliance", "static"),
+    ] {
+        let key = format!("newvm-prop-{key}");
+        click_below(&mut rt, &format!("{key}-trigger"));
+        let item = (rt.elements().into_iter())
+            .find(|e| !e.exiting && e.path.contains(&key) && e.text.as_deref() == Some(choice))
+            .unwrap_or_else(|| panic!("{choice} in {key}"));
+        rt.click(&item.path);
+    }
+    rt.click("newvm-submit");
+    created(&mut rt, "appliance-lab");
+
+    // The size and only the values moved off their defaults reach the provider.
+    let spec = provider
+        .created_specs()
+        .pop()
+        .expect("the provider got the VM");
+    let VmSource::Appliance {
+        size, properties, ..
+    } = &spec.source
+    else {
+        panic!("made from the appliance");
+    };
+    assert_eq!(size.as_deref(), Some("large"));
+    assert_eq!((spec.cpus, spec.memory_mib), (Some(2), Some(512)));
+    let set: Vec<(&str, &str)> = (properties.0.iter())
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    assert_eq!(
+        set,
+        [
+            ("root.password", "dummy-password"),
+            ("ssh.enabled", "true"),
+            ("vami.mode.baud-appliance", "static"),
+        ]
+    );
 }
