@@ -74,6 +74,7 @@ async fn make(p: &dyn Provider, vdc: &str) -> baud_core::Result<ObjectRef> {
         memory_mib: Some(512),
         guest_os: Some("ubuntu64Guest".into()),
         firmware: None,
+        nested_virtualization: false,
         source: VmSource::Blank {
             disk_gib: 1,
             iso: None,

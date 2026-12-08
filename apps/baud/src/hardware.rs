@@ -1,8 +1,6 @@
-//! The "Edit hardware" dialog: CPUs, memory in GB, one row per disk (grow only), an
-//! optional new disk, and video memory where the platform can set it. It reads the VM's hardware through the engine when it opens, checks
-//! every edit with `HardwareConfig::check` so it can say why something can't change (most
-//! often: shut the VM down first), and applies through `Engine::reconfigure`, staying open
-//! with a loading Apply until the platform's task ends.
+//! The "Edit hardware" dialog: edits CPU, memory, disk, video memory, guest OS, and
+//! nested virtualization settings where supported by the platform. Checks changes against
+//! `HardwareConfig::check` before applying through `Engine::reconfigure`.
 
 use std::sync::Arc;
 
@@ -15,7 +13,7 @@ use rune::machine::Attempt;
 use rune::{El, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Dialog, Field, IconButton, IconButtonVariant, Kit,
-    NumberField, NumberFieldState, Select, SelectAppearance, SelectOption, SelectState,
+    NumberField, NumberFieldState, Select, SelectAppearance, SelectOption, SelectState, Switch,
 };
 
 use crate::dialog::{self, Apply, Load, field, form, powered_on};
@@ -39,6 +37,12 @@ pub struct HardwareForm {
     pub video_mib: Option<u64>,
     /// The video memory list.
     pub video_list: SelectState,
+    /// The guest OS type picked; `None` keeps what the VM has.
+    pub guest_os: Option<String>,
+    /// The guest OS list.
+    pub os_list: SelectState,
+    /// Hardware virtualization switched; `None` keeps what the VM has.
+    pub nested: Option<bool>,
     pub apply: Apply,
     /// Stands in for a field that's gone (a lens must return something).
     spare: NumberFieldState,
@@ -71,6 +75,9 @@ impl HardwareForm {
             new_disk: None,
             video_mib: None,
             video_list: SelectState::new(),
+            guest_os: None,
+            os_list: SelectState::new(),
+            nested: None,
             apply: Apply::Idle,
             spare: NumberFieldState::empty(),
         }
@@ -90,6 +97,8 @@ impl HardwareForm {
             .collect();
         self.new_disk = None;
         self.video_mib = None;
+        self.guest_os = None;
+        self.nested = None;
     }
 
     /// What the fields ask for, against the loaded hardware. Fields left as they were, or
@@ -114,6 +123,8 @@ impl HardwareForm {
                 .and_then(NumberFieldState::value)
                 .map(mib),
             video_memory_mib: self.video_mib.filter(|&m| Some(m) != c.video_memory_mib),
+            guest_os: (self.guest_os.clone()).filter(|o| Some(o) != c.guest_os.as_ref()),
+            nested_virtualization: self.nested.filter(|&n| Some(n) != c.nested_virtualization),
         }
     }
 
@@ -388,29 +399,97 @@ fn form(f: &HardwareForm, c: &HardwareConfig, on: bool, k: &Kit, popups: &mut Ve
         );
     }
 
-    let mut out = col()
-        .key("hw-form")
-        .w_full()
-        .gap(16.0)
-        .child(
-            row()
-                .w_full()
-                .gap(16.0)
-                .items_start()
-                .child(col().grow(1.0).child(cpus))
-                .child(col().grow(1.0).child(memory)),
-        )
-        .child(
-            Field::new()
-                .label("Disks")
-                .control(disks)
-                .build(k)
-                .key("hw-disks"),
-        );
+    let mut out = col().key("hw-form").w_full().gap(16.0).child(
+        row()
+            .w_full()
+            .gap(16.0)
+            .items_start()
+            .child(col().grow(1.0).child(cpus))
+            .child(col().grow(1.0).child(memory)),
+    );
+    // With the CPUs, where VMware's own editors have it.
+    if let Some(now) = c.nested_virtualization {
+        out = out.child(nested(f, now, &problems, k));
+    }
+    out = out.child(
+        Field::new()
+            .label("Disks")
+            .control(disks)
+            .build(k)
+            .key("hw-disks"),
+    );
     if !c.limits.video_memory_mib.is_empty() {
         out = out.child(video_memory(f, c, &problems, k, popups));
     }
+    if !c.limits.guest_os.is_empty() {
+        out = out.child(guest_os(f, c, &problems, k, popups));
+    }
     out.children(dialog::summary("hw-summary", f.summary(), k))
+}
+
+/// Whether the guest sees the CPU's hardware virtualization, so it can run a hypervisor.
+fn nested(f: &HardwareForm, now: bool, problems: &[Problem<HardwarePart>], k: &Kit) -> El {
+    let label = "Expose hardware virtualization";
+    let switch = Switch::new(f.nested.unwrap_or(now))
+        .label(label)
+        .disabled(f.apply.running())
+        .on_toggle(move |s: &mut State| {
+            let f = form_mut(s);
+            f.nested = Some(!f.nested.unwrap_or(now));
+            f.apply.edited();
+        })
+        .build(k)
+        .key("hw-nested");
+    let note = "Lets the guest run a hypervisor of its own. Changing it needs the VM off.";
+    Field::new()
+        .control(switch)
+        .suffix(note)
+        .error_opt(f.problem(problems, &HardwarePart::NestedVirtualization))
+        .build(k)
+        .key("hw-nested-field")
+}
+
+/// Guest OS dropdown; prepends the VM's current OS if missing from the platform list.
+fn guest_os(
+    f: &HardwareForm,
+    c: &HardwareConfig,
+    problems: &[Problem<HardwarePart>],
+    k: &Kit,
+    popups: &mut Vec<El>,
+) -> El {
+    let listed = |id: &str| c.limits.guest_os.iter().any(|g| g.id == id);
+    let own = (c.guest_os.as_deref())
+        .filter(|id| !listed(id))
+        .map(|id| SelectOption::new(id, id));
+    let options = own.into_iter().chain(
+        (c.limits.guest_os.iter()).map(|g| SelectOption::new(g.id.as_str(), g.label.as_str())),
+    );
+    let current = f.guest_os.as_deref().or(c.guest_os.as_deref());
+    let problem = f.problem(problems, &HardwarePart::GuestOs);
+    let picker = Select::options("hw-os", options)
+        .appearance(SelectAppearance::Field)
+        .fill()
+        .match_trigger_width()
+        .label("Guest OS")
+        .current(current)
+        .open_state(&f.os_list, |s: &mut State| &mut form_mut(s).os_list)
+        .invalid(problem.is_some())
+        .disabled(f.apply.running())
+        .on_choose(|s: &mut State, v: &str, _| {
+            let f = form_mut(s);
+            f.guest_os = Some(v.to_owned());
+            f.apply.edited();
+        })
+        // Not re-keyed: the list anchors to `hw-os-trigger`.
+        .build(k, popups);
+    let note = "Tells the platform what the guest runs. Changing it needs the VM off.";
+    Field::new()
+        .label("Guest OS")
+        .control(picker)
+        .suffix(note)
+        .error_opt(problem)
+        .build(k)
+        .key("hw-os-field")
 }
 
 /// Video memory: the sizes the platform takes, each with the largest screen it allows. A VM
@@ -455,9 +534,7 @@ fn video_memory(
         .key("hw-video-field")
 }
 
-/// The form's outline while it's read, as Cloud Director's always is (it's the platform that
-/// edits hardware): CPUs and Memory, the Disks heading, a disk and Add disk, and Video memory
-/// over its note.
+/// Loading placeholder shown while hardware details are fetched.
 fn shape(k: &Kit) -> El {
     use crate::view::skeleton::{CONTROL, block, field, heading, label, value};
     use rune_kit::{ButtonMetrics, Skeleton};
@@ -469,13 +546,21 @@ fn shape(k: &Kit) -> El {
     let disk = disk.child(name).child(input);
     let add = Skeleton::new().size(64.0, ButtonMetrics::kit(k).small.height);
     let disks = col().w_full().gap(10.0).child(disk).child(add.build(k));
-    let note = block(k.ty.small.line_height, k);
+    let note = || block(k.ty.small.line_height, k);
+    let picker = || col().w_full().gap(4.0).child(field(None, k)).child(note());
+    // A switch's line is 16 points tall.
+    let switch = col().w_full().gap(4.0);
+    let switch = switch
+        .child(Skeleton::new().size(220.0, 16.0).build(k))
+        .child(note());
     col()
         .w_full()
         .gap(16.0)
         .child(row().w_full().gap(16.0).child(half()).child(half()))
+        .child(switch)
         .child(col().w_full().gap(8.0).child(heading(k)).child(disks))
-        .child(col().w_full().gap(4.0).child(field(None, k)).child(note))
+        .child(picker())
+        .child(picker())
 }
 
 /// A disk's name and where it lives on the left, its size on the right, a problem under both.

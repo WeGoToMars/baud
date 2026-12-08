@@ -81,7 +81,9 @@ impl VsphereProvider {
         };
         let (cpus, memory_mib) = (spec.cpus.unwrap(), spec.memory_mib.unwrap());
         let guest = spec.guest_os.as_deref().unwrap_or(DEFAULT_GUEST);
-        let opt = inner.config_option(r.target.compute).await;
+        let opt = inner
+            .config_option(r.target.compute.env_browser.as_ref())
+            .await;
         let recommended = opt
             .guests
             .iter()
@@ -107,6 +109,7 @@ impl VsphereProvider {
             ide_key: opt.ide_key.unwrap_or(200),
             iso: iso_path.as_deref(),
             nic: backing.as_ref(),
+            nested: spec.nested_virtualization,
         });
         progress.check()?;
         progress.report(Phase::Creating, 0, None);
@@ -166,6 +169,7 @@ impl VsphereProvider {
         };
         let overrides = Overrides {
             drop_nics: r.network.is_none(),
+            nested: spec.nested_virtualization,
             ..Default::default()
         };
         let vm = import::run(&self.inner, name, &pkg, &placement(r), &overrides, progress).await?;
@@ -206,6 +210,7 @@ impl VsphereProvider {
             guest_id: spec.guest_os.as_deref(),
             firmware: spec.firmware,
             drop_nics: r.network.is_none(),
+            nested: spec.nested_virtualization,
         };
         import::run(&self.inner, name, &pkg, &placement(r), &overrides, progress).await
     }

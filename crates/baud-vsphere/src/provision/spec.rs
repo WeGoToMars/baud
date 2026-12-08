@@ -15,7 +15,7 @@ use crate::xml::{Node, esc};
 /// Where uploaded ISOs go on a datastore.
 pub const UPLOAD_DIR: &str = "baud-uploads";
 
-/// `VirtualMachineConfigSpec` fields in schema order, up to `firmware`; enough to insert the
+/// `VirtualMachineConfigSpec` fields in schema order, up to `nestedHVEnabled`; enough to insert the
 /// ones we set in the right place among whatever an import spec already holds.
 const CONFIG_ORDER: &[&str] = &[
     "changeVersion",
@@ -69,6 +69,11 @@ const CONFIG_ORDER: &[&str] = &[
     "vAssertsEnabled",
     "changeTrackingEnabled",
     "firmware",
+    "maxMksConnections",
+    "guestAutoLockEnabled",
+    "managedBy",
+    "memoryReservationLockedToMax",
+    "nestedHVEnabled",
 ];
 
 fn el(tag: &str, text: &str) -> String {
@@ -99,6 +104,8 @@ pub struct Blank<'a> {
     /// `[datastore] path/to.iso`.
     pub iso: Option<&'a str>,
     pub nic: Option<&'a NicBacking>,
+    /// Expose hardware virtualization to the guest.
+    pub nested: bool,
 }
 
 fn nic_backing(b: &NicBacking) -> String {
@@ -175,6 +182,9 @@ pub fn blank_config(b: &Blank<'_>) -> String {
         s.push_str(&nic_change(n, -103));
     }
     s.push_str(&el("firmware", firmware_word(b.firmware)));
+    if b.nested {
+        s.push_str(&el("nestedHVEnabled", "true"));
+    }
     s
 }
 
@@ -187,6 +197,8 @@ pub struct Overrides<'a> {
     pub firmware: Option<Firmware>,
     /// Remove the descriptor's network adapters (the user chose no network).
     pub drop_nics: bool,
+    /// Expose hardware virtualization to the guest.
+    pub nested: bool,
 }
 
 /// Sets a text child of a config spec, inserting it in schema order when it's missing.
@@ -243,6 +255,9 @@ pub fn apply_overrides(spec: &mut Node, o: &Overrides<'_>) {
     if let Some(f) = o.firmware {
         set_config(config, "firmware", firmware_word(f));
     }
+    if o.nested {
+        set_config(config, "nestedHVEnabled", "true");
+    }
     if o.drop_nics {
         config.children.retain(|c| {
             c.name != "deviceChange"
@@ -267,6 +282,11 @@ pub fn grow_first_disk(devices: &Node, kib: u64) -> Option<String> {
     {
         return None;
     }
+    Some(disk_edit(disk, kib))
+}
+
+/// A `deviceChange` growing `disk`, as the VM reports it, to `kib`.
+pub fn disk_edit(disk: &Node, kib: u64) -> String {
     let mut disk = disk.clone();
     if let Some(c) = disk.child_mut("capacityInKB") {
         c.text = kib.to_string();
@@ -277,7 +297,7 @@ pub fn grow_first_disk(devices: &Node, kib: u64) -> Option<String> {
     let mut s = String::from("<deviceChange><operation>edit</operation>");
     crate::xml::write(&disk, "device", &mut s);
     s.push_str("</deviceChange>");
-    Some(s)
+    s
 }
 
 /// The id an uploaded ISO gets: `[datastore-60] baud-uploads/x.iso`, the datastore path with
@@ -415,6 +435,7 @@ mod tests {
             ide_key: 200,
             iso: Some("[LocalDS_0] baud-uploads/a.iso"),
             nic: Some(&net),
+            nested: true,
         };
         let s = blank_config(&b);
         let order: Vec<usize> = [
@@ -436,7 +457,7 @@ mod tests {
         assert!(s.contains(
             "<port><switchUuid>fea9</switchUuid><portgroupKey>dvportgroup-12</portgroupKey></port>"
         ));
-        assert!(s.ends_with("<firmware>efi</firmware>"));
+        assert!(s.ends_with("<firmware>efi</firmware><nestedHVEnabled>true</nestedHVEnabled>"));
         // The body is well-formed once the envelope declares xsi.
         let doc = crate::xml::parse(&format!("<c xmlns:xsi=\"x\">{s}</c>")).unwrap();
         assert_eq!(doc.children[0].children("deviceChange").count(), 4);
@@ -469,6 +490,7 @@ mod tests {
             guest_id: Some("ubuntu64Guest"),
             firmware: Some(Firmware::Efi),
             drop_nics: true,
+            nested: true,
         };
         apply_overrides(&mut spec, &o);
         let config = spec.child("configSpec").unwrap();
@@ -486,7 +508,8 @@ mod tests {
                 "deviceChange",
                 "deviceChange",
                 "vAppConfig",
-                "firmware"
+                "firmware",
+                "nestedHVEnabled"
             ]
         );
         assert_eq!(config.text_of("numCPUs"), Some("3"));

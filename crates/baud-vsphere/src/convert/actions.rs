@@ -44,6 +44,9 @@ pub const PRIV_DELETE: &str = "VirtualMachine.Inventory.Delete";
 pub const PRIV_TOOLS_INSTALL: &str = "VirtualMachine.Interact.ToolsInstall";
 /// `ReconfigVM_Task` with only `annotation`: the VM's notes.
 pub const PRIV_ANNOTATION: &str = "VirtualMachine.Config.Annotation";
+/// Covers general VM settings (including guest OS and hardware virtualization). CPU, memory, and
+/// disk changes each require their own vSphere privileges.
+pub const PRIV_SETTINGS: &str = "VirtualMachine.Config.Settings";
 
 /// Every privilege `actions` looks at, for one `HasPrivilegeOnEntities` call.
 pub const CHECKED_PRIVILEGES: &[&str] = &[
@@ -59,6 +62,7 @@ pub const CHECKED_PRIVILEGES: &[&str] = &[
     PRIV_DELETE,
     PRIV_TOOLS_INSTALL,
     PRIV_ANNOTATION,
+    PRIV_SETTINGS,
 ];
 
 /// `HasPrivilegeOnEntitiesResponse` → granted privileges of the first entity.
@@ -253,6 +257,24 @@ pub fn actions(
         granted(PRIV_ANNOTATION)
     };
     set = set.with(Action::EditNotes, notes);
+
+    // Hardware changes in any power state; the editor says which parts need the VM off.
+    let hardware = if r.is_template() {
+        Verdict::Denied(DenyReason::NotSupported)
+    } else if disconnected {
+        Verdict::Denied(DenyReason::WrongState {
+            hint: "The VM is disconnected or inaccessible",
+        })
+    } else if let Some(v) = &read_only {
+        v.clone()
+    } else if disabled("ReconfigVM_Task") {
+        Verdict::Denied(DenyReason::WrongState {
+            hint: "The server has disabled this for now",
+        })
+    } else {
+        granted(PRIV_SETTINGS)
+    };
+    set = set.with(Action::Reconfigure, hardware);
 
     // Templates are always off and may be deleted too.
     let delete = if disconnected {

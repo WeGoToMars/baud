@@ -427,5 +427,16 @@ fn form(f: &NewVmForm, o: &NewVmOptions, k: &Kit, popups: &mut Vec<El>) -> El {
         .on_toggle(|s: &mut State| edit(s, |f| f.power_on = !f.power_on))
         .build(k)
         .key("newvm-power-on");
-    out.child(power)
+    // Shares the power switch's row to match the loading skeleton height.
+    let mut switches = row().w_full().gap(24.0).child(power);
+    if o.nested_virtualization {
+        let nested = Switch::new(f.nested)
+            .label("Expose hardware virtualization")
+            .on_toggle(|s: &mut State| edit(s, |f| f.nested = !f.nested))
+            .build(k)
+            .key("newvm-nested")
+            .help("Lets the guest run a hypervisor of its own, such as ESXi");
+        switches = switches.child(nested);
+    }
+    out.child(switches)
 }

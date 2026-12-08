@@ -121,6 +121,30 @@ fn what_doesnt_fit_comes_back_before_anyone_is_asked() {
     );
 }
 
+/// Any guest OS type id reaches the platform, which has the last word on it; hardware
+/// virtualization goes to a platform that has it.
+#[test]
+fn the_platform_checks_the_guest_os_type() {
+    let mut lab = lab(Mode::Full, (640, 480));
+    let blank = json!({"blank": {"disk_gib": 8}});
+    let unknown = json!({"guest_os": "madeUpGuest64"});
+    let why = error(&lab.call("vm_create", create("esx-01", blank.clone(), unknown)));
+    assert!(
+        why.contains("The guest OS type \"madeUpGuest64\" isn't supported."),
+        "{why}"
+    );
+    let esxi = json!({"guest_os": "vmkernel8Guest", "nested_virtualization": true});
+    let made = answer(&lab.call("vm_create", create("esx-01", blank, esxi)));
+    assert_eq!(made["state"], "done", "{made}");
+    let hw = json!({"vm": "esx-01", "include": ["hardware"]});
+    let hw = answer(&lab.call("vm_get", hw));
+    let got = (
+        &hw["hardware"]["guest_os"],
+        &hw["hardware"]["nested_virtualization"],
+    );
+    assert_eq!(got, (&json!("vmkernel8Guest"), &json!(true)), "{hw}");
+}
+
 /// A file on this computer is named by its path when the owner is asked, and read only once
 /// they allow it: here it doesn't exist until they answer, so a look before that would fail the
 /// call. A new machine asks for create_vm, upload_local for the file, and others for someone

@@ -480,6 +480,25 @@ async fn a_new_vm_gets_the_name_its_options_promise() {
     );
 }
 
+/// Hardware virtualization isn't a switch on Proxmox VE (it comes with the CPU type): a new VM
+/// asking for it is refused with why, before anything is made.
+#[tokio::test]
+async fn a_new_vm_with_hardware_virtualization_is_refused_before_anything_is_made() {
+    let (p, log) = provisioning_node("8.4.1", true).await;
+    let blank = VmSource::Blank {
+        disk_gib: 1,
+        iso: None,
+    };
+    let spec = NewVm {
+        nested_virtualization: true,
+        ..new_vm(&p, blank)
+    };
+    let e = p.create_vm(spec, Progress::ignore()).await.unwrap_err();
+    assert!(e.user_message().contains("CPU type"), "{e}");
+    let log = log.lock().unwrap();
+    assert!(!log.iter().any(|l| l.starts_with("create ")), "{log:?}");
+}
+
 fn new_vm(p: &ProxmoxProvider, source: VmSource) -> NewVm {
     NewVm {
         name: "from-image".into(),
@@ -490,6 +509,7 @@ fn new_vm(p: &ProxmoxProvider, source: VmSource) -> NewVm {
         memory_mib: Some(512),
         guest_os: None,
         firmware: None,
+        nested_virtualization: false,
         source,
         power_on: false,
         group: None,

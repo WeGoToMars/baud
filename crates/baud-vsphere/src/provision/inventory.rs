@@ -752,7 +752,8 @@ mod tests {
 <guestOSDescriptor><id>windows9_64Guest</id><family>windowsGuest</family><fullName>Microsoft Windows 10 (64-bit)</fullName><supportedMaxCPUs>128</supportedMaxCPUs><recommendedDiskController>VirtualLsiLogicSASController</recommendedDiskController><recommendedFirmware>efi</recommendedFirmware><supportLevel>supported</supportLevel></guestOSDescriptor>
 <guestOSDescriptor><id>ubuntu64Guest</id><family>linuxGuest</family><fullName>Ubuntu Linux (64-bit)</fullName><recommendedDiskController>VirtualLsiLogicController</recommendedDiskController><recommendedFirmware>bios</recommendedFirmware><supportLevel>supported</supportLevel></guestOSDescriptor>
 <guestOSDescriptor><id>dosGuest</id><family>otherGuestFamily</family><fullName>MS-DOS</fullName><supportLevel>terminated</supportLevel></guestOSDescriptor>
-<guestOSDescriptor><id>vmkernel8Guest</id><family>otherGuestFamily</family><fullName>VMware ESXi 8.0 or later</fullName><recommendedDiskController>VirtualAHCIController</recommendedDiskController></guestOSDescriptor>
+<guestOSDescriptor><id>vmkernel8Guest</id><family>otherGuestFamily</family><fullName>VMware ESXi 8.0 or later</fullName><recommendedDiskController>VirtualAHCIController</recommendedDiskController><supportLevel>unsupported</supportLevel></guestOSDescriptor>
+<guestOSDescriptor><id>netware6Guest</id><family>netwareGuest</family><fullName>Novell NetWare 6.x</fullName><supportLevel>unsupported</supportLevel></guestOSDescriptor>
 <hardwareOptions><hwVersion>19</hwVersion><numCPU>1</numCPU><numCPU>2</numCPU><numCPU>768</numCPU><memoryMB><min>4</min><max>25165824</max><defaultValue>1024</defaultValue></memoryMB></hardwareOptions>
 <defaultDevice xsi:type="VirtualIDEController"><key>201</key><busNumber>1</busNumber></defaultDevice>
 <defaultDevice xsi:type="VirtualIDEController"><key>200</key><busNumber>0</busNumber></defaultDevice>
@@ -766,7 +767,7 @@ mod tests {
         assert_eq!(
             ids,
             ["ubuntu64Guest", "windows9_64Guest", "vmkernel8Guest"],
-            "preferred first, terminated dropped"
+            "preferred first, terminated and unsupported dropped, but for ESXi"
         );
         assert_eq!(opt.guests[0].firmware, Some(Firmware::Efi));
         // The server's SCSI pick wins; a SATA recommendation falls back to the family's.

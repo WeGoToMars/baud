@@ -350,13 +350,16 @@ fn vm_set_hardware_says_what_is_wrong_per_parameter() {
         "memory_mib": 8191,
         "grow_disks": [{"disk": "Hard disk 1", "size_gib": 32}],
         "video_memory_mib": 16,
+        "guest_os": "vmkernel8Guest",
+        "nested_virtualization": true,
     });
     let why = error(&lab.call("vm_set_hardware", wrong));
     assert_eq!(
         why,
         "Change hardware isn't possible on agentbox: cpus: Pick between 1 and 32 CPUs; \
          memory_mib: Memory comes in steps of 4 MB; grow_disks Hard disk 1: Disks can only \
-         grow; video_memory_mib: Shut the VM down to change this."
+         grow; video_memory_mib: Shut the VM down to change this; guest_os: Shut the VM down \
+         to change this; nested_virtualization: Shut the VM down to change this."
     );
     assert!(unasked(&mut lab));
 

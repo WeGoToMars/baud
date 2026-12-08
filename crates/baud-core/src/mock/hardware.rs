@@ -8,11 +8,12 @@ use crate::ids::ObjectRef;
 use crate::task::{Change, ChangeHint, TaskHandle};
 use crate::vm::{PowerState, VmSummary};
 
+use super::provisioning::{guest_id, guest_label, guest_os};
 use super::{Call, MockProvider, reconfigure_verdict, refuse};
 
 /// Made-up hardware matching a demo VM's summary: one disk the size of its storage (two for
-/// `pve-test`), and hot-add only on `agentbox`.
-fn demo_hardware(vm: &VmSummary) -> HardwareConfig {
+/// `pve-test`), hot-add only on `agentbox`, and no hardware virtualization.
+pub(super) fn demo_hardware(vm: &VmSummary) -> HardwareConfig {
     let cpus = vm.cpus.unwrap_or(1);
     let total = vm.storage_bytes.map_or(16 * 1024, |b| b >> 20);
     let disks = if vm.r#ref.id.as_str() == "vm-pve-test" {
@@ -29,6 +30,8 @@ fn demo_hardware(vm: &VmSummary) -> HardwareConfig {
         cpu_hot_add: hot,
         memory_hot_add: hot,
         video_memory_mib: None,
+        guest_os: Some(guest_id(vm.guest_os.as_deref()).into()),
+        nested_virtualization: Some(false),
         limits: HardwareLimits {
             max_cpus: 32,
             max_memory_mib: 256 * 1024,
@@ -36,6 +39,7 @@ fn demo_hardware(vm: &VmSummary) -> HardwareConfig {
             max_disk_mib: 4 << 20,
             can_add_disk: true,
             video_memory_mib: crate::hardware::VMWARE_VIDEO_MEMORY_MIB,
+            guest_os: guest_os(),
         },
     }
 }
@@ -93,6 +97,15 @@ impl MockProvider {
                 ctx: ctx(),
             });
         }
+        let os = (change.guest_os.as_deref())
+            .map(|id| guest_label(id, "edit hardware"))
+            .transpose()?;
+        if let Some(id) = &change.guest_os {
+            config.guest_os = Some(id.clone());
+        }
+        if let Some(on) = change.nested_virtualization {
+            config.nested_virtualization = Some(on);
+        }
         if let Some(cpus) = change.cpus {
             config.cpus = cpus;
         }
@@ -122,6 +135,9 @@ impl MockProvider {
         row.cpus = Some(cpus);
         row.memory_mib = Some(memory);
         row.storage_bytes = Some(storage);
+        if let Some(os) = os {
+            row.guest_os = Some(os.into());
+        }
         row.fetched_at = SystemTime::now();
         let name = row.name.clone();
         let change = Change::Upsert {

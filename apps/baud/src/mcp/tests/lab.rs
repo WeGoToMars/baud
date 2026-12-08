@@ -244,6 +244,7 @@ impl Lab {
                 memory_mib: Some(512),
                 guest_os: Some(os.into()),
                 firmware: None,
+                nested_virtualization: false,
                 source: VmSource::Blank {
                     disk_gib: 1,
                     iso: None,

@@ -39,11 +39,12 @@ pub fn config_option(resp: &Node) -> ConfigOption {
     };
     let guests = rv
         .children("guestOSDescriptor")
-        .filter(|g| {
-            !matches!(
-                g.text_of("supportLevel"),
-                Some("unsupported" | "terminated")
-            )
+        .filter(|g| match g.text_of("supportLevel") {
+            Some("terminated") => false,
+            // ESXi as a guest is "unsupported" (not for production), yet it's how a nested lab
+            // is made, and the Host Client offers it.
+            Some("unsupported") => g.text_of("id").is_some_and(|id| id.starts_with("vmkernel")),
+            _ => true,
         })
         .filter_map(|g| {
             let id = g.text_of("id")?.to_owned();

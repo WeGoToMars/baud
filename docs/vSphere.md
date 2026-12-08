@@ -9,6 +9,7 @@ Requires **vSphere 7.0+** (vCenter Server or standalone ESXi via VIM SOAP). Free
 | **Power** | On, off, shut down, reboot, reset, suspend, resume |
 | **Snapshots** | Take, revert, delete |
 | **Console** | WebMKS |
+| **Hardware** | Edit CPUs, memory, disks (grow); guest OS type and hardware virtualization (for nested hypervisors such as ESXi), both with the VM off |
 | **Networking** | View NICs and guest-reported addresses |
 | **Provisioning** | Blank VM, ISO upload to datastore, disk image, OVF/OVA; delete VM |
 | **Monitoring & notes** | Usage, VMware Tools status/install, task history, Activity (with cancel), Markdown annotations |

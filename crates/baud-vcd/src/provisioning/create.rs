@@ -79,7 +79,7 @@ impl VcdProvider {
     }
 
     /// Sets what `spec` asks of a new VM that its source didn't: CPUs, memory, guest OS and
-    /// firmware. One `reconfigureVm`; nothing to do sends nothing.
+    /// firmware in one `reconfigureVm`, then hardware virtualization; nothing to do sends nothing.
     async fn adjust(&self, vm_href: &str, spec: &NewVm, progress: &Progress) -> Result<()> {
         progress.check()?;
         let vm: Value = self.client().get(vm_href, "get vm hardware").await?;
@@ -87,9 +87,9 @@ impl VcdProvider {
         let change = cfg.trim(&HardwareChange {
             cpus: spec.cpus,
             memory_mib: spec.memory_mib,
-            grow_disks: Vec::new(),
-            add_disk_mib: None,
-            video_memory_mib: None,
+            guest_os: spec.guest_os.clone(),
+            nested_virtualization: spec.nested_virtualization.then_some(true),
+            ..Default::default()
         });
         let mut body = crate::hardware::reconfigure_body(&vm, &cfg, &change)?;
         let section = body
@@ -97,12 +97,6 @@ impl VcdProvider {
             .and_then(Value::as_object_mut)
             .ok_or_else(|| Error::Protocol("no VmSpecSection".into()))?;
         let mut other = false;
-        if let Some(os) = &spec.guest_os
-            && section.get("osType").and_then(Value::as_str) != Some(os.as_str())
-        {
-            section.insert("osType".into(), json!(os));
-            other = true;
-        }
         if let Some(fw) = spec.firmware {
             let want = if fw == Firmware::Efi { "efi" } else { "bios" };
             if section
@@ -116,18 +110,27 @@ impl VcdProvider {
                 other = true;
             }
         }
-        if change.is_empty() && !other {
-            return Ok(());
+        let rest = HardwareChange {
+            nested_virtualization: None,
+            ..change.clone()
+        };
+        if !rest.is_empty() || other {
+            let task: TaskJson = self
+                .client()
+                .post(
+                    &format!("{vm_href}/action/reconfigureVm"),
+                    Some((crate::hardware::VM_CONTENT_TYPE, body.to_string())),
+                    "create vm",
+                )
+                .await?;
+            self.wait(&task, Phase::Creating, progress).await?;
         }
-        let task: TaskJson = self
-            .client()
-            .post(
-                &format!("{vm_href}/action/reconfigureVm"),
-                Some((crate::hardware::VM_CONTENT_TYPE, body.to_string())),
-                "create vm",
-            )
-            .await?;
-        self.wait(&task, Phase::Creating, progress).await
+        if change.nested_virtualization == Some(true) {
+            let href = crate::hardware::nested_link(&vm, true)?;
+            let task: TaskJson = self.client().post(&href, None, "create vm").await?;
+            self.wait(&task, Phase::Creating, progress).await?;
+        }
+        Ok(())
     }
 
     /// Powers the finished VM on. Once sent it isn't cancelled; a failure keeps the VM (it

@@ -28,6 +28,7 @@ mod console;
 mod convert;
 mod feed;
 mod guest;
+mod hardware;
 #[cfg(all(test, feature = "lab"))]
 mod lab;
 mod metrics;
@@ -615,6 +616,10 @@ impl Provider for VsphereProvider {
     }
 
     fn guest(&self) -> Option<&dyn baud_core::Guest> {
+        Some(self)
+    }
+
+    fn hardware(&self) -> Option<&dyn baud_core::Hardware> {
         Some(self)
     }
 

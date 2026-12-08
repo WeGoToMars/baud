@@ -16,10 +16,10 @@
 //!   `ReconfigVM_Task` when asked.
 
 mod create;
-mod guests;
+pub(crate) mod guests;
 mod import;
 mod inventory;
-mod spec;
+pub(crate) mod spec;
 mod transfer;
 
 use std::hash::{BuildHasher, RandomState};
@@ -48,8 +48,8 @@ use crate::{Inner, VsphereProvider};
 /// Guest id when the user picks none: "Other (64-bit)".
 const DEFAULT_GUEST: &str = "otherGuest64";
 /// Limits when the server's config options don't say (vcsim): hardware version 13's.
-const FALLBACK_MAX_CPUS: u32 = 128;
-const FALLBACK_MAX_MEMORY_MIB: u64 = 6 * 1024 * 1024;
+pub(crate) const FALLBACK_MAX_CPUS: u32 = 128;
+pub(crate) const FALLBACK_MAX_MEMORY_MIB: u64 = 6 * 1024 * 1024;
 /// VM names longer than this are refused by vCenter.
 const MAX_NAME: usize = 80;
 /// `searchCaseInsensitive` covers other spellings where the host honours it.
@@ -205,8 +205,9 @@ impl Inner {
         Grants::Known(all)
     }
 
-    async fn config_option(&self, c: &inventory::Compute) -> ConfigOption {
-        let Some(eb) = &c.env_browser else {
+    /// Queries `QueryConfigOption` on `eb`, returning defaults if absent or unsupported.
+    pub(crate) async fn config_option(&self, eb: Option<&MoRef>) -> ConfigOption {
+        let Some(eb) = eb else {
             return ConfigOption::default();
         };
         match self
@@ -343,7 +344,7 @@ impl Provisioning for VsphereProvider {
             .find_map(|p| inv.target(&p.r#ref))
             .map(|t| t.compute);
         let opt = match first {
-            Some(c) => inner.config_option(c).await,
+            Some(c) => inner.config_option(c.env_browser.as_ref()).await,
             None => ConfigOption::default(),
         };
         Ok(NewVmOptions {
@@ -351,6 +352,7 @@ impl Provisioning for VsphereProvider {
             guest_os: guests::guest_list(&opt),
             max_cpus: opt.max_cpus.unwrap_or(FALLBACK_MAX_CPUS),
             max_memory_mib: opt.max_memory_mib.unwrap_or(FALLBACK_MAX_MEMORY_MIB),
+            nested_virtualization: true,
             needs_stream_optimized: true,
             vm_name: None,
         })

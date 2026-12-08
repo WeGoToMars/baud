@@ -31,9 +31,8 @@ use crate::convert::{self, ctx, seg};
 use crate::model::{NetIface, NodeEntry, Permissions, StorageEntry, Vnet};
 use crate::{Inner, ProxmoxProvider};
 use job::Job;
-use plan::{
-    NodeFacts, bridge_acl, guest_os, isos_in, networks, parse_iso, parse_store, place, storage_acl,
-};
+use plan::{NodeFacts, bridge_acl, isos_in, networks, parse_iso, parse_store, place, storage_acl};
+pub(crate) use plan::{disk_size, guest_os};
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid {
@@ -130,6 +129,7 @@ impl Provisioning for ProxmoxProvider {
             guest_os: guest_os(),
             max_cpus: online.iter().filter_map(|n| n.maxcpu).fold(0.0, f64::max) as u32,
             max_memory_mib: online.iter().filter_map(|n| n.maxmem).max().unwrap_or(0) >> 20,
+            nested_virtualization: false,
             needs_stream_optimized: false,
             vm_name: Some(plan::vm_name),
         })
@@ -178,6 +178,9 @@ impl Provisioning for ProxmoxProvider {
     async fn create_vm(&self, spec: NewVm, progress: Progress) -> Result<ObjectRef> {
         if spec.place.kind != ObjectKind::Node {
             return Err(invalid("not a Proxmox node"));
+        }
+        if spec.nested_virtualization {
+            return Err(invalid(crate::hardware::NO_NESTED));
         }
         let mut job = Job::new(&self.inner, spec.place.id.as_str().to_owned(), progress);
         match job.create(spec).await {

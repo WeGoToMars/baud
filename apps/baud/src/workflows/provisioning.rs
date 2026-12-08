@@ -1,4 +1,4 @@
-use baud_core::{Provider, mock::Call};
+use baud_core::{Hardware, Provider, mock::Call};
 use rune::{Ime, Key, KeyEvent, Mods};
 
 use crate::testing::{Rt, demo, iso_file, node, shown_text, states};
@@ -67,6 +67,14 @@ fn creates_a_blank_vm_in_an_existing_vapp_after_its_options_load() {
     let other = choice("shared · Owned by instructor · 1 VM");
     assert!(own.rect[1] < other.rect[1], "your vApps are offered first");
     rt.click(&own.path);
+    rt.click("newvm-os-trigger");
+    let esxi = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.text.as_deref() == Some("VMware ESXi 8.0 or later"))
+        .expect("ESXi among the guest OS types");
+    rt.click(&esxi.path);
+    rt.click("newvm-nested");
 
     rt.click("newvm-memory/value/input");
     rt.key(KeyEvent {
@@ -87,6 +95,9 @@ fn creates_a_blank_vm_in_an_existing_vapp_after_its_options_load() {
         Some("desktop-lab")
     );
     assert_eq!(node(&rt, &crate::row_key(&made.r#ref))["level"], 2);
+    let hardware = futures::executor::block_on(Hardware::get(&*provider, &made.r#ref)).unwrap();
+    assert_eq!(hardware.guest_os.as_deref(), Some("vmkernel8Guest"));
+    assert_eq!(hardware.nested_virtualization, Some(true));
 }
 
 #[test]

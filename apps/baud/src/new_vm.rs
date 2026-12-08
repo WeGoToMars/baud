@@ -65,6 +65,8 @@ pub struct NewVmForm {
     pub network: Option<String>,
     /// `None` is the place's default.
     pub storage: Option<String>,
+    /// Expose hardware virtualization, where the platform can.
+    pub nested: bool,
     pub power_on: bool,
     /// The pickers' lists, by key; one not here is closed.
     pub lists: HashMap<&'static str, SelectState>,
@@ -94,6 +96,7 @@ impl NewVmForm {
             guest_os: None,
             network: None,
             storage: None,
+            nested: false,
             power_on: false,
             lists: HashMap::new(),
             drop_hover: false,
@@ -282,6 +285,7 @@ impl NewVmForm {
                 .map(|g| (g * 256.0).round().max(1.0) as u64 * 4), // VMware's 4 MB steps
             guest_os: self.guest_os.clone(),
             firmware: None,
+            nested_virtualization: self.nested && self.options()?.nested_virtualization,
             source,
             power_on: self.power_on,
             group: self.group.clone(),

@@ -31,7 +31,7 @@ use crate::mcp::{Handler, ToolError, input, json};
 impl Handler {
     /// Changes a machine's virtual hardware.
     #[tool(
-        description = "Changes a VM's CPUs, memory, disk sizes (disks only grow), a new empty disk, or video memory; what's left out stays. Each value is checked against the platform's rules first (vm_get's hardware part, with detail \"full\", has the limits) and problems come back per parameter; most changes need the VM off.",
+        description = "Changes a VM's CPUs, memory, disk sizes (grow only), video memory, guest OS type or hardware virtualization, or adds an empty disk. What's left out stays. Each value is first checked against the platform's limits (vm_get's hardware part, detail \"full\"), and problems come back per parameter. Most changes need the VM off.",
         input_schema = input::<HardwareParams>(),
         annotations(destructive_hint = false, open_world_hint = false)
     )]
@@ -101,6 +101,12 @@ pub struct HardwareParams {
     pub add_disk_gib: Option<u64>,
     /// Video memory in MiB: one of the sizes in the hardware part's limits.
     pub video_memory_mib: Option<u64>,
+    /// A guest OS type's id: vm_create_options lists common ones; others the platform knows
+    /// work too.
+    pub guest_os: Option<String>,
+    /// Expose hardware virtualization to the guest, so it can run a hypervisor (ESXi, nested
+    /// VMs). Not on Proxmox VE.
+    pub nested_virtualization: Option<bool>,
 }
 
 /// One disk to grow.
@@ -225,6 +231,8 @@ pub async fn vm_set_hardware(b: &Bridge, p: HardwareParams) -> Result<Changed, T
         grow_disks: grow,
         add_disk_mib: p.add_disk_gib.map(gib),
         video_memory_mib: p.video_memory_mib,
+        guest_os: p.guest_os,
+        nested_virtualization: p.nested_virtualization,
     });
     let field = |part: HardwarePart| match part {
         HardwarePart::Cpus => "cpus".to_owned(),
@@ -235,6 +243,8 @@ pub async fn vm_set_hardware(b: &Bridge, p: HardwareParams) -> Result<Changed, T
         }
         HardwarePart::NewDisk => "add_disk_gib".to_owned(),
         HardwarePart::VideoMemory => "video_memory_mib".to_owned(),
+        HardwarePart::GuestOs => "guest_os".to_owned(),
+        HardwarePart::NestedVirtualization => "nested_virtualization".to_owned(),
     };
     let problems = config.check(&edit, powered_on(b, &vm));
     refuse(

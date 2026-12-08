@@ -62,7 +62,8 @@ use upload::tasks;
 const NAME_MAX: usize = 128;
 
 /// Common VMware guest ids. The role a lab user has can't read the site's own list
-/// (`/api/supportedSystemsInfo` answers 405), so this is fixed; all are valid from vmx-19 on.
+/// (`/api/supportedSystemsInfo` answers 405), so this is fixed; all are valid from vmx-19 on,
+/// but ESXi 8 from vmx-20. Other ids the site knows work too: it checks them.
 const GUEST_OS: &[(&str, &str, OsFamily)] = &[
     ("ubuntu64Guest", "Ubuntu Linux (64-bit)", OsFamily::Linux),
     (
@@ -140,6 +141,12 @@ const GUEST_OS: &[(&str, &str, OsFamily)] = &[
     ),
     ("freebsd14_64Guest", "FreeBSD 14 (64-bit)", OsFamily::Other),
     ("freebsd13_64Guest", "FreeBSD 13 (64-bit)", OsFamily::Other),
+    (
+        "vmkernel8Guest",
+        "VMware ESXi 8.0 or later",
+        OsFamily::Other,
+    ),
+    ("vmkernel7Guest", "VMware ESXi 7.x", OsFamily::Other),
     ("otherGuest64", "Other (64-bit)", OsFamily::Other),
 ];
 
@@ -335,6 +342,7 @@ impl Provisioning for VcdProvider {
             guest_os: guest_os(),
             max_cpus,
             max_memory_mib,
+            nested_virtualization: true,
             needs_stream_optimized: true,
             vm_name: None,
         })

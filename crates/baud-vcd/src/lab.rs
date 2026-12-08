@@ -86,6 +86,7 @@ async fn scratch(
         // "Other Linux" can't have EFI firmware at hardware version 21.
         guest_os: Some("ubuntu64Guest".into()),
         firmware,
+        nested_virtualization: false,
         source: VmSource::Blank {
             disk_gib: 1,
             iso: None,
@@ -327,6 +328,113 @@ async fn hardware() {
             Ok(())
         })
         .await
+    })
+    .await;
+}
+
+/// A VM for a nested ESXi, with `BAUD_VCD_GUEST=1`: an unknown guest OS type id comes back as
+/// the site's own error and leaves nothing; a VM made as "VMware ESXi 8.0 or later" with
+/// hardware virtualization exposed reads back both. Then, while it's off: a change the site
+/// refuses (an unknown type) leaves the switch as it was, a guest OS change alone leaves it on,
+/// and CPUs with the switch off change together.
+#[tokio::test]
+#[ignore = "needs a Cloud Director lab"]
+async fn guest_type() {
+    lab::run(Some("BAUD_VCD_GUEST"), connect(), async |p| {
+        let name = "baud-test-guest";
+        if p.list_vms(false).await?.iter().any(|v| v.name == name) {
+            return Err(fail(format!("a VM named {name} exists; not touching it")));
+        }
+        let prov = p.provisioning().unwrap();
+        let place = place(p).await?.r#ref;
+        let spec = |guest: &str| NewVm {
+            name: name.into(),
+            place: place.clone(),
+            storage: None,
+            network: None,
+            cpus: Some(2),
+            memory_mib: Some(1024),
+            guest_os: Some(guest.into()),
+            firmware: None,
+            nested_virtualization: true,
+            source: VmSource::Blank {
+                disk_gib: 1,
+                iso: None,
+            },
+            power_on: false,
+            group: None,
+        };
+        match make(prov, spec("madeUpGuest64"), "unknown type").await {
+            Err(e) => println!("an unknown type: {}", e.user_message()),
+            Ok(vm) => {
+                remove(p, &vm, name).await?;
+                return Err(fail("the site took an unknown guest OS type"));
+            }
+        }
+        assert!(
+            records(p, "vApp", name).await?.is_empty(),
+            "the refused create left its vApp"
+        );
+        let vm = make(prov, spec("vmkernel8Guest"), "ESXi").await?;
+        let body = async || {
+            let hw = p.hardware().unwrap();
+            let read = async || {
+                let c = hw.get(&vm).await?;
+                println!(
+                    "    {} CPUs, {:?}, nested {:?}",
+                    c.cpus, c.guest_os, c.nested_virtualization
+                );
+                Ok::<_, Error>(c)
+            };
+            let c = read().await?;
+            assert_eq!(c.guest_os.as_deref(), Some("vmkernel8Guest"));
+            assert_eq!(c.nested_virtualization, Some(true));
+            let listed = c.limits.guest_os.iter().any(|g| g.id == "vmkernel7Guest");
+            assert!(listed, "the picker lacks ESXi 7");
+
+            let refused = HardwareChange {
+                guest_os: Some("madeUpGuest64".into()),
+                nested_virtualization: Some(false),
+                ..Default::default()
+            };
+            match hw.apply(&vm, &refused).await {
+                Err(e) => println!("an unknown type with the switch off: {}", e.user_message()),
+                Ok(_) => return Err(fail("the site took an unknown guest OS type")),
+            }
+            let c = read().await?;
+            assert_eq!(c.guest_os.as_deref(), Some("vmkernel8Guest"));
+            assert_eq!(
+                c.nested_virtualization,
+                Some(true),
+                "a refused change switched"
+            );
+
+            let esxi7 = HardwareChange {
+                guest_os: Some("vmkernel7Guest".into()),
+                ..Default::default()
+            };
+            println!("    {:?}", c.describe(&esxi7));
+            wait(p, hw.apply(&vm, &esxi7).await?, "ESXi 7").await?;
+            let c = read().await?;
+            assert_eq!(c.guest_os.as_deref(), Some("vmkernel7Guest"));
+            assert_eq!(
+                c.nested_virtualization,
+                Some(true),
+                "a reconfigure switched"
+            );
+
+            let off = HardwareChange {
+                cpus: Some(1),
+                nested_virtualization: Some(false),
+                ..Default::default()
+            };
+            wait(p, hw.apply(&vm, &off).await?, "1 CPU, nested off").await?;
+            let c = read().await?;
+            assert_eq!((c.cpus, c.nested_virtualization), (1, Some(false)));
+            Ok(())
+        };
+        let outcome = AssertUnwindSafe(body()).catch_unwind().await;
+        settle(outcome, remove(p, &vm, name).await)
     })
     .await;
 }
@@ -846,6 +954,7 @@ async fn provisioning() {
             memory_mib: Some(512),
             guest_os: Some("otherLinux64Guest".into()),
             firmware: None,
+            nested_virtualization: false,
             source,
             power_on: false,
             group: None,
@@ -1233,6 +1342,7 @@ async fn leftovers() {
                 }
             }
         }
+        println!("yours named baud-test-*/baud-audit-*: {mine:?}");
         match mine.is_empty() {
             true => Ok(()),
             false => Err(fail(format!("left behind: {mine:?}"))),
@@ -1311,6 +1421,7 @@ fn blank_vm(name: String, place: ObjectRef, group: Option<String>) -> NewVm {
         memory_mib: Some(512),
         guest_os: Some("ubuntu64Guest".into()),
         firmware: None,
+        nested_virtualization: false,
         source: VmSource::Blank {
             disk_gib: 1,
             iso: None,

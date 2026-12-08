@@ -121,7 +121,7 @@ impl Handler {
 
     /// Where a new machine can go.
     #[tool(
-        description = "Says where a new machine can go on a connection and what it can be: each place (VDC, node, cluster or resource pool) with its storages, networks, stores and groups; guest OS types, best known first (`os_query` finds one); the most CPUs and memory; and how names are cleaned. vm_create and iso_upload take these ids.",
+        description = "Says where a new machine can go on a connection and what it can be: each place (VDC, node, cluster or resource pool) with its storages, networks, stores and groups; the common guest OS types, best known first (`os_query` finds one; other ids work too); the most CPUs and memory; whether a new VM can expose hardware virtualization; and how names are cleaned. vm_create and iso_upload take these ids.",
         input_schema = input::<CreateOptionsParams>(),
         annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
@@ -660,6 +660,7 @@ pub async fn vm_create_options(b: &Bridge, p: CreateOptionsParams) -> Result<Val
         "guest_os": os.iter().take(shown).map(os_type).collect::<Vec<_>>(),
         "max_cpus": o.max_cpus,
         "max_memory_mib": o.max_memory_mib,
+        "nested_virtualization": o.nested_virtualization,
         "names": names(o.vm_name),
     });
     if os.len() > shown {

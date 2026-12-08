@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use baud_core::{
-    Change, ConnectionId, Error, ImageKind, IsoImage, LocalImage, NewVm, ObjectKind, ObjectRef,
-    Progress, Provider, Provisioning, SnapshotSpec, Trust, VmSource, VmdkVariant, conformance,
+    Change, ConnectionId, Error, HardwareChange, ImageKind, IsoImage, LocalImage, NewVm,
+    ObjectKind, ObjectRef, Progress, Provider, Provisioning, SnapshotSpec, Trust, VmSource,
+    VmdkVariant, conformance,
 };
 use baud_net::testing::{CERT_SHA256, Req, Resp, Server, Sessions, tls_server};
 use futures::StreamExt;
@@ -389,6 +390,7 @@ async fn a_failed_staging_template_delete_keeps_the_new_vm() {
         memory_mib: Some(512),
         guest_os: None,
         firmware: None,
+        nested_virtualization: false,
         source: VmSource::Disk {
             image: LocalImage {
                 path: disk,
@@ -586,6 +588,72 @@ fn one_vm(log: &Log) -> Server {
             _ => reply(404, json!({})),
         }
     })
+}
+
+/// Edit hardware sends a guest OS type in `reconfigureVm` and switches hardware virtualization
+/// by its own link only after that: a type the site refuses leaves the switch as it was.
+#[tokio::test]
+async fn hardware_virtualization_switches_only_after_the_site_takes_the_rest() {
+    let (log, refuse) = (Log::default(), Arc::new(AtomicBool::new(true)));
+    let no = refuse.clone();
+    let server = log.serve(move |req, base| {
+        let at = |p: &str| base.join(p).unwrap().to_string();
+        let vm = format!("/api/vApp/vm-{VM}");
+        let p = req.path.as_str();
+        match (req.method.as_str(), p) {
+            ("POST", "/cloudapi/1.0.0/sessions") => session(1),
+            ("GET", _) if p == vm => {
+                let actions = [
+                    "reconfigureVm",
+                    "enableNestedHypervisor",
+                    "disableNestedHypervisor",
+                ];
+                let links: Vec<Value> = (actions.iter())
+                    .map(|a| json!({"rel": a, "href": at(&format!("{vm}/action/{a}"))}))
+                    .collect();
+                let spec = json!({"_type": "VmSpecSectionType", "osType": "vmkernel8Guest",
+                                  "numCpus": 2, "memoryResourceMb": {"configured": 1024}});
+                reply(
+                    200,
+                    json!({"name": "esx", "status": 8, "nestedHypervisorEnabled": true,
+                                  "link": links, "section": [spec]}),
+                )
+            }
+            ("POST", _) if p.ends_with("/reconfigureVm") && no.load(SeqCst) => reply(
+                400,
+                json!({"message": "Guest OS 'madeUpGuest64' is not supported"}),
+            ),
+            ("POST", _) => reply(202, json!({"href": at("api/task/t1"), "status": "running"})),
+            ("GET", "/api/task/t1") => {
+                reply(200, json!({"href": at("api/task/t1"), "status": "success"}))
+            }
+            _ => reply(404, json!({})),
+        }
+    });
+    let p = provider(server.url.clone()).await;
+    let (vm, hw) = (vm(&p), p.hardware().unwrap());
+    let actions = || {
+        let log = log.0.lock().unwrap();
+        let posts = log.iter().filter_map(|l| l.strip_prefix("POST /api/vApp/"));
+        posts
+            .map(|l| l.rsplit('/').next().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let change = |os: &str| HardwareChange {
+        guest_os: Some(os.into()),
+        nested_virtualization: Some(false),
+        ..Default::default()
+    };
+    let refused = hw.apply(&vm, &change("madeUpGuest64")).await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(actions(), ["reconfigureVm"], "the switch stays as it was");
+
+    refuse.store(false, SeqCst);
+    hw.apply(&vm, &change("vmkernel7Guest")).await.unwrap();
+    assert_eq!(
+        actions(),
+        ["reconfigureVm", "reconfigureVm", "disableNestedHypervisor"]
+    );
 }
 
 /// The eject before an insert is watched on the shared task poller, so a failed status
@@ -916,6 +984,7 @@ fn joining(p: &VcdProvider) -> NewVm {
         memory_mib: Some(2048),
         guest_os: Some("ubuntu64Guest".into()),
         firmware: None,
+        nested_virtualization: false,
         source: VmSource::Blank {
             disk_gib: 4,
             iso: None,

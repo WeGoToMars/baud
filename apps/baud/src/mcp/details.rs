@@ -428,6 +428,8 @@ fn hardware(h: &HardwareConfig, full: bool) -> Value {
         "memory_mib": h.memory_mib,
         "disks": h.disks.iter().map(disk).collect::<Vec<_>>(),
         "video_memory_mib": h.video_memory_mib,
+        "guest_os": h.guest_os.as_deref().map(cut),
+        "nested_virtualization": h.nested_virtualization,
     });
     if full {
         let l = &h.limits;

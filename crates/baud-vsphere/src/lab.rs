@@ -208,6 +208,7 @@ async fn notes() {
             memory_mib: Some(256),
             guest_os: None,
             firmware: None,
+            nested_virtualization: false,
             source: VmSource::Blank {
                 disk_gib: 1,
                 iso: None,
@@ -276,6 +277,7 @@ async fn vmrc_link() {
             memory_mib: Some(256),
             guest_os: None,
             firmware: None,
+            nested_virtualization: false,
             source: VmSource::Blank {
                 disk_gib: 1,
                 iso: None,
@@ -371,6 +373,7 @@ async fn tasks() {
             memory_mib: Some(1024),
             guest_os: Some("otherLinux64Guest".into()),
             firmware: None,
+            nested_virtualization: false,
             source: VmSource::Blank {
                 disk_gib: 1,
                 iso: None,
@@ -399,6 +402,125 @@ async fn tasks() {
         let cleanup = async {
             remove(p, &vm).await?;
             feed.abort();
+            let left = vms(p, NAME).await?.len();
+            println!("  VMs named {NAME} left: {left}");
+            match left {
+                0 => Ok(()),
+                _ => Err(fail("the scratch VM is left")),
+            }
+        };
+        settle(outcome, cleanup.await)
+    })
+    .await;
+}
+
+/// Lab test (`BAUD_VSPHERE_GUEST=1`): verifies guest OS validation, nested ESXi creation with
+/// hardware virtualization, and `Hardware::apply` while off vs running. Set
+/// `BAUD_VSPHERE_REMOVE=baud-test-guest` to clean up an existing test VM first.
+#[tokio::test]
+#[ignore = "needs vCenter, ESXi or vcsim"]
+async fn guest_type() {
+    const NAME: &str = "baud-test-guest";
+    lab::run(Some("BAUD_VSPHERE_GUEST"), connect(), async |p| {
+        for v in vms(p, NAME).await?.iter().filter(|v| v.name == NAME) {
+            if var("BAUD_VSPHERE_REMOVE").as_deref() != Some(NAME) {
+                return Err(fail(format!("a VM named {NAME} exists; not touching it")));
+            }
+            remove(p, &v.r#ref).await?;
+            println!("removed the {NAME} a failed run left");
+        }
+        let prov = p.provisioning().ok_or_else(|| fail("no provisioning"))?;
+        let place = prov.options().await?.places.into_iter().next();
+        let place = place.ok_or_else(|| fail("nowhere to create VMs"))?;
+        let spec = |guest: &str| NewVm {
+            name: NAME.into(),
+            place: place.r#ref.clone(),
+            storage: None,
+            network: None,
+            cpus: Some(2),
+            memory_mib: Some(1024),
+            guest_os: Some(guest.into()),
+            firmware: None,
+            nested_virtualization: true,
+            source: VmSource::Blank {
+                disk_gib: 1,
+                iso: None,
+            },
+            power_on: false,
+            group: None,
+        };
+        match prov
+            .create_vm(spec("madeUpGuest64"), Progress::ignore())
+            .await
+        {
+            Err(e) => println!("an unknown type: {}", e.user_message()),
+            Ok(vm) => {
+                remove(p, &vm).await?;
+                return Err(fail("the host took an unknown guest OS type"));
+            }
+        }
+        assert!(
+            vms(p, NAME).await?.is_empty(),
+            "the refused create left a VM"
+        );
+        let vm = prov
+            .create_vm(spec("vmkernel8Guest"), Progress::ignore())
+            .await?;
+        println!("created {NAME}");
+        let checks = AssertUnwindSafe(async {
+            let hw = p.hardware().ok_or_else(|| fail("no hardware facet"))?;
+            let c = hw.get(&vm).await?;
+            println!(
+                "    made: {:?}, nested {:?}",
+                c.guest_os, c.nested_virtualization
+            );
+            assert_eq!(c.guest_os.as_deref(), Some("vmkernel8Guest"));
+            assert_eq!(c.nested_virtualization, Some(true));
+            let esxi: Vec<_> = (c.limits.guest_os.iter())
+                .filter(|g| g.id.starts_with("vmkernel"))
+                .map(|g| format!("{} ({})", g.id, g.label))
+                .collect();
+            println!(
+                "    the host lists {} types; ESXi: {esxi:?}",
+                c.limits.guest_os.len()
+            );
+            assert!(
+                esxi.iter().any(|g| g.starts_with("vmkernel7Guest ")),
+                "no ESXi 7"
+            );
+            let change = baud_core::HardwareChange {
+                guest_os: Some("vmkernel7Guest".into()),
+                nested_virtualization: Some(false),
+                ..Default::default()
+            };
+            println!("    {:?}", c.describe(&change));
+            wait(p, hw.apply(&vm, &change).await?, "ESXi 7, nested off").await?;
+            let c = hw.get(&vm).await?;
+            println!(
+                "    now: {:?}, nested {:?}",
+                c.guest_os, c.nested_virtualization
+            );
+            assert_eq!(c.guest_os.as_deref(), Some("vmkernel7Guest"));
+            assert_eq!(c.nested_virtualization, Some(false));
+            println!(
+                "    list row guest OS: {:?}",
+                p.get_vm(&vm).await?.summary.guest_os
+            );
+
+            wait(p, p.power(&vm, PowerOp::On).await?, "power on").await?;
+            let back = baud_core::HardwareChange {
+                guest_os: Some("vmkernel8Guest".into()),
+                ..Default::default()
+            };
+            match hw.apply(&vm, &back).await {
+                Err(e) => println!("baud while on: {}", e.user_message()),
+                Ok(_) => return Err(fail("baud sent a guest OS change while on")),
+            }
+            Ok(())
+        });
+        let outcome = checks.catch_unwind().await;
+        let cleanup = async {
+            remove(p, &vm).await?;
             let left = vms(p, NAME).await?.len();
             println!("  VMs named {NAME} left: {left}");
             match left {
@@ -536,6 +658,7 @@ async fn provisioning() {
             memory_mib: Some(256),
             guest_os: None,
             firmware: None,
+            nested_virtualization: false,
             source,
             power_on: false,
             group: None,

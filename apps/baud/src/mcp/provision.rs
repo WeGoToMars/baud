@@ -97,11 +97,14 @@ pub struct CreateParams {
     /// 4096 unless given, or an appliance's own; rounded to 4 MiB.
     #[schemars(range(min = NEW_VM_MEMORY_MIN_MIB))]
     pub memory_mib: Option<u64>,
-    /// A guest OS type's id from vm_create_options; unless given, an appliance's own or the
-    /// platform's generic 64-bit type.
+    /// A guest OS type's id: vm_create_options lists common ones; others the platform knows
+    /// work too. Unless given, an appliance's own or the platform's generic 64-bit type.
     pub guest_os: Option<String>,
     /// Unless given, an appliance's own or the platform's default.
     pub firmware: Option<Firmware>,
+    /// Expose hardware virtualization, so it can run a hypervisor (ESXi, nested VMs), where
+    /// vm_create_options says so; false unless given.
+    pub nested_virtualization: Option<bool>,
     pub source: Source,
     /// A vApp at the place for it to join, by id or name from vm_create_options; unless given,
     /// Cloud Director makes it a vApp of its own.
@@ -219,12 +222,10 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
     let group = (p.group.as_ref())
         .map(|g| pick(&place.groups, g, "group", choice_named))
         .transpose()?;
-    let known = |os: &&String| o.guest_os.iter().any(|g| g.id == **os);
-    if let Some(os) = p.guest_os.as_ref().filter(|os| !known(os)) {
-        let why = format!(
-            "no guest OS type here has the id \"{os}\"; find one with vm_create_options' os_query"
-        );
-        return Err(bad("guest_os", &why));
+    let nested = p.nested_virtualization.unwrap_or(false);
+    if nested && !o.nested_virtualization {
+        let why = "this platform has no hardware virtualization setting";
+        return Err(bad("nested_virtualization", why));
     }
     let cpus = o.max_cpus.max(1);
     if let Some(c) = p.cpus.filter(|c| !(1..=cpus).contains(c)) {
@@ -369,6 +370,7 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
         memory_mib: memory_mib.map(|m| m.div_ceil(4) * 4),
         guest_os: p.guest_os,
         firmware: p.firmware.map(Into::into),
+        nested_virtualization: nested,
         source,
         power_on: p.power_on.unwrap_or(false),
         group: group.map(|g| g.id.clone()),

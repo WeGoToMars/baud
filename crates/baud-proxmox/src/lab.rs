@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 use baud_core::lab::{self, fail, on, progress, settle, sh, var, wait, write_iso, write_raw_disk};
 use baud_core::{
-    Action, BootChange, ConnectionId, Error, Firmware, NewVm, ObjectRef, Phase, PowerOp,
-    PowerState, Progress, Provider, Result, Upload, VmSource,
+    Action, BootChange, ConnectionId, Error, Firmware, HardwareChange, NewVm, ObjectRef, Phase,
+    PowerOp, PowerState, Progress, Provider, Result, Upload, VmSource,
 };
 use futures::FutureExt;
 use reqwest::Method;
@@ -130,6 +130,7 @@ async fn scratch(
         memory_mib: Some(256),
         guest_os: Some("l26".into()),
         firmware: None,
+        nested_virtualization: false,
         source: VmSource::Blank {
             disk_gib: 1,
             iso: None,
@@ -217,6 +218,102 @@ async fn boot() {
             Ok(())
         })
         .await
+    })
+    .await;
+}
+
+/// Lab test (`BAUD_PVE_HARDWARE=1`): verifies `Hardware` edits, guest OS validation, disk
+/// growth, nested virtualization refusal, and rejecting OS edits while running.
+#[tokio::test]
+#[ignore = "needs a Proxmox VE lab"]
+async fn hardware() {
+    lab::run(Some("BAUD_PVE_HARDWARE"), connect(), async |p| {
+        let name = "baud-test-hardware";
+        let unknown = NewVm {
+            name: name.into(),
+            place: place(p).await?.r#ref,
+            storage: None,
+            network: None,
+            cpus: Some(1),
+            memory_mib: Some(256),
+            guest_os: Some("madeUpGuest64".into()),
+            firmware: None,
+            nested_virtualization: false,
+            source: VmSource::Blank {
+                disk_gib: 1,
+                iso: None,
+            },
+            power_on: false,
+            group: None,
+        };
+        let prov = p.provisioning().unwrap();
+        match prov.create_vm(unknown, Progress::ignore()).await {
+            Err(e) => println!("an unknown type: {}", e.user_message()),
+            Ok(vm) => {
+                remove(p, &vm, name).await?;
+                return Err(fail("Proxmox VE took an unknown guest OS type"));
+            }
+        }
+        let left = p
+            .inner
+            .guests()
+            .await?
+            .into_iter()
+            .filter(|g| g.name == name);
+        assert_eq!(left.count(), 0, "the refused create left a guest");
+        let outcome = scratch(p, name, None, async |vm| {
+            let hw = p.hardware().ok_or_else(|| fail("no hardware facet"))?;
+            let verdict = p.allowed_actions(vm).await?.verdict(Action::Reconfigure);
+            let c = hw.get(vm).await?;
+            println!("edit hardware {verdict:?}; before: {c:?}");
+            assert_eq!(c.nested_virtualization, None);
+            let disk = c.disks.first().ok_or_else(|| fail("no disk"))?.clone();
+            let change = HardwareChange {
+                cpus: Some(2),
+                memory_mib: Some(512),
+                guest_os: Some("win11".into()),
+                grow_disks: vec![(disk.id.clone(), disk.size_mib * 2)],
+                ..Default::default()
+            };
+            println!("    {:?}", c.describe(&change));
+            wait(
+                p,
+                hw.apply(vm, &change).await?,
+                "CPUs, memory, OS type, disk",
+            )
+            .await?;
+            let c = hw.get(vm).await?;
+            println!("    after: {c:?}");
+            assert_eq!((c.cpus, c.memory_mib), (2, 512));
+            assert_eq!(c.guest_os.as_deref(), Some("win11"));
+            assert_eq!(c.disks.first().map(|d| d.size_mib), Some(disk.size_mib * 2));
+            let nested = HardwareChange {
+                nested_virtualization: Some(true),
+                ..Default::default()
+            };
+            match hw.apply(vm, &nested).await {
+                Err(e) => println!("hardware virtualization: {}", e.user_message()),
+                Ok(_) => return Err(fail("hardware virtualization wasn't refused")),
+            }
+
+            wait(p, p.power(vm, PowerOp::On).await?, "start").await?;
+            let back = HardwareChange {
+                guest_os: Some("l26".into()),
+                ..Default::default()
+            };
+            match hw.apply(vm, &back).await {
+                Err(e) => println!("baud while running: {}", e.user_message()),
+                Ok(_) => return Err(fail("baud sent an OS type change while running")),
+            }
+            Ok(())
+        })
+        .await;
+        let left: Vec<String> = (p.inner.guests().await?.into_iter())
+            .filter(|g| g.name.starts_with("baud-test-"))
+            .map(|g| format!("{} {}", g.r#ref.id, g.name))
+            .collect();
+        println!("guests named baud-test-* now: {left:?}");
+        outcome
     })
     .await;
 }
@@ -473,6 +570,7 @@ async fn provisioning() {
             memory_mib: Some(512),
             guest_os: Some("l26".into()),
             firmware: None,
+            nested_virtualization: false,
             source,
             power_on: false,
             group: None,

@@ -153,6 +153,9 @@ pub struct NewVmOptions {
     pub guest_os: Vec<GuestOs>,
     pub max_cpus: u32,
     pub max_memory_mib: u64,
+    /// Whether [`NewVm::nested_virtualization`] is supported (false on Proxmox VE, where it
+    /// depends on the CPU type).
+    pub nested_virtualization: bool,
     /// Every disk goes up as a stream-optimized VMDK (VCD, vSphere): baud converts the others,
     /// and an image it can't convert ([`LocalImage::unconvertible`]) can't be used here.
     pub needs_stream_optimized: bool,
@@ -231,10 +234,13 @@ pub struct NewVm {
     /// `None` takes an appliance's own; required otherwise.
     pub cpus: Option<u32>,
     pub memory_mib: Option<u64>,
-    /// A [`GuestOs::id`]; `None` takes the appliance's, or the platform's "other 64-bit".
+    /// Guest OS ID (from [`NewVmOptions::guest_os`] or any ID the platform accepts); defaults to the
+    /// appliance's OS or the platform's generic 64-bit type.
     pub guest_os: Option<String>,
     /// `None` takes the appliance's, or the platform's default.
     pub firmware: Option<Firmware>,
+    /// Expose hardware virtualization when [`NewVmOptions::nested_virtualization`] is true.
+    pub nested_virtualization: bool,
     pub source: VmSource,
     pub power_on: bool,
     /// A [`Place::groups`] id: the VM joins that group. `None` makes it a group of its own
