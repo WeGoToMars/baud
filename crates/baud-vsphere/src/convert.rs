@@ -693,6 +693,8 @@ pub struct MksTicket {
     pub url: Option<SecretString>,
     /// `(hash algorithm, thumbprint)` pairs, e.g. `("sha256", "AA:…")`.
     pub cert_thumbprints: Vec<(String, String)>,
+    /// The console host's SHA-1 thumbprint, all vCenter 9.1 sends.
+    pub ssl_thumbprint: Option<String>,
 }
 
 pub fn mks_ticket(resp: &Node) -> Option<MksTicket> {
@@ -711,17 +713,19 @@ pub fn mks_ticket(resp: &Node) -> Option<MksTicket> {
                 ))
             })
             .collect(),
+        ssl_thumbprint: rv.text_of("sslThumbprint").map(str::to_owned),
     })
 }
 
-/// `wss://{host}:{port}/ticket/{ticket}` (govc `vm.console -wss`). Behind vCenter, the ticket
-/// names the ESXi host running the VM. Standalone ESXi runs the console itself and may omit
-/// `host` or put its own unresolvable hostname (e.g. `localhost.localdomain`) into `url`, so
-/// standalone connections always go to the `endpoint` we connected to, keeping its port (a
-/// tunnel's) where the ticket says 443.
+/// Builds `wss://{host}:{port}/ticket/{ticket}`.
+/// Behind vCenter, prefers the ticket's `host` because `url` often contains an unresolvable
+/// hostname (e.g. `localhost.localdomain` on vCenter 9.1 when added by IP). On standalone ESXi,
+/// always uses the connected `endpoint` host and preserves tunnel ports when the ticket reports 443.
 pub fn webmks_url(t: &MksTicket, endpoint: &url::Url, vcenter: bool) -> Option<String> {
+    let has_host = t.host.as_deref().is_some_and(|h| !h.is_empty());
     if let Some(u) = &t.url
         && vcenter
+        && !has_host
         && u.expose_secret().starts_with("wss://")
     {
         return Some(u.expose_secret().to_owned());
