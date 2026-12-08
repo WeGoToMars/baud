@@ -100,13 +100,12 @@ pub struct CreateParams {
     /// 4096 unless given, or an appliance's own; rounded to 4 MiB.
     #[schemars(range(min = NEW_VM_MEMORY_MIN_MIB))]
     pub memory_mib: Option<u64>,
-    /// A guest OS type's id: vm_create_options lists common ones; others the platform knows
-    /// work too. Unless given, an appliance's own or the platform's generic 64-bit type.
+    /// Guest OS type ID from vm_create_options, or any ID the platform accepts. Defaults to the
+    /// appliance's OS or the platform's generic 64-bit type.
     pub guest_os: Option<String>,
     /// Unless given, an appliance's own or the platform's default.
     pub firmware: Option<Firmware>,
-    /// Expose hardware virtualization, so it can run a hypervisor (ESXi, nested VMs), where
-    /// vm_create_options says so; false unless given.
+    /// Expose hardware virtualization to the guest (where vm_create_options allows); false by default.
     pub nested_virtualization: Option<bool>,
     pub source: Source,
     /// A vApp at the place for it to join, by id or name from vm_create_options; unless given,

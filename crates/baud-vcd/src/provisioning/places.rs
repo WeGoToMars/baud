@@ -309,6 +309,7 @@ impl VcdProvider {
             network: network_of(&vdc, spec.network.as_deref())?,
             hardware: default_hardware(&vdc)
                 .ok_or_else(|| Error::Protocol("the VDC lists no hardware versions".into()))?,
+            vdc: href,
         })
     }
 

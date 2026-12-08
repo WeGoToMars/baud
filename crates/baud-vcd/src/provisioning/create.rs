@@ -12,7 +12,7 @@ use baud_image::{Outgoing, Package, Staging};
 use serde_json::{Value, json};
 
 use super::bodies::{BlankVm, NewItem, SourcedVm, compose_xml, instantiate_xml, nics};
-use super::{Job, NAME_MAX, Placement, list};
+use super::{Job, NAME_MAX, Placement, disk_adapter, hardware_version, list};
 use crate::facet::text;
 use crate::model::TaskJson;
 use crate::{VcdProvider, convert, ctx};
@@ -205,12 +205,16 @@ impl VcdProvider {
         let progress = job.progress;
         let (cpus, memory_mib) = (spec.cpus.unwrap(), spec.memory_mib.unwrap());
         let at = self.placement(spec, "composeVApp").await?;
+        let os = spec.guest_os.as_deref().unwrap_or(OTHER_64);
+        let hwv = hardware_version(self.client(), &at.vdc, &at.hardware);
+        let adapter = disk_adapter(&hwv.await?, os);
         let blank = BlankVm {
             name,
-            os: spec.guest_os.as_deref().unwrap_or(OTHER_64),
+            os,
             cpus,
             memory_mib,
             disk_mib: disk_gib * 1024,
+            adapter: &adapter,
             hardware: &at.hardware,
             storage: at.storage.as_deref(),
         };

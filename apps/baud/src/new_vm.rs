@@ -245,6 +245,11 @@ impl NewVmForm {
         if !appliance && (self.cpus.value().is_none() || self.memory_gb.value().is_none()) {
             return Some("Set CPUs and memory".into());
         }
+        // Blank until picked, so nobody gets the list's first entry by accident.
+        let listed = self.options().is_some_and(|o| !o.guest_os.is_empty());
+        if !appliance && listed && self.guest_os.is_none() {
+            return Some("Pick a guest OS".into());
+        }
         if self.has_disk_field() && self.disk_gb.value().is_none() {
             return Some("Set the disk size".into());
         }
@@ -480,7 +485,6 @@ fn load(s: &mut State, conn: ConnectionId, attempt: Attempt) {
             return;
         }
         let Load::Ready(o) = &f.options else { return };
-        f.guest_os = o.guest_os.first().map(|g| g.id.clone());
         let place = o.places.first().map(|p| p.r#ref.clone());
         f.pick_place(place);
         if f.source == Source::CatalogIso {

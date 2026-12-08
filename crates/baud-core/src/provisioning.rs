@@ -132,7 +132,7 @@ impl LocalImage {
 pub struct NewVmOptions {
     /// VCD VDCs, Proxmox nodes, vSphere clusters, hosts or resource pools.
     pub places: Vec<Place>,
-    /// Operating system types for a new VM, best known first.
+    /// Operating system types for a new VM, in the order the platform gives them.
     pub guest_os: Vec<GuestOs>,
     pub max_cpus: u32,
     pub max_memory_mib: u64,

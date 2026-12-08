@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use baud_core::{
     Change, ConnectionId, Error, HardwareChange, ImageKind, IsoImage, LocalImage, NewVm,
-    ObjectKind, ObjectRef, Progress, PropertyValues, Provider, Provisioning, SnapshotSpec, Trust,
-    VmSource, VmdkVariant, conformance,
+    ObjectKind, ObjectRef, OsFamily, Progress, PropertyValues, Provider, Provisioning,
+    SnapshotSpec, Trust, VmSource, VmdkVariant, conformance,
 };
 use baud_net::testing::{CERT_SHA256, Req, Resp, Server, Sessions, tls_server};
 use futures::StreamExt;
@@ -723,8 +723,15 @@ fn one_vm(log: &Log) -> Server {
     })
 }
 
-/// Edit hardware sends a guest OS type in `reconfigureVm` and switches hardware virtualization
-/// by its own link only after that: a type the site refuses leaves the switch as it was.
+/// A VDC's reply for hardware version vmx-21, recorded on VCD 10.6 and trimmed to a few guest
+/// OS types per family.
+fn hwv() -> Value {
+    serde_json::from_str(include_str!("../fixtures/provisioning/hwv-vmx-21.json")).unwrap()
+}
+
+/// Edit hardware offers the guest OS types of the VM's own VDC at the VM's hardware version,
+/// sends a type in `reconfigureVm` and switches hardware virtualization by its own link only
+/// after that: a type the site refuses leaves the switch as it was.
 #[tokio::test]
 async fn hardware_virtualization_switches_only_after_the_site_takes_the_rest() {
     let (log, refuse) = (Log::default(), Arc::new(AtomicBool::new(true)));
@@ -735,6 +742,12 @@ async fn hardware_virtualization_switches_only_after_the_site_takes_the_rest() {
         let p = req.path.as_str();
         match (req.method.as_str(), p) {
             ("POST", "/cloudapi/1.0.0/sessions") => session(1),
+            ("GET", _) if p.starts_with("/api/query?type=vm") => {
+                let rec = json!({"href": at(&vm[1..]), "name": "esx", "hardwareVersion": 19,
+                                 "vdc": at(&format!("api/vdc/{VDC}"))});
+                reply(200, json!({"record": [rec], "total": 1}))
+            }
+            ("GET", _) if p == format!("/api/vdc/{VDC}/hwv/vmx-19") => reply(200, hwv()),
             ("GET", _) if p == vm => {
                 let actions = [
                     "reconfigureVm",
@@ -765,6 +778,11 @@ async fn hardware_virtualization_switches_only_after_the_site_takes_the_rest() {
     });
     let p = provider(server.url.clone()).await;
     let (vm, hw) = (vm(&p), p.hardware().unwrap());
+    let listed = hw.get(&vm).await.unwrap().limits.guest_os;
+    assert!(
+        listed.iter().any(|g| g.id == "vmkernel8Guest"),
+        "{listed:?}"
+    );
     let actions = || {
         let log = log.0.lock().unwrap();
         let posts = log.iter().filter_map(|l| l.strip_prefix("POST /api/vApp/"));
@@ -929,7 +947,8 @@ async fn notes_are_the_vms_description() {
 
 /// New VM offers the VDC's vApps that take more VMs (their `recompose` link) and no others,
 /// from one query whose records carry their links; no vApp is read for it. The user's own come
-/// first; another user's names its owner.
+/// first; another user's names its owner. The guest OS types are the ones the VDC's default
+/// hardware version takes for new VMs, in the site's order and families, read once.
 #[tokio::test]
 async fn places_offer_only_the_vapps_that_take_more_vms() {
     let log = Log::default();
@@ -953,8 +972,18 @@ async fn places_offer_only_the_vapps_that_take_more_vms() {
             ("GET", _) if p == format!("/api/vdc/{VDC}") => {
                 let compose = at(&format!("api/vdc/{VDC}/action/composeVApp"));
                 let link = [json!({"rel": "add", "href": compose})];
-                reply(200, json!({"name": "VDC", "href": vdc, "link": link}))
+                let versions = [
+                    json!({"name": "vmx-21", "default": true}),
+                    json!({"name": "vmx-22", "default": null}),
+                ];
+                let caps =
+                    json!({"supportedHardwareVersions": {"supportedHardwareVersion": versions}});
+                reply(
+                    200,
+                    json!({"name": "VDC", "href": vdc, "link": link, "capabilities": caps}),
+                )
             }
+            ("GET", _) if p == format!("/api/vdc/{VDC}/hwv/vmx-21") => reply(200, hwv()),
             // Like the site: links only when asked for, and only this VDC's vApps.
             (_, _) if p.starts_with("/api/query?type=vApp&") => {
                 let links = q.get("links").map(String::as_str) == Some("true");
@@ -992,7 +1021,22 @@ async fn places_offer_only_the_vapps_that_take_more_vms() {
     });
     let p = provider(server.url.clone()).await;
     log.take();
-    let places = p.provisioning().unwrap().options().await.unwrap().places;
+    let options = p.provisioning().unwrap().options().await.unwrap();
+    let types: Vec<(&str, OsFamily)> = (options.guest_os.iter())
+        .map(|g| (g.id.as_str(), g.family))
+        .collect();
+    use OsFamily::{Linux, Other, Windows};
+    let site = [
+        ("windows2022srvNext_64Guest", Windows),
+        ("windows11_64Guest", Windows),
+        ("ubuntu64Guest", Linux),
+        ("otherLinux64Guest", Linux),
+        ("vmkernel8Guest", Other),
+        ("vmkernel6Guest", Other),
+        ("otherGuest64", Other),
+    ];
+    assert_eq!(types, site, "only those it takes for new VMs");
+    let places = options.places;
     let groups: Vec<(&str, &str, Option<&str>)> = (places[0].groups.iter())
         .map(|g| (g.id.as_str(), g.name.as_str(), g.detail.as_deref()))
         .collect();
@@ -1010,6 +1054,8 @@ async fn places_offer_only_the_vapps_that_take_more_vms() {
     let reads = log.take();
     let vapps = |r: &&String| r.contains("type=vApp&") || r.contains("/api/vApp/");
     assert_eq!(reads.iter().filter(vapps).count(), 1, "{reads:?}");
+    let types = |r: &&String| r.contains("/hwv/");
+    assert_eq!(reads.iter().filter(types).count(), 1, "{reads:?}");
 }
 
 /// The vApp New VM adds a VM to, "lab": one VM, the `recompose` link, and "VM Network" on the
@@ -1042,6 +1088,7 @@ fn join_site(log: &Log, site: Arc<JoinSite>) -> Server {
                 "capabilities": {"supportedHardwareVersions": {"supportedHardwareVersion":
                     [{"name": "vmx-21", "isDefault": true}]}},
             })),
+            ("GET", _) if p == format!("api/vdc/{VDC}/hwv/vmx-21") => ok(hwv()),
             ("GET", _) if p == vapp => {
                 let mut kids = vec![json!({"href": at(&format!("api/vApp/vm-{VM}")), "name": "db"})];
                 if site.added.load(SeqCst) {
@@ -1077,7 +1124,7 @@ fn join_site(log: &Log, site: Arc<JoinSite>) -> Server {
             ("GET", _) if p == vm => ok(json!({
                 "name": "web", "status": 8, "href": at(&vm),
                 "section": [{"_type": "VmSpecSectionType", "numCpus": 2, "numCoresPerSocket": 1,
-                             "memoryResourceMb": {"configured": 2048}, "osType": "ubuntu64Guest"}],
+                             "memoryResourceMb": {"configured": 2048}, "osType": "otherLinux64Guest"}],
             })),
             ("POST", _) if p == format!("{vm}/action/reconfigureVm") => {
                 reply(400, json!({"message": "The VM can't take that."}))
@@ -1105,7 +1152,7 @@ fn join_site(log: &Log, site: Arc<JoinSite>) -> Server {
     })
 }
 
-/// A blank VM joining "lab", 2 CPUs and 2 GB, on Blue_Team.
+/// A blank VM joining "lab", 2 CPUs and 2 GB, on Blue_Team, as "Other Linux (64-bit)".
 fn joining(p: &VcdProvider) -> NewVm {
     let conn = p.info().conn;
     NewVm {
@@ -1115,7 +1162,7 @@ fn joining(p: &VcdProvider) -> NewVm {
         network: Some("urn:vcloud:network:b".into()),
         cpus: Some(2),
         memory_mib: Some(2048),
-        guest_os: Some("ubuntu64Guest".into()),
+        guest_os: Some("otherLinux64Guest".into()),
         firmware: None,
         nested_virtualization: false,
         source: VmSource::Blank {
@@ -1127,9 +1174,11 @@ fn joining(p: &VcdProvider) -> NewVm {
     }
 }
 
-/// A New VM with a group is recomposed into that vApp: the body carries the VM's spec, its
-/// adapter on the vApp's network for the chosen org network, and nothing that would change the
-/// vApp itself (name, description, networks, lease). The VDC offers no `composeVApp`.
+/// A New VM with a group is recomposed into that vApp. The body carries the VM's spec, with its
+/// disk on the site's controller for its guest OS type (LSI Logic for "Other Linux"). It puts
+/// the VM's adapter on the vApp's network for the chosen org network. It carries nothing that
+/// would change the vApp itself (name, description, networks, lease). The VDC offers no
+/// `composeVApp`.
 #[tokio::test]
 async fn a_new_vm_with_a_group_joins_that_vapp() {
     let (log, site) = (Log::default(), Arc::new(JoinSite::default()));
@@ -1143,7 +1192,8 @@ async fn a_new_vm_with_a_group_joins_that_vapp() {
         "<NumCpus>2</NumCpus>",
         "<Configured>2048</Configured>",
         "<SizeMb>4096</SizeMb>",
-        "<OsType>ubuntu64Guest</OsType>",
+        "<OsType>otherLinux64Guest</OsType>",
+        "<AdapterType>3</AdapterType>",
         r#"<NetworkConnection network="VM Network">"#,
     ] {
         assert!(body.contains(part), "{part} missing from {body}");

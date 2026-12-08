@@ -16,6 +16,15 @@ fn choose(rt: &mut Rt, path: std::path::PathBuf) {
     rt.resolve_file_dialog(Some(path)).unwrap();
 }
 
+/// Picks `label` in the Guest OS picker, which starts blank.
+fn pick_os(rt: &mut Rt, label: &str) {
+    rt.click("newvm-os-trigger");
+    let option = (rt.elements().into_iter())
+        .find(|e| !e.exiting && e.text.as_deref() == Some(label))
+        .unwrap_or_else(|| panic!("{label} among the guest OS types"));
+    rt.click(&option.path);
+}
+
 fn ready(rt: &mut Rt) {
     rt.wait_for("the New VM options", |ui| ui.find("newvm-source").is_some());
 }
@@ -52,6 +61,8 @@ fn creates_a_blank_vm_in_an_existing_vapp_after_its_options_load() {
     assert!(states(&rt, "newvm-submit").iter().any(|s| s == "disabled"));
     options.open();
     ready(&mut rt);
+    let waits = states(&rt, "newvm-submit").iter().any(|s| s == "disabled");
+    assert!(waits, "Create waits for a guest OS to be picked");
 
     rt.click("newvm-vapp-trigger");
     let entries = rt.elements();
@@ -67,13 +78,7 @@ fn creates_a_blank_vm_in_an_existing_vapp_after_its_options_load() {
     let other = choice("shared · Owned by instructor · 1 VM");
     assert!(own.rect[1] < other.rect[1], "your vApps are offered first");
     rt.click(&own.path);
-    rt.click("newvm-os-trigger");
-    let esxi = rt
-        .elements()
-        .into_iter()
-        .find(|e| !e.exiting && e.text.as_deref() == Some("VMware ESXi 8.0 or later"))
-        .expect("ESXi among the guest OS types");
-    rt.click(&esxi.path);
+    pick_os(&mut rt, "VMware ESXi 8.0 or later");
     rt.click("newvm-nested");
 
     rt.click("newvm-memory/value/input");
@@ -108,6 +113,7 @@ fn creates_a_vm_using_the_selected_catalog_iso() {
     rt.click("new-vm");
     ready(&mut rt);
     enter(&mut rt, "newvm-name", "catalog-lab");
+    pick_os(&mut rt, "Ubuntu Linux (64-bit)");
     rt.click("newvm-source/segment1");
     rt.wait_for("the ISO picker", |ui| {
         ui.find("newvm-iso-trigger").is_some()
@@ -141,6 +147,7 @@ fn recovers_from_an_unreadable_file_and_creates_a_vm_with_the_uploaded_iso() {
     rt.click("new-vm");
     ready(&mut rt);
     enter(&mut rt, "newvm-name", "local-lab");
+    pick_os(&mut rt, "Ubuntu Linux (64-bit)");
     rt.click("newvm-source/segment2");
 
     choose(&mut rt, bad);

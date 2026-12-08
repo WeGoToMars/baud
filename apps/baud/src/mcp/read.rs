@@ -121,7 +121,7 @@ impl Handler {
 
     /// Where a new machine can go.
     #[tool(
-        description = "Lists where a new machine can go and what it can be. Each place (VDC, node, cluster or resource pool) comes with its storages, networks, stores and groups. Also gives common guest OS types, best known first (`os_query` filters; other ids work), the most CPUs and memory, whether a new VM can expose hardware virtualization, and how names are cleaned. appliance_path also reads an OVA's sizes and properties (asks the owner first). vm_create and iso_upload take these ids.",
+        description = "Lists deployment targets (VDC, node, cluster, or resource pool) with their storage, networks, stores, groups, guest OS types (filterable via os_query), CPU/memory limits, nested virtualization support, and name rules. Providing appliance_path inspects an OVA's sizes and properties after user approval. Use the returned IDs with vm_create and iso_upload.",
         input_schema = input::<CreateOptionsParams>(),
         annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]

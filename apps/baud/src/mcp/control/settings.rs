@@ -101,11 +101,9 @@ pub struct HardwareParams {
     pub add_disk_gib: Option<u64>,
     /// Video memory in MiB: one of the sizes in the hardware part's limits.
     pub video_memory_mib: Option<u64>,
-    /// A guest OS type's id: vm_create_options lists common ones; others the platform knows
-    /// work too.
+    /// Guest OS type ID (from vm_get or vm_create_options, or any ID the platform accepts).
     pub guest_os: Option<String>,
-    /// Expose hardware virtualization to the guest, so it can run a hypervisor (ESXi, nested
-    /// VMs). Not on Proxmox VE.
+    /// Expose hardware virtualization to the guest (not supported on Proxmox VE).
     pub nested_virtualization: Option<bool>,
 }
 

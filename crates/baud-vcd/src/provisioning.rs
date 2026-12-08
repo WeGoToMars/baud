@@ -49,138 +49,62 @@ use baud_core::{
 use serde_json::Value;
 
 use crate::client::Client;
-use crate::facet::text;
+use crate::facet::{text, uint};
 use crate::model::TaskJson;
 use crate::{VcdProvider, convert, ctx};
 
 pub(crate) use delete::{UNDEPLOY_TYPE, UNDEPLOY_XML, delete_verdict};
 use join::{Joined, Joining};
-use places::{caps, joinable, place, store_of, upload_catalogs};
+use places::{caps, default_hardware, joinable, place, store_of, upload_catalogs};
 use upload::tasks;
 
 /// VCD's limit on vApp, VM, media and catalog item names.
 const NAME_MAX: usize = 128;
 
-/// Common VMware guest ids. The role a lab user has can't read the site's own list
-/// (`/api/supportedSystemsInfo` answers 405), so this is fixed; all are valid from vmx-19 on,
-/// but ESXi 8 from vmx-20. Other ids the site knows work too: it checks them.
-const GUEST_OS: &[(&str, &str, OsFamily)] = &[
-    ("ubuntu64Guest", "Ubuntu Linux (64-bit)", OsFamily::Linux),
-    (
-        "debian12_64Guest",
-        "Debian GNU/Linux 12 (64-bit)",
-        OsFamily::Linux,
-    ),
-    (
-        "debian11_64Guest",
-        "Debian GNU/Linux 11 (64-bit)",
-        OsFamily::Linux,
-    ),
-    (
-        "rhel9_64Guest",
-        "Red Hat Enterprise Linux 9 (64-bit)",
-        OsFamily::Linux,
-    ),
-    (
-        "rhel8_64Guest",
-        "Red Hat Enterprise Linux 8 (64-bit)",
-        OsFamily::Linux,
-    ),
-    (
-        "rockylinux_64Guest",
-        "Rocky Linux (64-bit)",
-        OsFamily::Linux,
-    ),
-    ("almalinux_64Guest", "AlmaLinux (64-bit)", OsFamily::Linux),
-    (
-        "sles15_64Guest",
-        "SUSE Linux Enterprise 15 (64-bit)",
-        OsFamily::Linux,
-    ),
-    ("fedora64Guest", "Fedora Linux (64-bit)", OsFamily::Linux),
-    (
-        "vmwarePhoton64Guest",
-        "VMware Photon OS (64-bit)",
-        OsFamily::Linux,
-    ),
-    (
-        "other5xLinux64Guest",
-        "Other 5.x or later Linux (64-bit)",
-        OsFamily::Linux,
-    ),
-    (
-        "other4xLinux64Guest",
-        "Other 4.x Linux (64-bit)",
-        OsFamily::Linux,
-    ),
-    ("otherLinux64Guest", "Other Linux (64-bit)", OsFamily::Linux),
-    (
-        "windows11_64Guest",
-        "Microsoft Windows 11 (64-bit)",
-        OsFamily::Windows,
-    ),
-    (
-        "windows9_64Guest",
-        "Microsoft Windows 10 (64-bit)",
-        OsFamily::Windows,
-    ),
-    (
-        "windows2019srvNext_64Guest",
-        "Microsoft Windows Server 2022 (64-bit)",
-        OsFamily::Windows,
-    ),
-    (
-        "windows2019srv_64Guest",
-        "Microsoft Windows Server 2019 (64-bit)",
-        OsFamily::Windows,
-    ),
-    (
-        "windows9Server64Guest",
-        "Microsoft Windows Server 2016 (64-bit)",
-        OsFamily::Windows,
-    ),
-    ("freebsd14_64Guest", "FreeBSD 14 (64-bit)", OsFamily::Other),
-    ("freebsd13_64Guest", "FreeBSD 13 (64-bit)", OsFamily::Other),
-    (
-        "vmkernel8Guest",
-        "VMware ESXi 8.0 or later",
-        OsFamily::Other,
-    ),
-    ("vmkernel7Guest", "VMware ESXi 7.x", OsFamily::Other),
-    ("otherGuest64", "Other (64-bit)", OsFamily::Other),
-];
+/// Hardware version capabilities and guest OS list for `vdc` (e.g. `vmx-21`). Tenants can
+/// read this per-VDC endpoint even when `/api/supportedSystemsInfo` returns 405.
+pub(crate) async fn hardware_version(client: &Client, vdc: &str, version: &str) -> Result<Value> {
+    let href = format!("{}/hwv/{version}", vdc.trim_end_matches('/'));
+    client.get(&href, "get hardware version").await
+}
 
-pub(crate) fn guest_os() -> Vec<GuestOs> {
-    GUEST_OS
+/// Every guest OS type in a hardware version's reply, with its family.
+fn os_types(hwv: &Value) -> impl Iterator<Item = (&Value, OsFamily)> {
+    list(hwv, "/supportedOperatingSystems/operatingSystemFamilyInfo")
         .iter()
-        .map(|&(id, label, family)| GuestOs {
-            id: id.into(),
-            label: label.into(),
-            family,
+        .flat_map(|f| {
+            let family = match text(f, "name") {
+                Some("Linux") => OsFamily::Linux,
+                Some(n) if n.contains("Windows") => OsFamily::Windows,
+                _ => OsFamily::Other,
+            };
+            list(f, "/operatingSystem")
+                .iter()
+                .map(move |os| (os, family))
+        })
+}
+
+/// Guest OS types marked `supportedForCreate`, in the order returned by the site.
+pub(crate) fn guest_os(hwv: &Value) -> Vec<GuestOs> {
+    os_types(hwv)
+        .filter(|(os, _)| os.get("supportedForCreate").and_then(Value::as_bool) == Some(true))
+        .filter_map(|(os, family)| {
+            Some(GuestOs {
+                id: text(os, "internalName")?.to_owned(),
+                label: text(os, "name")?.to_owned(),
+                family,
+            })
         })
         .collect()
 }
 
-fn family(os: &str) -> OsFamily {
-    match GUEST_OS.iter().find(|g| g.0 == os) {
-        Some(g) => g.2,
-        None if os.starts_with("win") => OsFamily::Windows,
-        None if os.contains("Linux") || os.contains("linux") => OsFamily::Linux,
-        None => OsFamily::Other,
-    }
-}
-
-/// The new disk's controller: paravirtual SCSI for Linux and ESXi 6.5 or later (ESXi 7.0
-/// dropped the LSI Logic drivers, so its installer would find no disk); LSI Logic SAS where the
-/// installer may have no paravirtual driver (Windows, BSDs, older ESXi, anything else).
-fn disk_adapter(os: &str) -> &'static str {
-    let new_esxi = os.starts_with("vmkernel")
-        && !matches!(os, "vmkernelGuest" | "vmkernel5Guest" | "vmkernel6Guest");
-    if family(os) == OsFamily::Linux || new_esxi {
-        "5"
-    } else {
-        "4"
-    }
+/// Default disk controller `adapterType` for `os` from the site's hardware version metadata,
+/// falling back to paravirtual SCSI (`"5"`).
+fn disk_adapter(hwv: &Value, os: &str) -> String {
+    os_types(hwv)
+        .find(|(g, _)| text(g, "internalName") == Some(os))
+        .and_then(|(g, _)| uint(g.get("defaultHardDiskAdapterType")?, "value"))
+        .map_or_else(|| "5".into(), |code| code.to_string())
 }
 
 pub(crate) fn list<'a>(v: &'a Value, pointer: &str) -> &'a [Value] {
@@ -245,10 +169,9 @@ struct Job<'a> {
     made: Made,
 }
 
-/// Where in a VDC a new VM goes, resolved from [`NewVm`]: the VDC's link for the action that
-/// makes its vApp, or the joined vApp's recompose link; the storage policy and org network
-/// hrefs, and the hardware version to build with.
+/// Target placement in a VDC resolved from [`NewVm`].
 struct Placement {
+    vdc: String,
     link: String,
     storage: Option<String>,
     network: Option<(String, String)>,
@@ -308,30 +231,39 @@ impl Provisioning for VcdProvider {
             .unwrap_or_default();
         let catalogs = upload_catalogs(client, self.inner.info.principal.realm.as_deref()).await?;
         let stores: Vec<ImageStore> = catalogs.iter().filter_map(|c| store_of(c, conn)).collect();
-        let vdcs = futures::future::join_all(hrefs.iter().map(|h| async move {
+        let (profiles, stores) = (list(&profiles, "/record"), stores.as_slice());
+        let vdcs = futures::future::join_all(hrefs.iter().map(|&h| async move {
             let (vdc, groups) =
                 futures::join!(client.get::<Value>(h, "get vdc"), joinable(client, h, me));
             let vdc = vdc.ok()?;
-            let policy = match vdc
-                .pointer("/defaultComputePolicy/href")
-                .and_then(Value::as_str)
-            {
-                Some(p) => client.get::<Value>(p, "get compute policy").await.ok(),
-                None => None,
-            };
+            let mut p = place(&vdc, profiles, stores, conn)?;
             // A site that refuses the vApp query still takes new vApps.
-            Some((vdc, policy, groups.unwrap_or_default()))
+            p.groups = groups.unwrap_or_default();
+            let policy = async {
+                let href = vdc.pointer("/defaultComputePolicy/href")?.as_str()?;
+                client.get::<Value>(href, "get compute policy").await.ok()
+            };
+            // The guest OS types of the hardware version new VMs get here.
+            let guests = async {
+                let version = default_hardware(&vdc)
+                    .ok_or_else(|| Error::Protocol("the VDC lists no hardware versions".into()))?;
+                Ok::<_, Error>(guest_os(&hardware_version(client, h, &version).await?))
+            };
+            let (policy, guests) = futures::join!(policy, guests);
+            Some((p, caps(&vdc, policy.as_ref()), guests))
         }))
         .await;
         let limits = crate::hardware::LIMITS;
         let (mut max_cpus, mut max_memory_mib) = (0, 0);
-        let mut places = Vec::new();
-        for (vdc, policy, groups) in vdcs.into_iter().flatten() {
-            let Some(mut p) = place(&vdc, list(&profiles, "/record"), &stores, conn) else {
-                continue;
-            };
-            p.groups = groups;
-            let (c, m) = caps(&vdc, policy.as_ref());
+        let (mut places, mut types) = (Vec::new(), Vec::<GuestOs>::new());
+        for (p, (c, m), guests) in vdcs.into_iter().flatten() {
+            // Fail if the guest OS list is unreadable; otherwise the picker would vanish and all VMs
+            // would default to "Other (64-bit)".
+            for g in guests? {
+                if !types.iter().any(|t| t.id == g.id) {
+                    types.push(g);
+                }
+            }
             max_cpus = max_cpus.max(c);
             max_memory_mib = max_memory_mib.max(m);
             places.push(p);
@@ -342,7 +274,7 @@ impl Provisioning for VcdProvider {
         }
         Ok(NewVmOptions {
             places,
-            guest_os: guest_os(),
+            guest_os: types,
             max_cpus,
             max_memory_mib,
             nested_virtualization: true,

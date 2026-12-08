@@ -332,20 +332,25 @@ async fn hardware() {
     .await;
 }
 
-/// A VM for a nested ESXi, with `BAUD_VCD_GUEST=1`: an unknown guest OS type id comes back as
-/// the site's own error and leaves nothing; a VM made as "VMware ESXi 8.0 or later" with
-/// hardware virtualization exposed reads back both. Then, while it's off: a change the site
-/// refuses (an unknown type) leaves the switch as it was, a guest OS change alone leaves it on,
-/// and CPUs with the switch off change together.
+/// Lab test (`BAUD_VCD_GUEST=1`): verifies VDC guest OS options, nested ESXi creation with
+/// hardware virtualization, disk controller selection, and hardware edits while powered off.
 #[tokio::test]
 #[ignore = "needs a Cloud Director lab"]
 async fn guest_type() {
     lab::run(Some("BAUD_VCD_GUEST"), connect(), async |p| {
         let name = "baud-test-guest";
-        if p.list_vms(false).await?.iter().any(|v| v.name == name) {
-            return Err(fail(format!("a VM named {name} exists; not touching it")));
+        for taken in p.list_vms(false).await?.iter().map(|v| &v.name) {
+            if [name, "baud-test-other"].contains(&taken.as_str()) {
+                return Err(fail(format!("a VM named {taken} exists; not touching it")));
+            }
         }
         let prov = p.provisioning().unwrap();
+        let offered = prov.options().await?.guest_os;
+        println!("New VM offers {} guest OS types", offered.len());
+        assert!(
+            offered.iter().any(|g| g.id == "vmkernel8Guest"),
+            "no ESXi 8"
+        );
         let place = place(p).await?.r#ref;
         let spec = |guest: &str| NewVm {
             name: name.into(),
@@ -390,14 +395,8 @@ async fn guest_type() {
             assert_eq!(c.guest_os.as_deref(), Some("vmkernel8Guest"));
             assert_eq!(c.nested_virtualization, Some(true));
             // ESXi's installer finds a disk only on paravirtual SCSI ("5").
-            let made = p.inner.vm_entity(&vm, "get vm").await?;
-            let adapters: Vec<&Value> = (crate::provisioning::list(&made, "/section").iter())
-                .flat_map(|s| crate::provisioning::list(s, "/diskSection/diskSettings"))
-                .map(|d| &d["adapterType"])
-                .collect();
-            println!("    disk adapters: {adapters:?}");
-            let pvscsi = adapters.iter().all(|a| a["value"] == "5");
-            assert!(!adapters.is_empty() && pvscsi, "{adapters:?}");
+            assert_eq!(disks_as_the_site_says(p, &vm, "vmkernel8Guest").await?, "5");
+            println!("    Edit hardware offers {} types", c.limits.guest_os.len());
             let listed = c.limits.guest_os.iter().any(|g| g.id == "vmkernel7Guest");
             assert!(listed, "the picker lacks ESXi 7");
 
@@ -443,9 +442,44 @@ async fn guest_type() {
             Ok(())
         };
         let outcome = AssertUnwindSafe(body()).catch_unwind().await;
-        settle(outcome, remove(p, &vm, name).await)
+        settle(outcome, remove(p, &vm, name).await)?;
+
+        let other = NewVm {
+            name: "baud-test-other".into(),
+            nested_virtualization: false,
+            ..spec("otherGuest64")
+        };
+        let vm = make(prov, other, "Other (64-bit)").await?;
+        let disks = disks_as_the_site_says(p, &vm, "otherGuest64").await;
+        settle(Ok(disks.map(drop)), remove(p, &vm, "baud-test-other").await)
     })
     .await;
+}
+
+/// The adapter code of the VM's disks, after checking they all have the one the VM's VDC
+/// gives `os` at the VM's hardware version, read straight from the site's reply.
+async fn disks_as_the_site_says(p: &VcdProvider, vm: &ObjectRef, os: &str) -> Result<String> {
+    use crate::provisioning::{hardware_version, list};
+    let made = p.inner.vm_entity(vm, "get vm").await?;
+    let adapters: Vec<String> = (list(&made, "/section").iter())
+        .flat_map(|s| list(s, "/diskSection/diskSettings"))
+        .map(|d| d["adapterType"]["value"].as_str().unwrap_or("?").to_owned())
+        .collect();
+    let rec = p.inner.record(vm).await?;
+    let version = format!("vmx-{}", rec.hardware_version.unwrap_or(0));
+    let hwv = hardware_version(&p.inner.client, rec.vdc.as_deref().unwrap_or("?"), &version);
+    let hwv = hwv.await?;
+    let families = list(&hwv, "/supportedOperatingSystems/operatingSystemFamilyInfo");
+    let site = (families.iter())
+        .flat_map(|f| list(f, "/operatingSystem"))
+        .find(|o| o["internalName"] == os)
+        .map(|o| o["defaultHardDiskAdapterType"]["value"].to_string());
+    println!("    {os} at {version}: disks on {adapters:?}, the site's default {site:?}");
+    let site = site.ok_or_else(|| fail(format!("{version} doesn't list {os}")))?;
+    match !adapters.is_empty() && adapters.iter().all(|a| *a == site) {
+        true => Ok(site),
+        false => Err(fail(format!("{os}'s disks aren't on {site}: {adapters:?}"))),
+    }
 }
 
 /// Small ISOs from the lab's catalogs; the first one found of each list is used.

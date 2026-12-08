@@ -363,7 +363,7 @@ fn form(f: &NewVmForm, o: &NewVmOptions, k: &Kit, popups: &mut Vec<El>) -> El {
             &choices,
             current.as_deref(),
             f,
-            None,
+            Some("Select…"),
             k,
             popups,
             |s, id| {
