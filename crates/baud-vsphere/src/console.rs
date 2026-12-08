@@ -4,7 +4,10 @@ use baud_core::{ConsoleEndpoint, Consoles, Error, ObjectRef, Result, Trust};
 use secrecy::SecretString;
 use url::Url;
 
-use crate::{VsphereProvider, convert, vim, vm_moref};
+use crate::client::{Client, Login};
+use crate::convert::{self, ServiceContent, ctx};
+use crate::vim::{self, MoRef, ObjSpec, PropSpec};
+use crate::{VsphereProvider, first_prop, vm_moref, xml};
 
 #[async_trait::async_trait]
 impl Consoles for VsphereProvider {
@@ -13,27 +16,92 @@ impl Consoles for VsphereProvider {
     /// thumbprint the ticket names (see `console_tls`); on standalone ESXi it is the endpoint we
     /// connected to. The ticket is single-use and short-lived.
     async fn open(&self, vm: &ObjectRef) -> Result<ConsoleEndpoint> {
-        let m = vm_moref(vm)?;
-        let resp = self
-            .inner
-            .client
-            .call(&vim::acquire_ticket(&m, "webmks"), "console ticket")
-            .await?;
-        let t = convert::mks_ticket(&resp)
-            .ok_or_else(|| Error::Protocol("unreadable console ticket".into()))?;
-        let endpoint_host = self.inner.endpoint.host_str().unwrap_or_default();
-        let url = convert::webmks_url(&t, &self.inner.endpoint, self.inner.platform.vcenter)
-            .ok_or_else(|| Error::Protocol("console ticket names an unusable host".into()))?;
-        let host = Url::parse(&url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_owned))
-            .unwrap_or_default();
-        let tls = console_tls(&t, &host, endpoint_host, &self.inner.trust);
-        Ok(ConsoleEndpoint::VmwareMks {
-            url: SecretString::from(url),
-            tls,
-        })
+        let i = &self.inner;
+        let t = webmks_ticket(&i.client, &vm_moref(vm)?).await?;
+        endpoint(&t, &i.endpoint, i.platform.vcenter, &i.trust)
     }
+}
+
+/// Opens VM `moid`'s console with the one-time clone ticket of a `vmrc://` link for `host`, as
+/// the ESXi Host Client and the vSphere Client hand out. It signs in with
+/// `SessionManager.CloneSession`, reads the VM's name and takes a WebMKS ticket as
+/// [`Consoles::open`] does. It always signs out afterwards, even when the caller stops waiting.
+/// `tls` says how to trust `host`, and the console's server too when that is the same host. If
+/// the server refuses the ticket because it was used or has expired, the error says to launch
+/// the link again. So does a session that ends, because a clone ticket can't sign in twice.
+pub async fn console_from_clone_ticket(
+    host: &str,
+    port: Option<u16>,
+    ticket: &SecretString,
+    tls: Trust,
+    moid: &str,
+) -> Result<(ConsoleEndpoint, String)> {
+    let invalid = |message: &str| Error::Invalid {
+        message: message.into(),
+        ctx: ctx("console link"),
+    };
+    let port = port.map(|p| format!(":{p}")).unwrap_or_default();
+    let at = Url::parse(&format!("https://{host}{port}/"))
+        .map_err(|_| invalid("The link's server address isn't valid."))?;
+    let client = Client::new(&at, &tls, Login::CloneTicket(ticket.clone()))?;
+    let vm = MoRef::new("VirtualMachine", moid);
+    // A task of its own: dropping this future doesn't skip the logout.
+    let opened = tokio::spawn(async move {
+        let opened = async {
+            let sc = client.service_content().await?;
+            client.login().await?;
+            let name = vm_name(&client, &sc, &vm).await?;
+            let t = webmks_ticket(&client, &vm).await?;
+            Ok((endpoint(&t, &at, sc.about.is_vcenter(), &tls)?, name))
+        };
+        let opened = opened.await;
+        baud_net::warn_cleanup(client.logout().await, "logout");
+        opened
+    });
+    match opened.await.unwrap_or(Err(Error::Cancelled)) {
+        Err(Error::Auth(_)) => Err(invalid(baud_core::vmrc::ONCE)),
+        opened => opened,
+    }
+}
+
+async fn webmks_ticket(client: &Client, vm: &MoRef) -> Result<convert::MksTicket> {
+    let ticket = vim::acquire_ticket(vm, "webmks");
+    let resp = client.call(&ticket, "console ticket").await?;
+    convert::mks_ticket(&resp).ok_or_else(|| Error::Protocol("unreadable console ticket".into()))
+}
+
+async fn vm_name(client: &Client, sc: &ServiceContent, vm: &MoRef) -> Result<String> {
+    let props = PropSpec {
+        kind: "VirtualMachine",
+        paths: &["name"],
+    };
+    let spec = vim::filter_spec(&[props], &[ObjSpec::One(vm)]);
+    let read = vim::retrieve_properties(&sc.property_collector, &spec, None);
+    let resp = client.call(&read, "get vm").await?;
+    let name = first_prop(&resp, "name")
+        .flatten()
+        .map(|n| xml::entity_name(&n.text));
+    name.ok_or(Error::NotFound { ctx: ctx("get vm") })
+}
+
+/// The console a WebMKS ticket opens, taken on a connection to `api` that trusts it as `trust`.
+fn endpoint(
+    t: &convert::MksTicket,
+    api: &Url,
+    vcenter: bool,
+    trust: &Trust,
+) -> Result<ConsoleEndpoint> {
+    let url = convert::webmks_url(t, api, vcenter)
+        .ok_or_else(|| Error::Protocol("console ticket names an unusable host".into()))?;
+    let host = Url::parse(&url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    let tls = console_tls(t, &host, api.host_str().unwrap_or_default(), trust);
+    Ok(ConsoleEndpoint::VmwareMks {
+        url: SecretString::from(url),
+        tls,
+    })
 }
 
 /// Which certificate the console host may present. vCenter runs the VM's console on the ESXi

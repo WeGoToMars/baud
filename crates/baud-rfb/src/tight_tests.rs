@@ -75,6 +75,36 @@ fn jpeg_tile() {
     ));
 }
 
+/// VMware's `B` tile rebuilds a JPEG from the start of the previous one: here the whole
+/// fixture, its size re-inserted, at another place. A tile that can't be rebuilt is skipped.
+#[test]
+fn vmware_b_tile_reuses_the_previous_jpeg() {
+    let jpeg = include_bytes!("../testdata/red16x8.jpg");
+    let mut t = Tight::default();
+    let mut fb = Framebuffer::new(32, 8);
+    let mut msg = vec![0x90];
+    msg.extend(compact(jpeg.len()));
+    msg.extend(jpeg);
+    run(&mut t, &msg, Rect::new(0, 0, 16, 8), &mut fb);
+    // Up to the frame header's size (offset 163), the size itself, then the rest.
+    let program = [&[1, 163, 2, 4, 0, 8, 0, 16, 1, 255][..], &[1, 212, 3]].concat();
+    assert_eq!(163 + 4 + 255 + 212, jpeg.len());
+    let mut msg = vec![0xB0];
+    msg.extend(compact(program.len()));
+    msg.extend(&program);
+    assert!(matches!(
+        run(&mut t, &msg, Rect::new(16, 0, 16, 8), &mut fb),
+        Drawn::Yes
+    ));
+    let p = fb.pixel(24, 4).unwrap();
+    assert!(p[0].abs_diff(200) <= 3 && p[1].abs_diff(30) <= 3, "{p:?}");
+    let broken = [0xB0, 2, 7, 0];
+    assert!(matches!(
+        run(&mut t, &broken, Rect::new(16, 0, 16, 8), &mut fb),
+        Drawn::Skipped(_)
+    ));
+}
+
 #[test]
 fn broken_jpeg_is_skipped_not_fatal() {
     let mut msg = vec![0x90, 4];

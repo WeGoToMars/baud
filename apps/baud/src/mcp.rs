@@ -27,7 +27,7 @@ mod screen;
 #[cfg(test)]
 pub mod testing;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod token;
 
 use std::borrow::Cow;

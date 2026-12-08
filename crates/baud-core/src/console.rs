@@ -39,6 +39,9 @@ pub enum Trust {
     WebPki,
     /// Exactly the leaf certificate with this SHA-256 fingerprint (hex, colons optional).
     PinSha256(String),
+    /// Exactly the leaf certificate with this SHA-1 thumbprint (hex, colons optional): what a
+    /// `vmrc://` link names its server's certificate by.
+    PinSha1(String),
 }
 
 impl Trust {
@@ -47,7 +50,7 @@ impl Trust {
     pub fn for_host(&self, host: &str, server: &str) -> Trust {
         let bare = |h: &str| h.trim_matches(['[', ']']).to_ascii_lowercase();
         match self {
-            Trust::PinSha256(_) if bare(host) == bare(server) => self.clone(),
+            Trust::PinSha256(_) | Trust::PinSha1(_) if bare(host) == bare(server) => self.clone(),
             _ => Trust::WebPki,
         }
     }

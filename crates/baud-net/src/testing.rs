@@ -18,6 +18,8 @@ const CERT: &str = include_str!("../fixtures/tls_localhost_cert.pem");
 const KEY: &str = include_str!("../fixtures/tls_localhost_key.pem");
 /// The SHA-256 fingerprint of [`tls_server`]'s certificate, for clients that pin it.
 pub const CERT_SHA256: &str = "3781391b761248f8af2d981367ec12c45fefcf7538a28ee79b12bb32f52a91d7";
+/// Its SHA-1 (`openssl x509 -noout -fingerprint -sha1`), as a `vmrc://` link names it.
+pub const CERT_SHA1: &str = "FA:DC:81:43:E0:FD:0D:CD:84:8E:7F:DE:37:03:25:54:3B:F4:0B:B1";
 
 pub struct Req {
     pub method: String,
@@ -85,18 +87,22 @@ impl Server {
 
 type Handler = dyn Fn(&Req) -> Resp + Send + Sync;
 
-/// HTTPS with the throwaway certificate.
-pub fn tls_server(handler: impl Fn(&Req) -> Resp + Send + Sync + 'static) -> Server {
+/// A TLS server's side with the throwaway certificate, for a test's own server.
+pub fn server_config() -> rustls::ServerConfig {
     let cert = CertificateDer::from_pem_slice(CERT.as_bytes()).unwrap();
     let key = PrivateKeyDer::from_pem_slice(KEY.as_bytes()).unwrap();
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let cfg = rustls::ServerConfig::builder_with_provider(provider)
+    rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
         .with_single_cert(vec![cert], key)
-        .unwrap();
-    let (cfg, handler): (_, Arc<Handler>) = (Arc::new(cfg), Arc::new(handler));
+        .unwrap()
+}
+
+/// HTTPS with the throwaway certificate.
+pub fn tls_server(handler: impl Fn(&Req) -> Resp + Send + Sync + 'static) -> Server {
+    let (cfg, handler): (_, Arc<Handler>) = (Arc::new(server_config()), Arc::new(handler));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let requests = Arc::new(AtomicUsize::new(0));

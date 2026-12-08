@@ -612,7 +612,7 @@ fn state(said: &str) -> String {
 
 /// Deletes the run's machine once it's off, if its name still starts with `named` and it isn't
 /// someone else's, and checks it's gone.
-async fn remove(p: &dyn Provider, vm: &ObjectRef, named: &str) -> baud_core::Result<()> {
+pub(crate) async fn remove(p: &dyn Provider, vm: &ObjectRef, named: &str) -> baud_core::Result<()> {
     let s = p.get_vm(vm).await?.summary;
     if !s.name.starts_with(named) || s.owned_by_me == Some(false) {
         return Err(fail("not this run's machine"));
@@ -630,7 +630,7 @@ async fn remove(p: &dyn Provider, vm: &ObjectRef, named: &str) -> baud_core::Res
 }
 
 /// A lab step that didn't go as planned, in words the failure shows.
-fn fail(why: impl Into<String>) -> Error {
+pub(crate) fn fail(why: impl Into<String>) -> Error {
     Error::Invalid {
         message: why.into(),
         ctx: baud_core::ErrorCtx::new("lab"),
@@ -638,7 +638,7 @@ fn fail(why: impl Into<String>) -> Error {
 }
 
 /// Waits for the platform's task to end; an error unless it succeeded.
-async fn ended(p: &dyn Provider, task: TaskHandle) -> baud_core::Result<()> {
+pub(crate) async fn ended(p: &dyn Provider, task: TaskHandle) -> baud_core::Result<()> {
     let mut last = task.info.clone();
     if !last.state.is_terminal() {
         let mut watch = p.tasks().watch(task.info.r#ref.clone());

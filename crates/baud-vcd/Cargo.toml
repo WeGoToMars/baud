@@ -27,6 +27,8 @@ url.workspace = true
 lab = ["baud-core/lab"]
 
 [dev-dependencies]
+# The lab's console check (`src/lab.rs`).
+baud-console.workspace = true
 baud-core = { workspace = true, features = ["mock"] }
 baud-net = { workspace = true, features = ["testing"] }
 

@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
+mod about_baud;
 mod activity;
 mod agents;
 mod attention;
@@ -27,6 +28,8 @@ mod guest;
 mod hardware;
 mod history;
 mod lease;
+mod link_handler;
+mod links;
 mod logging;
 mod mcp;
 mod media;
@@ -51,7 +54,7 @@ mod workflows;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use baud_core::{Action, ConnectionId, DenyReason, ObjectRef, Verdict};
+use baud_core::{Action, DenyReason, ObjectRef, Verdict};
 use baud_engine::{AppState, Command, Engine, Facet};
 use rows::Filter;
 use rune::{App, AppHandle, AppSpec, Chrome, CloseResponse, QuitCleanup, QuitResponse, Tx};
@@ -162,7 +165,8 @@ impl State {
         // `-- demo` adds the demo provider, in debug and `tooling` builds.
         #[cfg(any(test, debug_assertions, feature = "tooling"))]
         if rune::extra_args().iter().any(|a| a == "demo") {
-            engine.add_provider(baud_core::mock::MockProvider::demo(ConnectionId::new()));
+            let demo = baud_core::mock::MockProvider::demo(baud_core::ConnectionId::new());
+            engine.add_provider(demo);
         }
         for problem in std::mem::take(&mut self.problems) {
             engine.dispatch(Command::Notify(baud_engine::NoticeKind::Error, problem));
@@ -432,6 +436,7 @@ fn app(
             problems,
             capture,
             favorites,
+            links,
             mcp,
         } = profiles();
         let rows = profiles.iter().map(config::Profile::connecting);
@@ -443,6 +448,7 @@ fn app(
         };
         s.ui.capture.settings = capture;
         s.ui.favorites = favorites;
+        s.ui.links.settings = links;
         s.mcp.settings = mcp;
         s
     })
@@ -453,8 +459,10 @@ fn app(
     })
     .on_window(attention::on_window(windows))
     // In the app menu on macOS; Windows has no menu bar here and Linux no native menu.
+    .menu_item(about_baud::menu_item())
     .menu_item(agents::menu_item())
     .menu_item(logging::open_folder_item())
+    .on_open_url(links::on_open_url)
     .on_close_request(close_requested)
     .on_quit_request(quit_requested)
     .on_quit(on_quit)
@@ -497,6 +505,10 @@ fn sign_out(s: &mut State) -> impl FnOnce() + Send + use<> {
 }
 
 fn main() {
+    // Only `vmrc://` launch arguments are links (Windows, Linux; macOS asks the bundle).
+    rune::url_schemes(["vmrc"]);
+    // Wayland's app_id and X11's WM_CLASS: names the desktop file, so docks match the window.
+    rune::set_app_id("io.github.wegotomars.baud");
     if !rune::is_headless() {
         // One baud per user: launching it again brings the running one's window forward
         // (Rune's default reopen). A run on another connections file (labs) runs beside it.
@@ -513,10 +525,7 @@ fn main() {
         let bundled = cfg!(target_os = "macos")
             && std::env::current_exe()
                 .is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"));
-        if !bundled
-            && let Err(e) =
-                rune::set_app_icon(include_bytes!("../../../assets/icon.png").as_slice())
-        {
+        if !bundled && let Err(e) = rune::set_app_icon(about_baud::ICON) {
             tracing::warn!("app icon ({e})");
         }
     }
@@ -539,8 +548,10 @@ fn launch_app() -> App<State> {
                 engine.runtime_handle().spawn(close_on_signal(closer));
             }
             s.start(post);
+            link_handler::on_ready(s, windows.clone());
             mcp::on_ready(s, windows);
             console::record::look_for_ffmpeg(s);
+            links::on_ready(s, tx);
             tx.instant();
         });
     })

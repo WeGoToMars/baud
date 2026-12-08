@@ -1,6 +1,7 @@
 //! Headless user workflows with Rune. Tests here drive the app through rendered controls
 //! and check the outcomes visible to the user or the peer.
 
+mod about;
 mod agents;
 mod capture;
 
@@ -9,6 +10,7 @@ mod connections;
 mod console;
 mod groups;
 mod inventory;
+mod links;
 mod media;
 mod notes;
 mod provisioning;

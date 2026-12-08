@@ -171,6 +171,41 @@ pub fn serve_recorded(
     serve_screen(rt, width, height, None)
 }
 
+/// `endpoint`'s console behind TLS with baud-net's test certificate, on a port of its own: the
+/// `wss://127.0.0.1:<port>/` a Cloud Director `vmrc://` link names (its SHA-1 is `CERT_SHA1`).
+/// It takes one connection, as the console does.
+#[cfg(test)]
+pub fn over_tls(rt: &tokio::runtime::Handle, endpoint: &ConsoleEndpoint) -> String {
+    use secrecy::ExposeSecret;
+    let ConsoleEndpoint::Vnc { url, .. } = endpoint else {
+        panic!("a fake console's endpoint");
+    };
+    let plain = url.expose_secret();
+    let plain = plain
+        .trim_start_matches("ws://")
+        .trim_end_matches('/')
+        .to_owned();
+    let listener = rt
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind localhost");
+    let port = listener.local_addr().expect("local address").port();
+    let tls = Arc::new(baud_net::testing::server_config());
+    let tls = tokio_rustls::TlsAcceptor::from(tls);
+    rt.spawn(async move {
+        let Ok((tcp, _)) = listener.accept().await else {
+            return;
+        };
+        let Ok(mut tls) = tls.accept(tcp).await else {
+            return;
+        };
+        let Ok(mut console) = tokio::net::TcpStream::connect(plain).await else {
+            return;
+        };
+        let _ = tokio::io::copy_bidirectional(&mut tls, &mut console).await;
+    });
+    format!("wss://127.0.0.1:{port}/")
+}
+
 /// [`serve_recorded`] showing `screen` and nothing moving: a guest whose screen a test knows.
 #[cfg(test)]
 pub fn serve_still(

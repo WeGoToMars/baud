@@ -56,6 +56,8 @@ thiserror = "2"
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 url = "2"
+# baud-core: plain percent-decoding of vmrc:// links (already built for url).
+percent-encoding = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 # Proxmox: HTTP reason phrases, which is where PVE puts its error messages.
 hyper = { version = "1", default-features = false, features = ["http1"] }

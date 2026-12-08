@@ -9,6 +9,7 @@ Native desktop VM manager for **VMware Cloud Director**, **Proxmox VE**, and **v
 - **Unified inventory**: Manage VMs, containers, vApps, and pools across all connections in one table.
 - **Power and snapshots**: Control power states and take, revert, or delete snapshots.
 - **Built-in console**: View and interact in the main window, pop-outs, or picture-in-picture; capture PNGs and MP4s (`ffmpeg`).
+- **Console links**: Open `vmrc://` links from Cloud Director's "Launch VM Remote Console" and the ESXi Host Client's "Launch remote console". A VM in a saved vSphere connection opens from its row; any other console opens in its own window.
 - **Provisioning**: Create VMs from scratch, ISOs, disk images, or OVF/OVA packages, and upload ISOs.
 - **Monitoring and notes**: Track live tasks, history, resource usage, guest tools, and Markdown notes.
 - **Security**: OS keychain or external secret files (never inline passwords), plus OS TLS trust or SHA-256 certificate pinning.
@@ -66,6 +67,8 @@ user = "administrator@vsphere.local"
 
 - **Secrets**: Stored in the OS keychain or referenced via `password_file` / `secret_file` (inline passwords are rejected).
 - **Capture & favorites**: Stored in `[capture]` and `[favorites]` in `connections.toml` and managed in the UI.
+- **vmrc:// links**: Opened by baud when no other app opens them. If another app (such as VMware Remote Console) has them, baud asks at each launch until you choose, and saves the choice in `[links]`. Change it in **About baud** (the app menu on macOS, the foot of the sidebar elsewhere).
+- **Update check**: **About baud** checks GitHub for a newer release each time it opens, sending only baud's user agent.
 - **Logs**: Written to `baud.log` in `~/Library/Logs/baud` (macOS), `%LOCALAPPDATA%\baud\Logs` (Windows), or `~/.local/state/baud/logs` (Linux); filter with `BAUD_LOG`.
 
 ## Agent access (MCP)

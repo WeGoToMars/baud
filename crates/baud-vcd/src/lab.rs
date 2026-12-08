@@ -13,16 +13,18 @@ use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use baud_console::{ConsoleSession, ConsoleStatus, InputPolicy};
 use baud_core::lab::{self, fail, on, progress, settle, sh, var, wait, write_iso, write_raw_disk};
+use baud_core::vmrc::{self, Link};
 use baud_core::{
-    Action, BootChange, CdDrive, ConnectionId, Error, Firmware, HardwareChange, IpMode, IsoImage,
-    Media, NewVm, NicChange, NicSpec, ObjectRef, Phase, PowerOp, PowerState, Progress, Provider,
-    Provisioning, Result, SnapshotSpec, TaskHandle, Upload, VmSource,
+    Action, BootChange, CdDrive, ConnectionId, ConsoleEndpoint, Error, Firmware, HardwareChange,
+    IpMode, IsoImage, Media, NewVm, NicChange, NicSpec, ObjectRef, Phase, PowerOp, PowerState,
+    Progress, Provider, Provisioning, Result, SnapshotSpec, TaskHandle, Trust, Upload, VmSource,
 };
 use futures::{FutureExt, StreamExt};
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 
 use crate::{VcdConfig, VcdProvider};
@@ -352,6 +354,77 @@ async fn notes() {
         lab::gone(p, "baud-test-notes").await
     })
     .await;
+}
+
+/// A `vmrc://` link as Cloud Director's portal makes it, with `BAUD_VCD_VMRC=1`: a console
+/// ticket for a blank scratch VM powered on, in the portal's shape (the host's port
+/// percent-encoded, `thumbprint=` the console proxy's SHA-1, `path=` empty, `websocket=` encoded
+/// only in part). It parses, and its console URL alone, pinned to that SHA-1, connects up to a
+/// frame. Nothing of the ticket or the link is printed.
+#[tokio::test]
+#[ignore = "needs a Cloud Director lab"]
+async fn vmrc_link() {
+    lab::run(Some("BAUD_VCD_VMRC"), connect(), async |p| {
+        scratch(p, "baud-test-vmrc", None, async |vm| {
+            wait(p, p.power(vm, PowerOp::On).await?, "power on").await?;
+            let path = format!("{}/screen/action/acquireMksTicket", p.inner.vm_path(vm)?);
+            let t: crate::model::MksTicket =
+                p.inner.client.post(&path, None, "console ticket").await?;
+            let host = t.host.split(':').next().unwrap_or(&t.host);
+            let proxy = format!("https://{host}/")
+                .parse()
+                .map_err(|_| fail("bad host"))?;
+            let sha1 = baud_net::probe_sha1(&proxy).await?;
+            println!("  the console proxy presents {sha1}");
+            let enc = |s: &str| s.replace(':', "%3A").replace('/', "%2F");
+            let link = format!(
+                "vmrc://{host}%3A443/?thumbprint={}&path=&websocket=wss://{host}%3A443/{};{}",
+                enc(&sha1),
+                t.port,
+                enc(t.ticket.expose_secret())
+            );
+            let link = SecretString::from(link);
+            let Ok(Link::Websocket {
+                url,
+                host,
+                port,
+                sha1: named,
+            }) = vmrc::parse(link.expose_secret())
+            else {
+                return Err(fail("the link doesn't parse as a console URL"));
+            };
+            println!("  parsed: host {host}, port {port:?}, thumbprint {named:?}");
+            let sha1 = named.filter(|s| *s == sha1);
+            let sha1 = sha1.ok_or_else(|| fail("the link's thumbprint isn't the proxy's"))?;
+            let tls = Trust::PinSha1(sha1);
+            first_frame(ConsoleEndpoint::VmwareMks { url, tls }).await
+        })
+        .await?;
+        lab::gone(p, "baud-test-vmrc").await
+    })
+    .await;
+}
+
+/// Opens `endpoint` view-only and waits up to 30 s for it to connect and draw a frame.
+async fn first_frame(endpoint: ConsoleEndpoint) -> Result<()> {
+    let rt = tokio::runtime::Handle::current();
+    let session = ConsoleSession::connect_on(&rt, endpoint, InputPolicy::ViewOnly);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while session.frames() == 0 && Instant::now() < deadline {
+        if let ConsoleStatus::Disconnected(why) = session.status() {
+            return Err(fail(format!("the console ended: {why:?}")));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (status, frames) = (session.status(), session.frames());
+    session.close();
+    match status {
+        ConsoleStatus::Connected { width, height, .. } if frames > 0 => {
+            println!("  console {width}x{height}, {frames} frame(s)");
+            Ok(())
+        }
+        status => Err(fail(format!("no console frame in time: {status:?}"))),
+    }
 }
 
 /// The VM's first drive, checked to hold `want`.

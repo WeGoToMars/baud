@@ -62,6 +62,8 @@ use crate::vim::{MoRef, ObjSpec, PropSpec};
 use crate::xml::Node;
 use feed::feed;
 
+pub use console::console_from_clone_ticket;
+
 pub struct VsphereConfig {
     pub conn: ConnectionId,
     /// `https://vcenter.example/` or `https://esxi.example/`; the path is ignored.
@@ -114,7 +116,7 @@ pub async fn connect(cfg: VsphereConfig) -> Result<Arc<VsphereProvider>> {
     let client = Client::new(
         &cfg.endpoint,
         &trust,
-        Login {
+        Login::Password {
             user: cfg.user.clone(),
             password: cfg.password,
         },

@@ -19,14 +19,22 @@ pub fn pane(c: &Console, show_stats: bool, fit: bool, k: &Kit) -> El {
 /// A console's screen with its status bar, or why there's no screen. With `fit`, the guest's
 /// resolution follows the screen's size.
 pub fn pane_at(c: &Console, place: Place, show_stats: bool, fit: bool, k: &Kit) -> El {
+    // A link's console has no fresh ticket to reconnect with.
+    let retry = !c.rowless;
     let session = match &c.link {
-        Link::Failed(why) => return problem(place, k, "Couldn't open the console", why.clone()),
+        Link::Failed(why) => {
+            return problem(place, k, "Couldn't open the console", why.clone(), retry);
+        }
         Link::Open(session) => session,
         Link::Requesting(_) => return requesting(k),
     };
     let connected = match session.status() {
         ConsoleStatus::Disconnected(reason) => {
-            return problem(place, k, "The console disconnected", reason.to_string());
+            let mut why = reason.to_string();
+            if c.rowless {
+                why = format!("{why}\n{}", baud_core::vmrc::ONCE);
+            }
+            return problem(place, k, "The console disconnected", why, retry);
         }
         ConsoleStatus::Connected { width, height, .. } => Some((width, height)),
         ConsoleStatus::Connecting => None,
@@ -103,7 +111,7 @@ pub(super) fn fit_hint(
 ) -> El {
     let (vm, name) = (c.vm.clone(), c.name.clone());
     let words = fit_hint_words(short, vmware);
-    let memory = vmware.then(|| {
+    let memory = (vmware && !c.rowless).then(|| {
         Button::new("Video memory…")
             .variant(ButtonVariant::Neutral)
             .control_size(rune_kit::ControlSize::Small)
@@ -161,21 +169,24 @@ fn main_dialog(s: &mut State, place: Place, open: impl FnOnce(&mut State)) {
     }
 }
 
-/// Over the screen while the guest ignores the mouse: VMware sends pointer positions only to
-/// guests running its mouse driver (VMware Tools, or Linux's built-in one), so Windows Setup and
-/// a fresh Windows see no mouse at all. The keyboard works.
+/// Over the screen while the guest takes no pointer positions: VMware sends those only to guests
+/// running its mouse driver (VMware Tools, or Linux's built-in one). Windows Setup and a fresh
+/// Windows follow relative motion instead, so the console captures the pointer on a click
+/// (`ConsoleView`), and VMware Tools makes that unnecessary.
 pub(super) fn mouse_hint(c: &Console, place: Place, k: &Kit) -> El {
     let (vm, name) = (c.vm.clone(), c.name.clone());
-    let install = Button::new("Install VMware Tools…")
-        .variant(ButtonVariant::Neutral)
-        .control_size(rune_kit::ControlSize::Small)
-        .on_press(move |s: &mut State| {
-            main_dialog(s, place, |s| {
-                crate::guest::ask_install_tools(s, vm.clone(), name.clone())
+    let install = (!c.rowless).then(|| {
+        Button::new("Install VMware Tools…")
+            .variant(ButtonVariant::Neutral)
+            .control_size(rune_kit::ControlSize::Small)
+            .on_press(move |s: &mut State| {
+                main_dialog(s, place, |s| {
+                    crate::guest::ask_install_tools(s, vm.clone(), name.clone())
+                })
             })
-        })
-        .build(k)
-        .key("console-mouse-install");
+            .build(k)
+            .key("console-mouse-install")
+    });
     // Hiding hands the keys back to the guest.
     let hide = Button::new("Hide")
         .variant(ButtonVariant::GhostMuted)
@@ -188,7 +199,7 @@ pub(super) fn mouse_hint(c: &Console, place: Place, k: &Kit) -> El {
         })
         .build(k)
         .key("console-mouse-hide");
-    let words = "The mouse doesn't reach this guest";
+    let words = "Click the screen to use the mouse here, and press Esc to let go";
     row()
         .key("console-mouse-hint")
         .w_full()
@@ -207,29 +218,26 @@ pub(super) fn mouse_hint(c: &Console, place: Place, k: &Kit) -> El {
                 .shrink()
                 .min_w(0.0),
         )
-        .child(install)
+        .children(install)
         .child(hide)
 }
 
 /// A failed or ended console: what happened, wrapped to the pane, and a way back in (a fresh
-/// ticket) or out.
-fn problem(place: Place, k: &Kit, title: &str, detail: String) -> El {
-    let buttons = row()
-        .gap(8.0)
-        .pt(8.0)
-        .child(
-            Button::new("Reconnect")
-                .on_press(move |s: &mut State| reconnect(s, place, Default::default()))
-                .build(k)
-                .key("console-retry"),
-        )
-        .child(
-            Button::new("Close")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut State| close_at(s, place))
-                .build(k)
-                .key("console-problem-close"),
-        );
+/// ticket, with `retry`) or out.
+fn problem(place: Place, k: &Kit, title: &str, detail: String, retry: bool) -> El {
+    let retry = retry.then(|| {
+        Button::new("Reconnect")
+            .on_press(move |s: &mut State| reconnect(s, place, Default::default()))
+            .build(k)
+            .key("console-retry")
+    });
+    let buttons = row().gap(8.0).pt(8.0).children(retry).child(
+        Button::new("Close")
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(move |s: &mut State| close_at(s, place))
+            .build(k)
+            .key("console-problem-close"),
+    );
     col()
         .key("console-problem")
         .w_full()

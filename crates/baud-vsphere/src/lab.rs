@@ -16,12 +16,13 @@ use std::time::{Duration, Instant};
 
 use baud_console::{ConsoleSession, ConsoleStatus, InputPolicy};
 use baud_core::lab::{self, fail, on, progress, settle, sh, var, wait, write_iso, write_raw_disk};
+use baud_core::vmrc::{self, Link};
 use baud_core::{
-    ConnectionId, Error, NewVm, ObjectRef, Phase, Place, PowerOp, PowerState, Progress, Provider,
-    Result, Upload, VmSource, VmSummary,
+    ConnectionId, ConsoleEndpoint, Error, NewVm, ObjectRef, Phase, Place, PowerOp, PowerState,
+    Progress, Provider, Result, Trust, Upload, VmSource, VmSummary,
 };
 use futures::{FutureExt, StreamExt};
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 
 use crate::{VsphereConfig, VsphereProvider};
 
@@ -249,6 +250,95 @@ async fn remove(p: &VsphereProvider, vm: &ObjectRef) -> Result<()> {
     Err(fail("the VM stayed busy for a minute"))
 }
 
+/// A `vmrc://` link as the ESXi Host Client makes it, with `BAUD_VSPHERE_VMRC=1`: a clone ticket
+/// for a blank scratch VM (no network) powered on, in the Host Client's shape
+/// (`vmrc://clone:<ticket>@<host>/?moid=<id>`, no port). It parses, its `tp-` SHA-1 is the one
+/// the host presents, and it opens the VM's console up to a frame through the endpoint's port
+/// (a tunnel's), pinned to that SHA-1; used again, it says the link works once. The VM is deleted
+/// and a listing shows it gone. Nothing of the ticket or the link is printed.
+#[tokio::test]
+#[ignore = "needs vCenter, ESXi or vcsim"]
+async fn vmrc_link() {
+    const NAME: &str = "baud-test-vmrc";
+    lab::run(Some("BAUD_VSPHERE_VMRC"), connect(), async |p| {
+        if !vms(p, NAME).await?.is_empty() {
+            return Err(fail(format!("a VM named {NAME} exists; not touching it")));
+        }
+        let prov = p.provisioning().ok_or_else(|| fail("no provisioning"))?;
+        let place = prov.options().await?.places.into_iter().next();
+        let place = place.ok_or_else(|| fail("nowhere to create VMs"))?;
+        let spec = NewVm {
+            name: NAME.into(),
+            place: place.r#ref,
+            storage: None,
+            network: None,
+            cpus: Some(1),
+            memory_mib: Some(256),
+            guest_os: None,
+            firmware: None,
+            source: VmSource::Blank {
+                disk_gib: 1,
+                iso: None,
+            },
+            power_on: true,
+            group: None,
+        };
+        let vm = prov.create_vm(spec, Progress::ignore()).await?;
+        println!("created {NAME}, powered on");
+        let checks = AssertUnwindSafe(async {
+            let api = &p.inner.endpoint;
+            let take = crate::vim::simple("AcquireCloneTicket", &p.inner.sc.session_manager);
+            let resp = p.inner.client.call(&take, "clone ticket").await?;
+            let ticket = resp
+                .text_of("returnval")
+                .ok_or_else(|| fail("no clone ticket"))?;
+            let at = api.host_str().unwrap_or_default();
+            let link = format!("vmrc://clone:{ticket}@{at}/?moid={}", vm.id.as_str());
+            let link = SecretString::from(link);
+            let Ok(Link::Clone {
+                host,
+                port,
+                ticket,
+                sha1,
+                moid,
+            }) = vmrc::parse(link.expose_secret())
+            else {
+                return Err(fail("the link doesn't parse as a clone ticket"));
+            };
+            println!("  parsed: host {host}, port {port:?}, moid {moid}, tp- {sha1:?}");
+            let probed = baud_net::probe_sha1(api).await?;
+            println!("  the host presents {probed}");
+            let sha1 = sha1.filter(|s| *s == probed);
+            let sha1 = sha1.ok_or_else(|| fail("the ticket's tp- isn't the host's SHA-1"))?;
+            let open = || {
+                let pin = Trust::PinSha1(sha1.clone());
+                crate::console_from_clone_ticket(&host, api.port(), &ticket, pin, &moid)
+            };
+            let (console, name) = open().await?;
+            if name != NAME {
+                return Err(fail("the console isn't the scratch VM's"));
+            }
+            println!("  console of {NAME}, trusting {:?}", console.tls());
+            first_frame(console).await?;
+            match open().await {
+                Err(e) if e.user_message() == baud_core::vmrc::ONCE => {
+                    println!("  the link again: it works once");
+                }
+                Err(_) => return Err(fail("the link again failed, but not as a used ticket")),
+                Ok(_) => return Err(fail("the ticket worked twice")),
+            }
+            Ok(())
+        });
+        let outcome = checks.catch_unwind().await;
+        let cleanup = async {
+            remove(p, &vm).await?;
+            lab::gone(p, NAME).await
+        };
+        settle(outcome, cleanup.await)
+    })
+    .await;
+}
+
 /// The Activity list, with `BAUD_VSPHERE_TASKS=1`: a blank scratch VM (no network) powered on,
 /// then a memory snapshot of it, each read while it runs and cancelled if the server allows it,
 /// with the change feed running (a standalone host lists only its recent tasks). Every task
@@ -362,13 +452,18 @@ async fn partial(p: &VsphereProvider, store: &ObjectRef, tag: &str) -> Result<Ve
 /// draw a frame.
 async fn console_frame(p: &VsphereProvider, vm: &ObjectRef) -> Result<()> {
     let consoles = p.consoles().ok_or_else(|| fail("no consoles"))?;
-    let endpoint = consoles.open(vm).await?;
+    first_frame(consoles.open(vm).await?).await
+}
+
+/// Opens `endpoint` view-only and waits up to 30 s for it to connect and draw a frame.
+async fn first_frame(endpoint: ConsoleEndpoint) -> Result<()> {
     let rt = tokio::runtime::Handle::current();
     let session = ConsoleSession::connect_on(&rt, endpoint, InputPolicy::ViewOnly);
     let deadline = Instant::now() + Duration::from_secs(30);
     while session.frames() == 0 && Instant::now() < deadline {
-        if let ConsoleStatus::Disconnected(why) = session.status() {
-            return Err(fail(format!("the console ended: {why:?}")));
+        // The server's words stay unprinted: they could echo a link's ticket.
+        if let ConsoleStatus::Disconnected(_) = session.status() {
+            return Err(fail("the console ended before a frame"));
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -379,7 +474,7 @@ async fn console_frame(p: &VsphereProvider, vm: &ObjectRef) -> Result<()> {
             println!("    console {width}x{height}, {n} frame(s)");
             Ok(())
         }
-        _ => Err(fail(format!("no console frame in time: {status:?}"))),
+        _ => Err(fail("no console frame in time")),
     }
 }
 

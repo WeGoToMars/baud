@@ -31,6 +31,7 @@ mod task;
 mod time;
 pub mod tuning;
 mod vm;
+pub mod vmrc;
 
 pub use actions::{Action, ActionSet, DenyReason, Verdict};
 pub use boot::{

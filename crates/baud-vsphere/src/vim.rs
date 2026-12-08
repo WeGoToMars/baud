@@ -70,6 +70,11 @@ pub fn login(session_manager: &MoRef, user: &str, password: &str) -> String {
     )
 }
 
+/// Holds a one-time ticket, as good as a password while it lasts; never log it.
+pub fn clone_session(session_manager: &MoRef, ticket: &str) -> String {
+    call("CloneSession", session_manager, &el("cloneTicket", ticket))
+}
+
 pub fn logout(session_manager: &MoRef) -> String {
     call("Logout", session_manager, "")
 }

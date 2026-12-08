@@ -98,6 +98,16 @@ struct Shared {
     owner_input: AtomicU64,
     /// Whether to fit the guest's resolution to the view, and the view's size.
     fit: watch::Sender<Fit>,
+    /// The view's relative pointer: whether it holds the pointer captured, and the motion not
+    /// sent yet (less than a guest pixel). Here, as views are rebuilt all the time.
+    capture: Mutex<PointerCapture>,
+}
+
+/// See [`Shared::capture`].
+#[derive(Default)]
+pub(crate) struct PointerCapture {
+    pub(crate) on: bool,
+    pub(crate) rest: [f32; 2],
 }
 
 /// What [`ConsoleSession::fit_guest`] and [`ConsoleSession::set_view_size`] asked for.
@@ -148,6 +158,7 @@ impl Shared {
             typing: Mutex::new(None),
             owner_input: AtomicU64::new(0),
             fit: watch::channel(Fit::default()).0,
+            capture: Mutex::default(),
         }
     }
 
@@ -437,6 +448,14 @@ impl ConsoleSession {
         for k in keys.iter().rev() {
             self.input(InputEvent::Key(k.input(false)));
         }
+    }
+
+    /// The view's relative pointer state ([`Shared::capture`]).
+    pub(crate) fn pointer_capture(&self) -> MutexGuard<'_, PointerCapture> {
+        self.shared
+            .capture
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// A read-only handle on this session's screen and status, for views that must never send

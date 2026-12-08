@@ -32,7 +32,7 @@ use super::policy::Mode;
 use crate::testing::{Rt, SIZE, rt};
 
 mod control;
-mod lab;
+pub(crate) mod lab;
 mod provision;
 mod read;
 
@@ -898,7 +898,7 @@ fn log_requests() {
 /// The connection to the lab `lab` ("pve", "vcd" or "esxi"). Secrets come from the files its
 /// env variables name and are never printed; Proxmox's token secret is copied to a file in
 /// `dir` that only its owner may read.
-fn lab_profile(lab: &str, dir: &std::path::Path) -> crate::config::Profile {
+pub(crate) fn lab_profile(lab: &str, dir: &std::path::Path) -> crate::config::Profile {
     use crate::config::{SecretSource, endpoint};
     let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("set {k}"));
     let user = |k: &str| {

@@ -76,7 +76,8 @@ pub enum RfbEvent {
     /// Keyboard LED bits (VMware `WMVh`, QEMU LED state): Scroll 1, Num 2, Caps 4.
     Leds(u32),
     /// Whether the guest takes absolute pointer positions (VMware `WMVe` bit `0x02`, set when
-    /// the guest runs VMware's mouse driver). Without one the guest ignores PointerEvents.
+    /// the guest runs VMware's mouse driver). Without one it follows only
+    /// [`InputEvent::Motion`].
     AbsolutePointer(bool),
     /// The server now takes guest resolution requests ([`RfbClient::request_guest_size`]):
     /// VMware after its capability message, other servers once they send ExtendedDesktopSize.
@@ -128,6 +129,10 @@ pub struct RfbClient {
     cursor: Cursor,
     qemu_ext_key: bool,
     last_pointer: Option<(u16, u16, u8)>,
+    /// VMware's guest takes no absolute positions: the pointer goes as relative motion, and
+    /// the buttons held as it last went.
+    relative: bool,
+    relative_buttons: u8,
     /// Keys the guest holds down, oldest first, and a Windows key the user holds that the guest
     /// hasn't seen yet.
     held: Vec<KeyInput>,
@@ -152,6 +157,8 @@ impl RfbClient {
             cursor: Cursor::default(),
             qemu_ext_key: false,
             last_pointer: None,
+            relative: false,
+            relative_buttons: 0,
             held: Vec::new(),
             windows: None,
             guest_resize: GuestResize::No,
@@ -256,8 +263,17 @@ impl RfbClient {
         }
         match (self.cfg.input, ev) {
             (InputPolicy::ViewOnly, _) => false,
+            (InputPolicy::Full, InputEvent::Pointer { buttons, .. }) if self.relative => {
+                let m = vmware::relative_buttons(&mut self.relative_buttons, buttons);
+                m.map(|m| self.out.push_back(m)).is_some()
+            }
             (InputPolicy::Full, InputEvent::Pointer { x, y, buttons }) => {
                 self.pointer(x, y, buttons)
+            }
+            (InputPolicy::Full, InputEvent::Motion { dx, dy }) => {
+                let m = vmware::relative_pointer(dx, dy, self.relative_buttons, 0, 0);
+                let go = self.relative && (dx, dy) != (0, 0);
+                go.then(|| self.out.push_back(m)).is_some()
             }
             (InputPolicy::Full, InputEvent::Key(k)) => self.held_key(k),
             (InputPolicy::Full, InputEvent::ReleaseKeys) => {
@@ -550,8 +566,8 @@ impl RfbClient {
     /// A keepalive for a server that must not get a WebSocket Ping: VMware's MKS closes the
     /// connection on one (code 1000, no reason). Asks for one pixel instead (a non-incremental
     /// 1x1 request at 0,0), which ESXi and Cloud Director answer with a small update (the 16x16 tile
-    /// at 0,0, or just the heartbeat). `false` for the other dialects, which answer a Ping, so the
-    /// caller sends that.
+    /// at 0,0, or just the capability flags). `false` for the other dialects, which answer a Ping,
+    /// so the caller sends that.
     pub fn keepalive(&mut self) -> bool {
         let vmware = self.cfg.dialect == Dialect::Vmware;
         if vmware && self.is_ready() {
@@ -717,17 +733,12 @@ impl RfbClient {
 
     fn vmware_rect(&mut self, r: &mut Reader<'_>, e: i32, rect: Rect) -> Step<()> {
         match e {
-            vmware::WMV_SESSION => {
-                r.take(4)?;
-                let n = r.u8()? as usize;
-                r.take(n)?;
-            }
             vmware::WMV_CURSOR => self.events.extend(self.cursor.vmware(r, rect)?),
             vmware::WMV_CURSOR_STATE => {
                 let flags = r.u16()?;
-                self.events.push_back(RfbEvent::AbsolutePointer(
-                    flags & vmware::CURSOR_ABSOLUTE != 0,
-                ));
+                let absolute = flags & vmware::CURSOR_ABSOLUTE != 0;
+                self.relative = !absolute;
+                self.events.push_back(RfbEvent::AbsolutePointer(absolute));
                 let visible = flags & vmware::CURSOR_VISIBLE != 0;
                 self.events.extend(self.cursor.set_visible(visible));
             }
@@ -740,7 +751,7 @@ impl RfbClient {
                 let leds = r.u32()?;
                 self.events.push_back(RfbEvent::Leds(leds));
             }
-            vmware::WMV_HEARTBEAT => {
+            vmware::WMV_CAPS64 => {
                 r.take(8)?;
             }
             e => {

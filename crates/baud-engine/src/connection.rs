@@ -597,6 +597,12 @@ impl Engine {
         );
     }
 
+    /// Runs `task` as shutdown runs a sign-in: it gets `LOGIN_GRACE` to finish, and so to log
+    /// out what it signed in to, before it's cancelled.
+    pub fn spawn_sign_in(&self, task: impl Future<Output = ()> + Send + 'static) {
+        track(&self.shared.logins, self.runtime.spawn(task));
+    }
+
     /// Signs in to connection `conn` (a saved profile, or one being added) without showing it
     /// until the login succeeds, and returns the attempt's number for
     /// [`Engine::abandon_sign_in`].

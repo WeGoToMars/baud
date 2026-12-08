@@ -7,15 +7,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use baud_core::{
-    Change, ChangeHint, ConnectionId, Error, ObjectKind, ObjectRef, PowerOp, PowerState, Provider,
-    TaskState, Trust, conformance,
+    Change, ChangeHint, ConnectionId, ConsoleEndpoint, Error, ObjectKind, ObjectRef, PowerOp,
+    PowerState, Provider, TaskState, Trust, conformance,
 };
-use baud_net::testing::{CERT_SHA256, Req, Resp, Sessions, tls_server};
+use baud_net::testing::{CERT_SHA1, CERT_SHA256, Req, Resp, Sessions, tls_server};
 use futures::StreamExt;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 
 use crate::vim::{self, MoRef};
-use crate::{VsphereConfig, VsphereProvider, connect};
+use crate::{VsphereConfig, VsphereProvider, connect, console_from_clone_ticket};
 
 /// The SOAP method a request calls.
 fn method(req: &Req) -> &str {
@@ -538,4 +538,138 @@ async fn recent_tasks_fall_back_to_the_public_change_feed_when_the_collector_is_
         kept,
         [("task-80", Some("user"), baud_core::TaskState::Running, true)]
     );
+}
+
+/// A `vmrc://` link's clone ticket signs in without a password (`CloneSession` on the host's
+/// session manager), reads the VM's name, opens its console on the host the link names, pinned
+/// to the link's SHA-1 (standalone ESXi sends no thumbprint list), and signs out: also when the
+/// console can't be had, when the caller stops waiting, and when the sign-in reply can't be read.
+/// The server takes each ticket once, and each is offered once: a session that ends says the link
+/// works once instead of signing in again, as a refused ticket does.
+#[tokio::test]
+async fn a_clone_ticket_opens_one_console_and_signs_out() {
+    let tp = CERT_SHA1.replace(':', "-");
+    let ticket = |name: &str| format!("cst-{name}--tp-{tp}--");
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let offers = Arc::new(Mutex::new(HashMap::<String, usize>::new()));
+    let (release, held) = channel::<()>();
+    let held = Mutex::new(held);
+    let (seen, offered) = (calls.clone(), offers.clone());
+    let server = tls_server(move |req| {
+        let (m, body) = (method(req), &req.body);
+        seen.lock().unwrap().push(m.to_owned());
+        let cookie = req.headers.get("cookie").map(String::as_str);
+        let on = |vm: &str| body.contains(&format!(">{vm}</_this><ticketType>webmks<"));
+        let cloned = "<CloneSessionResponse xmlns=\"urn:vim25\"><returnval><key>52c1</key>\
+                      <userName>root</userName></returnval></CloneSessionResponse>";
+        let name = "<RetrievePropertiesExResponse xmlns=\"urn:vim25\"><returnval><objects>\
+                    <obj type=\"VirtualMachine\">67</obj><propSet><name>name</name>\
+                    <val xsi:type=\"xsd:string\">baud-test-67</val></propSet></objects>\
+                    </returnval></RetrievePropertiesExResponse>";
+        let ticket = "<AcquireTicketResponse xmlns=\"urn:vim25\"><returnval><ticket>52a1</ticket>\
+                      <host>localhost.localdomain</host><port>443</port>\
+                      <url>wss://localhost.localdomain:443/ticket/52a1</url></returnval>\
+                      </AcquireTicketResponse>";
+        let off = "<soapenv:Fault><faultcode>ServerFaultCode</faultcode><faultstring>Powered off\
+                   </faultstring><detail><InvalidPowerStateFault xmlns=\"urn:vim25\" \
+                   xsi:type=\"InvalidPowerState\"/></detail></soapenv:Fault>";
+        let manager = "<_this type=\"SessionManager\">ha-sessionmgr</_this><cloneTicket>";
+        let offer = body
+            .split_once(manager)
+            .and_then(|(_, t)| t.split('<').next());
+        match m {
+            "RetrieveServiceContent" => {
+                Resp::new(200, include_str!("../fixtures/esx_service_content.xml"))
+            }
+            "CloneSession" => {
+                let offer = offer.unwrap_or_default();
+                let mut offered = offered.lock().unwrap();
+                let times = offered.entry(offer.to_owned()).or_default();
+                *times += 1;
+                let reply = match offer.starts_with("cst-garbled") {
+                    true => "<CloneSessionResponse xmlns=\"urn:vim25\"/>",
+                    false => cloned,
+                };
+                match *times == 1 && offer.contains("--tp-") {
+                    true => soap(200, reply).header("set-cookie", "vmware_soap_session=c1; Path=/"),
+                    false => Resp::new(500, include_str!("../fixtures/vc_login_bad.xml")),
+                }
+            }
+            _ if cookie != Some("vmware_soap_session=c1") => {
+                Resp::new(500, include_str!("../fixtures/vc_notauth.xml"))
+            }
+            // The session ends on the server while the name is read.
+            "RetrievePropertiesEx" if body.contains(">70</obj>") => {
+                Resp::new(500, include_str!("../fixtures/vc_notauth.xml"))
+            }
+            "RetrievePropertiesEx" if body.contains(">69</obj>") => {
+                let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                soap(200, name)
+            }
+            "RetrievePropertiesEx" => soap(200, name),
+            "AcquireTicket" if on("67") => soap(200, ticket),
+            "AcquireTicket" => soap(500, off),
+            "Logout" => soap(200, "<LogoutResponse xmlns=\"urn:vim25\"/>"),
+            _ => Resp::new(404, ""),
+        }
+    });
+    let (host, port) = (server.url.host_str().unwrap(), server.url.port());
+    let pin = Trust::PinSha1(CERT_SHA1.into());
+    let open = |ticket: &str, moid: &'static str| {
+        let (ticket, pin) = (SecretString::from(ticket.to_owned()), pin.clone());
+        async move { console_from_clone_ticket(host, port, &ticket, pin, moid).await }
+    };
+    let taken = |calls: &Mutex<Vec<String>>| std::mem::take(&mut *calls.lock().unwrap());
+    let once = "This link works once. Launch it again from the portal.";
+
+    let (console, name) = open(&ticket("opens"), "67").await.unwrap();
+    assert_eq!(name, "baud-test-67");
+    let ConsoleEndpoint::VmwareMks { url, tls } = console else {
+        panic!("not a WebMKS console: {console:?}");
+    };
+    let want = format!("wss://127.0.0.1:{}/ticket/52a1", port.unwrap());
+    assert_eq!((url.expose_secret(), tls), (want.as_str(), pin.clone()));
+    let all = [
+        "RetrieveServiceContent",
+        "CloneSession",
+        "RetrievePropertiesEx",
+        "AcquireTicket",
+        "Logout",
+    ];
+    assert_eq!(taken(&calls), all);
+
+    assert!(open(&ticket("off"), "68").await.is_err());
+    assert_eq!(taken(&calls).last().map(String::as_str), Some("Logout"));
+
+    let expired = open(&ticket("expires"), "70").await.unwrap_err();
+    assert_eq!(expired.user_message(), once);
+    let read = [
+        "RetrieveServiceContent",
+        "CloneSession",
+        "RetrievePropertiesEx",
+        "Logout",
+    ];
+    assert_eq!(taken(&calls), read, "no second CloneSession");
+
+    let garbled = open(&ticket("garbled"), "67").await;
+    assert!(garbled.is_err());
+    let cookie_ended = ["RetrieveServiceContent", "CloneSession", "Logout"];
+    assert_eq!(taken(&calls), cookie_ended, "the reply's session ends");
+
+    // Given up on while the name is read: the session still ends.
+    let gave_up = tokio::time::timeout(Duration::from_millis(500), open(&ticket("held"), "69"));
+    assert!(gave_up.await.is_err(), "held at the VM's name");
+    release.send(()).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while calls.lock().unwrap().last().map(String::as_str) != Some("Logout") {
+        assert!(std::time::Instant::now() < deadline, "no Logout");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    taken(&calls);
+
+    let used = open("cst-used", "67").await.unwrap_err();
+    assert_eq!(used.user_message(), once);
+    assert_eq!(taken(&calls), all[..2]);
+    let offered = offers.lock().unwrap();
+    assert!(offered.values().all(|&n| n == 1), "a ticket offered twice");
 }

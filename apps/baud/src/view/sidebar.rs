@@ -74,6 +74,10 @@ pub(super) fn sidebar(app: &AppState, s: &State, k: &Kit, layer: &mut Vec<El>) -
     if let Some(activity) = activity_section(s, k) {
         sb = sb.footer(activity);
     }
+    // macOS has About baud in the app menu; Windows and Linux have no menu bar here.
+    if !cfg!(target_os = "macos") {
+        sb = sb.footer(crate::about_baud::entry(k));
+    }
     sb.build(k)
 }
 
