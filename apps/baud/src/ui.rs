@@ -63,6 +63,7 @@ pub struct Ui {
     pub attention: attention::Attention,
     /// The "Type text" dialog's delay between keys, in milliseconds, as last used.
     pub type_delay_ms: u32,
+    pub console_typing: config::console_typing::Settings,
     /// The screenshot settings, and a screenshot on its way to the clipboard.
     pub capture: console::CaptureUi,
     /// The ISO picker's uploads under way, and the store last used on each connection.
@@ -245,6 +246,7 @@ impl Default for Ui {
             conn_edit: None,
             attention: Default::default(),
             type_delay_ms: TYPE_INTERVAL.as_millis() as u32,
+            console_typing: Default::default(),
             capture: Default::default(),
             iso_uploads: Default::default(),
             record: Default::default(),

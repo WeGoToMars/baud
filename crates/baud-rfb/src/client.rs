@@ -16,6 +16,9 @@ use crate::reader::{Reader, Step, Stop};
 use crate::tight::{Drawn, Tight};
 use crate::{RfbError, vmware};
 
+mod clipboard;
+pub use clipboard::CutText;
+
 /// Which server family we talk to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
@@ -87,6 +90,8 @@ pub enum RfbEvent {
     /// The guest's pointer shape changed. `None` while there is none to draw: the guest hides it
     /// (a text console sends one clear pixel), or the server hasn't sent one.
     Cursor(Option<Arc<CursorShape>>),
+    /// The server sent a clipboard message.
+    Clipboard(CutText),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -601,13 +606,8 @@ impl RfbClient {
             }
             // Bell.
             2 => {}
-            // The guest's clipboard, skipped. A negative length is the extended format.
-            3 => {
-                r.take(3)?;
-                let len = r.i32()?;
-                let size = check_limit("clipboard bytes", len.unsigned_abs() as usize, TEXT_BYTES)?;
-                r.take(size)?;
-            }
+            // ServerCutText.
+            3 => self.events.push_back(clipboard::server_cut(r)?),
             vmware::MSG if self.cfg.dialect == Dialect::Vmware => {
                 let sub = r.u8()?;
                 let len = r.u16()? as usize;

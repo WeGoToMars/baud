@@ -26,6 +26,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::{Grant, ToolError, access, answer, open, shoot, sleep};
 use crate::mcp::bridge::{self, Bridge};
+use crate::mcp::policy::{Value, decide};
 use crate::mcp::screen::{self, Screen};
 
 const TOOK_OVER: &str = "The owner took over the console.";
@@ -516,25 +517,52 @@ impl Run<'_> {
     /// Types `text` to the end, with progress, unless the owner types already. It stops when
     /// the owner takes over, access ends or the call is cancelled.
     async fn type_text(&mut self, text: &str) -> Result<(), Stop> {
-        if self.session().typing().is_some() {
-            return Err(Stop::Failed(
-                "The owner is typing in this console; try again once they're done.".into(),
-            ));
-        }
-        let typing = (self.session().type_text(text)).map_err(|e| Stop::Failed(e.to_string()))?;
-        self.hands.typing = Some(typing.clone());
-        while !typing.finished() {
-            if typing.stopped() {
-                self.ours()?;
-                return Err(Stop::Failed(
-                    "The typing was stopped before the end.".into(),
-                ));
+        let vm = self.g.vm.clone();
+        let (every, mut changes, mut policy) = self
+            .b
+            .on_ui(move |s, _| {
+                (
+                    s.ui.console_typing.speed(&vm).interval(),
+                    s.mcp.typing_policy.subscribe(),
+                    s.mcp.settings.policy.clone(),
+                )
+            })
+            .await?;
+        let call = self.g.leave.call.clone();
+        let cancelled = self.b.cancellation();
+        let allowed = move || {
+            if cancelled() {
+                return false;
             }
+            match changes.has_changed() {
+                Ok(true) => policy = changes.borrow_and_update().clone(),
+                Ok(false) => {}
+                Err(_) => return false,
+            }
+            decide(&call, &mut policy, Instant::now()).value() == Value::Allow
+        };
+        self.ours()?;
+        let typing = self
+            .session()
+            .type_for_agent(text, every, self.owner, allowed)
+            .map_err(|e| Stop::Failed(e.to_string()))?;
+        self.hands.typing = Some(typing.clone());
+        while !typing.finished() && !typing.stopped() {
             let (done, total) = (self.typed + typing.typed(), self.to_type);
             let say = format!("Typed {done} of {total} characters");
             self.b.progress(done as f64, total as f64, say).await;
-            sleep(self.b, ACTION_CHECK_EVERY).await?;
-            self.check().await?;
+            tokio::select! {
+                biased;
+                () = self.b.cancelled() => return Err(Stop::Error(bridge::cancelled())),
+                () = typing.wait() => break,
+                () = tokio::time::sleep(ACTION_CHECK_EVERY) => self.check().await?,
+            }
+        }
+        self.check().await?;
+        if typing.stopped() {
+            return Err(Stop::Failed(
+                "The typing was stopped before the end.".into(),
+            ));
         }
         self.hands.typing = None;
         self.typed += typing.total();

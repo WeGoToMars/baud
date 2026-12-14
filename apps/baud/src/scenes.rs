@@ -23,6 +23,7 @@ pub const ALL: &[(&str, fn(&mut State))] = &[
     ("details", fill_details),
     ("console", fill_console),
     ("console-popout", fill_popout),
+    ("console-clipboard", fill_clipboard),
     ("new-vm", fill_new_vm),
     ("new-vm-vapp", fill_new_vm_vapp),
     ("delete-confirm", fill_delete_confirm),
@@ -350,6 +351,10 @@ pub fn fill_loading(s: &mut State) {
 /// `console`: a console open on pfsense-edge, served by a local test server, with its status
 /// bar showing a second's worth of numbers.
 pub fn fill_console(s: &mut State) {
+    demo_console(s, None);
+}
+
+fn demo_console(s: &mut State, clipboard: Option<&str>) {
     use std::sync::OnceLock;
     use std::time::Duration;
 
@@ -358,7 +363,10 @@ pub fn fill_console(s: &mut State) {
     let rt = RT
         .get_or_init(|| tokio::runtime::Runtime::new().expect("tokio runtime"))
         .handle();
-    let endpoint = crate::fake_console::serve(rt, 1280, 800);
+    let (endpoint, guest) = crate::fake_console::serve_recorded(rt, 1280, 800);
+    if let Some(text) = clipboard {
+        guest.send_clipboard(text);
+    }
     let session =
         baud_console::ConsoleSession::connect_on(rt, endpoint, baud_console::InputPolicy::Full);
     let start = Instant::now();
@@ -385,6 +393,14 @@ pub fn fill_popout(s: &mut State) {
     crate::console_window::pop_out(s, &mut rune::Tx::default(), crate::console::Place::Main);
     let size = popout_size(Some((1280, 800)), s.ui.console_stats);
     rune::scene_window(popout_spec(0, "pfsense-edge".into(), size));
+}
+
+fn fill_clipboard(s: &mut State) {
+    demo_console(s, Some("Text from the demo guest"));
+    s.ui.popup = crate::Popup::ConsoleMenu(
+        crate::console::Place::Main,
+        crate::console::ToolMenu::Clipboard,
+    );
 }
 
 /// The demo window with the New VM dialog's form on the demo provider's options.

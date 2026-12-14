@@ -39,7 +39,7 @@ pub struct CaptureUi {
     clip: Option<(ObjectRef, ClipboardImage)>,
 }
 
-/// What a console's window says after a capture, until it is closed or the next one replaces it.
+/// Feedback for a console action.
 pub struct Note {
     title: &'static str,
     /// The file's name, or why it failed; nothing for a copy.
@@ -63,9 +63,13 @@ impl Note {
 
     /// A screenshot put on the clipboard.
     pub fn copied() -> Note {
+        Self::message("Screenshot copied", "")
+    }
+
+    pub(super) fn message(title: &'static str, text: &str) -> Note {
         Note {
-            title: "Screenshot copied",
-            text: String::new(),
+            title,
+            text: text.into(),
             saved: None,
             failed: false,
         }
@@ -99,7 +103,7 @@ pub fn tell(s: &mut State, vm: &ObjectRef, note: Note) {
     ));
 }
 
-/// The console's capture message, as a toast for its window's toast region.
+/// A message in the console window's toast region.
 pub fn note_toast(c: &Console, place: Place, k: &Kit) -> Option<El> {
     let note = c.note.as_ref()?;
     let clear = move |s: &mut State| {

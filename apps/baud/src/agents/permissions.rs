@@ -19,6 +19,7 @@ use rune_kit::{
 
 use super::machine::{console_access, grant_left};
 use crate::State;
+use crate::config::console_typing::Speed;
 use crate::mcp::permit::{capital, key_label, mode_label, setting};
 use crate::mcp::policy::{Check, Key, Machine, Mode, Policy, Rule, Scope, Source, Value};
 use crate::view::facts;
@@ -262,8 +263,24 @@ fn settings(s: &State, k: &Kit) -> El {
         Shown::Everywhere => out.child(mode_everywhere(s, k)),
         Shown::Connection(c) => out.child(connection_mode(s, *c, k)),
         Shown::Machine(vm) => {
-            let access = facts().item_el("Console access", console_access(s, vm, k));
-            out.child(access.build(k))
+            let mut console = facts().item_el("Console access", console_access(s, vm, k));
+            if app.row(vm).is_some() {
+                let speeds = [Speed::Standard, Speed::Fast, Speed::Turbo];
+                let current = s.ui.console_typing.speed(vm);
+                let picked = speeds.iter().position(|&speed| speed == current);
+                let vm = vm.clone();
+                let typing = SegmentedControl::new(
+                    &["Standard (15 ms)", "Fast (5 ms)", "Turbo (0 ms)"],
+                    picked,
+                )
+                .label("Typing speed")
+                .fit()
+                .on_pick(move |s, i, _| crate::console::set_typing_speed(s, &vm, speeds[i]))
+                .build(k)
+                .key("agent-typing-speed");
+                console = console.item_el("Typing speed", typing);
+            }
+            out.child(console.build(k))
         }
     };
     let Some(writable) = writable else {
@@ -330,7 +347,10 @@ fn mode_everywhere(s: &State, k: &Kit) -> El {
             ButtonVariant::Danger
         })
         .help("Full access everywhere until baud quits, other people's machines included")
-        .on_press(|s: &mut State| s.mcp.settings.policy.yolo ^= true);
+        .on_press(|s: &mut State| {
+            s.mcp.settings.policy.yolo ^= true;
+            crate::mcp::settle(s);
+        });
     let mut out = col().key("mode-everywhere").gap(10.0).child(
         row()
             .gap(16.0)

@@ -10,6 +10,7 @@ Native desktop VM manager for **VMware Cloud Director**, **Proxmox VE**, and **v
 - **Power and snapshots**: Control power states and take, revert, or delete snapshots.
 - **Hardware**: Edit CPUs, memory, disks, and the guest OS type, and expose hardware virtualization for a nested hypervisor such as ESXi.
 - **Built-in console**: View and interact in the main window, pop-outs, or picture-in-picture; capture PNGs and MP4s (`ffmpeg`).
+- **Clipboard**: Send text to the guest or copy the latest text it shared. If clipboard sharing is disabled, use **Type text** to send keystrokes.
 - **Console links**: Open `vmrc://` links from Cloud Director's "Launch VM Remote Console" and the ESXi Host Client's "Launch remote console". A VM in a saved vSphere connection opens from its row; any other console opens in its own window.
 - **Provisioning**: Create VMs from scratch, ISOs, disk images, or OVF/OVA packages (with size and property options on Cloud Director and vSphere), and upload ISOs.
 - **Monitoring and notes**: Track live tasks, history, resource usage, guest tools, and Markdown notes.
@@ -84,6 +85,8 @@ Off by default. Enable in **Agents → Setup** (or `[mcp] enabled = true`) to se
 | **Full access** | Allowed | Allowed | Allowed |
 
 Configure global, per-connection, per-VM, and per-action rules in **Agents → Permissions**, and inspect or approve live calls in **Agents → Calls**.
+
+To adjust how fast an agent types, select a machine in **Agents → Permissions**.
 
 ## License
 

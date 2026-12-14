@@ -114,6 +114,8 @@ const NO_TOKEN: &str = "baud's agent server needs its token: send Authorization:
 pub struct Mcp {
     /// What `[mcp]` says.
     pub settings: crate::config::mcp::Settings,
+    /// Typing runs off the UI thread and needs to see revocations before the next character.
+    typing_policy: watch::Sender<policy::Policy>,
     /// The snapshot feed and the app's handle, from `on_ready` on.
     feed: Option<(watch::Receiver<Arc<AppState>>, AppHandle<State>)>,
     /// The server while it runs.
@@ -146,6 +148,7 @@ impl Default for Mcp {
         let asked = move || _ = app.get().map(|app| app.update(crate::attention::on_asks));
         Self {
             settings: Default::default(),
+            typing_policy: watch::Sender::new(policy::Policy::default()),
             feed: None,
             running: None,
             asks: Arc::new(Asks::new(CALL_WAIT, asked)),
@@ -327,10 +330,10 @@ pub fn save(s: &State, work: policy::Save) {
     }
 }
 
-/// Withdraws the console asks the owner's settings now allow by themselves, as once access to
-/// their machine is given: a call waiting on one decides again, and runs. For after each
-/// change to the settings.
-fn settle(s: &State) {
+/// Sends the updated policy to active typing jobs. Pending console calls that
+/// no longer need approval wake up and recheck their permissions.
+pub fn settle(s: &State) {
+    let _ = s.mcp.typing_policy.send(s.mcp.settings.policy.clone());
     let (mut p, now) = (s.mcp.settings.policy.clone(), std::time::Instant::now());
     s.mcp.asks.settle(|ask| {
         let console = ask.keys.contains(&policy::Key::Console);

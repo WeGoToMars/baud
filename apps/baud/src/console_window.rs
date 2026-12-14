@@ -367,7 +367,9 @@ fn popout_poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     crate::wake(tx, crate::Wake::Recording, console::record::next_tick(c));
     tx.set_title(title);
     let stats = s.ui.console_stats;
+    let now = std::time::Instant::now();
     console::poll(console_mut(s, i), stats, tx)
+        | console::poll_transfers(s, console::Place::Slot(i), now, tx)
 }
 
 /// Keys typed in a pop-out go to the guest: focus its screen whenever the window comes forward.

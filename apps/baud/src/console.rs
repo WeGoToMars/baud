@@ -7,6 +7,7 @@
 //! connection.
 
 mod capture;
+mod clipboard;
 mod menu;
 pub mod record;
 mod screen;
@@ -22,10 +23,12 @@ use baud_core::{ConnectionId, Error, ObjectRef, Provider};
 use baud_engine::Seen;
 use rune::Tx;
 
+use crate::config::console_typing::{self, Speed};
 use crate::console_window;
 use crate::{Modal, Popup, State};
 
 pub use capture::{CaptureUi, create_file, note_toast, png, poll as poll_clipboard};
+pub use clipboard::poll as poll_transfers;
 pub use record::{CustomSize, RecordUi};
 pub use screen::{pane, pane_at};
 pub use toolbar::{POP_OUT, TO_MAIN, toolbar};
@@ -41,8 +44,9 @@ pub struct Console {
     pub mouse_hint_hidden: bool,
     /// The size the user hid the "didn't grow to fit" hint for.
     pub fit_hint_hidden: Option<(u16, u16)>,
-    /// What the last screenshot or recording came to, shown in the console's window.
+    /// Feedback for the last capture or clipboard action.
     pub note: Option<capture::Note>,
+    clipboard: clipboard::Transfers,
     /// The recording on its way, if it records. Dropping it stops it.
     pub recording: Option<crate::ffmpeg::Recorder>,
     /// The view options' "Send all keys to the machine": even keys this window acts on go to the
@@ -105,6 +109,7 @@ impl Readout {
 pub enum ToolMenu {
     /// Ctrl+Alt+Del's other chords.
     Keys,
+    Clipboard,
     Capture,
     View,
 }
@@ -128,6 +133,7 @@ impl Console {
             mouse_hint_hidden: false,
             fit_hint_hidden: None,
             note: None,
+            clipboard: Default::default(),
             recording: None,
             all_keys: false,
             agent: Default::default(),
@@ -240,6 +246,7 @@ pub fn reconnect(s: &mut State, place: Place, seen: Seen) {
     let Some(c) = at_mut(s, place) else { return };
     // A recording ends with its connection: a new one doesn't carry on with it.
     c.recording = None;
+    c.clipboard = Default::default();
     // Dropping the old session closes its connection.
     if let Link::Open(old) = std::mem::replace(&mut c.link, Link::Requesting(attempt)) {
         old.close();
@@ -258,7 +265,7 @@ pub fn reconnect(s: &mut State, place: Place, seen: Seen) {
         let opened = result.map(|endpoint| {
             // The user's own console: keyboard and mouse go to the guest.
             let session = ConsoleSession::connect_on(&rt, endpoint, InputPolicy::Full);
-            // Status, size and LED changes rebuild the view; frames reach the screen without it.
+            // Rebuild the view on session changes. Frames go straight to the screen.
             let p = post.clone();
             session.on_change(move || p(Box::new(|_| {})));
             session
@@ -341,6 +348,40 @@ pub fn toggle_fit(s: &mut State) {
 /// Shows or hides the status bar under the console.
 pub fn toggle_stats(s: &mut State) {
     s.ui.console_stats = !s.ui.console_stats;
+}
+
+/// Sets the agent typing speed for one VM and saves it in the background.
+pub(crate) fn set_typing_speed(s: &mut State, vm: &ObjectRef, speed: Speed) {
+    let settings = &mut s.ui.console_typing;
+    if settings.speed(vm) == speed {
+        return;
+    }
+    match speed {
+        Speed::Standard => {
+            settings.overrides.remove(vm);
+        }
+        _ => {
+            settings.overrides.insert(vm.clone(), speed);
+        }
+    }
+    if let Some(file) = &settings.file {
+        let work = console_typing::save(file, vm, speed);
+        s.off_thread("Couldn't save the agent typing speed", work);
+    }
+}
+
+/// Clears saved typing speeds for deleted VMs and removed connections.
+pub fn forget_typing(s: &mut State, gone: impl Fn(&State, &ObjectRef) -> bool) {
+    let machines: Vec<_> =
+        s.ui.console_typing
+            .overrides
+            .keys()
+            .filter(|vm| gone(s, vm))
+            .cloned()
+            .collect();
+    for vm in machines {
+        set_typing_speed(s, &vm, Speed::Standard);
+    }
 }
 
 /// From a window's `poll`: samples the status bar numbers of `c`, the console that window

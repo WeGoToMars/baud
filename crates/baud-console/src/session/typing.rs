@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use baud_core::tuning::{TYPE_INTERVAL, TYPE_PROGRESS_EVERY};
 use baud_rfb::{InputEvent, InputPolicy, SHIFT, key_for_char, untypable};
+use tokio::sync::Notify;
 
 use super::{ConsoleSession, ConsoleStatus, Shared};
 
@@ -15,6 +16,17 @@ pub(super) struct Job {
     typed: AtomicUsize,
     stop: AtomicBool,
     done: AtomicBool,
+    completion: Notify,
+    owner: Option<u64>,
+}
+
+impl Job {
+    fn interrupted(&self, shared: &Shared) -> bool {
+        self.stop.load(Ordering::SeqCst)
+            || self
+                .owner
+                .is_some_and(|owner| shared.owner_input.load(Ordering::SeqCst) != owner)
+    }
 }
 
 /// How far typing has got, in characters (a `"\r\n"` counts as one).
@@ -24,13 +36,15 @@ pub struct TypingProgress {
     pub total: usize,
 }
 
-/// Why [`ConsoleSession::type_text`] typed nothing.
+/// Why a typing job could not start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TypeTextError {
     /// Characters a US keyboard has no key for, each once.
     Untypable(Vec<char>),
     /// The session doesn't send keys ([`InputPolicy::Full`] does).
     KeysNotAllowed,
+    /// An agent tried to start typing while another job was active.
+    Busy,
 }
 
 impl std::fmt::Display for TypeTextError {
@@ -39,6 +53,9 @@ impl std::fmt::Display for TypeTextError {
             TypeTextError::Untypable(cs) => {
                 let list: Vec<String> = cs.iter().map(|c| format!("{c:?}")).collect();
                 write!(f, "no US keyboard key types {}", list.join(", "))
+            }
+            TypeTextError::Busy => {
+                f.write_str("The owner is typing in this console. Try again when they finish.")
             }
             TypeTextError::KeysNotAllowed => f.write_str("this console doesn't send keys"),
         }
@@ -69,16 +86,22 @@ impl Typing {
         self.0.done.load(Ordering::SeqCst) && self.typed() == self.0.total
     }
 
-    /// The job is over without typing the whole text: it was stopped, newer typing replaced
-    /// it, or the console disconnected. No more of it reaches the guest.
+    /// The job ended before it typed the whole text.
     pub fn stopped(&self) -> bool {
         self.0.done.load(Ordering::SeqCst) && self.typed() < self.0.total
     }
 
-    /// Stops this job after the current character, as [`ConsoleSession::stop_typing`] does,
-    /// but never newer typing that replaced it.
+    /// Stops this job after the current character, without stopping newer typing.
     pub fn stop(&self) {
         self.0.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Waits for this job to finish or stop.
+    pub async fn wait(&self) {
+        let completion = self.0.completion.notified();
+        if !self.0.done.load(Ordering::SeqCst) {
+            completion.await;
+        }
     }
 }
 
@@ -101,43 +124,60 @@ fn typed_chars(text: &str) -> Vec<char> {
     out
 }
 
-/// Types `chars` one key at a time, `every` apart, until done, stopped, or disconnected.
-async fn run_job(shared: Arc<Shared>, job: Arc<Job>, mut chars: Vec<char>, every: Duration) {
-    // A key the user still holds would turn the text into shortcuts.
-    shared.send(InputEvent::ReleaseKeys);
+/// Checks for interruptions before typing each character.
+async fn run_job(
+    shared: Arc<Shared>,
+    job: Arc<Job>,
+    mut chars: Vec<char>,
+    every: Duration,
+    mut allowed: impl FnMut() -> bool,
+) {
     let mut shown = Instant::now();
-    for &c in &chars {
-        let gone = matches!(shared.state().status, ConsoleStatus::Disconnected(_));
-        if gone || job.stop.load(Ordering::SeqCst) {
-            break;
-        }
-        let Some(k) = key_for_char(c) else { continue };
-        // With Caps Lock on, a letter needs the opposite Shift. Servers that don't report the
-        // keyboard's LEDs leave it at off.
-        let caps = shared.state().leds & 4 != 0;
-        let shift = k.shift ^ (caps && c.is_ascii_alphabetic());
-        if shift {
-            shared.send(InputEvent::Key(SHIFT.input(true)));
+    if !job.interrupted(&shared) && allowed() {
+        // A key the user still holds would turn the text into shortcuts.
+        shared.send(InputEvent::ReleaseKeys);
+        for &c in &chars {
+            let (gone, caps) = {
+                let state = shared.state();
+                (
+                    matches!(state.status, ConsoleStatus::Disconnected(_)),
+                    state.leds & 4 != 0,
+                )
+            };
+            if gone || job.interrupted(&shared) || !allowed() {
+                break;
+            }
+            let Some(key) = key_for_char(c) else { continue };
+            // Caps Lock reverses Shift for letters when the server reports the keyboard LEDs.
+            let shift = key.shift ^ (caps && c.is_ascii_alphabetic());
+            if shift {
+                shared.send(InputEvent::Key(SHIFT.input(true)));
+                tokio::time::sleep(every).await;
+                if job.interrupted(&shared) || !allowed() {
+                    shared.send(InputEvent::Key(SHIFT.input(false)));
+                    break;
+                }
+            }
+            shared.send(InputEvent::Key(key.input(true)));
+            tokio::time::sleep(every).await;
+            shared.send(InputEvent::Key(key.input(false)));
+            if shift {
+                tokio::time::sleep(every).await;
+                shared.send(InputEvent::Key(SHIFT.input(false)));
+            }
+            job.typed.fetch_add(1, Ordering::SeqCst);
+            if shown.elapsed() >= TYPE_PROGRESS_EVERY {
+                shown = Instant::now();
+                shared.changed();
+            }
             tokio::time::sleep(every).await;
         }
-        shared.send(InputEvent::Key(k.input(true)));
-        tokio::time::sleep(every).await;
-        shared.send(InputEvent::Key(k.input(false)));
-        if shift {
-            tokio::time::sleep(every).await;
-            shared.send(InputEvent::Key(SHIFT.input(false)));
-        }
-        job.typed.fetch_add(1, Ordering::SeqCst);
-        if shown.elapsed() >= TYPE_PROGRESS_EVERY {
-            shown = Instant::now();
-            shared.changed();
-        }
-        tokio::time::sleep(every).await;
     }
     // It may be a password. `black_box` keeps the writes the free would make dead.
     chars.fill('\0');
     std::hint::black_box(&chars);
     job.done.store(true, Ordering::SeqCst);
+    job.completion.notify_waiters();
     shared.changed();
 }
 
@@ -152,8 +192,33 @@ impl ConsoleSession {
         self.type_text_every(text, TYPE_INTERVAL)
     }
 
-    /// [`ConsoleSession::type_text`] with `every` between key events.
+    /// Like [`ConsoleSession::type_text`], with a delay of `every` between key events.
+    /// Even at zero delay, the job yields between events. Some consoles drop keys sent in a burst.
     pub fn type_text_every(&self, text: &str, every: Duration) -> Result<Typing, TypeTextError> {
+        self.start_typing(text, every, None, || true)
+    }
+
+    /// Types text for an agent. Returns [`TypeTextError::Busy`] if typing is already in progress.
+    ///
+    /// Pass the current [`ConsoleSession::owner_input`] count as `owner`. Typing stops
+    /// before the next character if that count changes or `allowed` returns `false`.
+    pub fn type_for_agent(
+        &self,
+        text: &str,
+        every: Duration,
+        owner: u64,
+        allowed: impl FnMut() -> bool + Send + 'static,
+    ) -> Result<Typing, TypeTextError> {
+        self.start_typing(text, every, Some(owner), allowed)
+    }
+
+    fn start_typing(
+        &self,
+        text: &str,
+        every: Duration,
+        owner: Option<u64>,
+        allowed: impl FnMut() -> bool + Send + 'static,
+    ) -> Result<Typing, TypeTextError> {
         if self.shared.policy != InputPolicy::Full {
             return Err(TypeTextError::KeysNotAllowed);
         }
@@ -167,14 +232,34 @@ impl ConsoleSession {
             typed: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
             done: AtomicBool::new(false),
+            completion: Notify::new(),
+            owner,
         });
-        if let Some(old) = self.shared.typing().replace(job.clone()) {
-            old.stop.store(true, Ordering::SeqCst);
+        // An agent must never replace text the owner started typing.
+        let old = {
+            let mut current = self.shared.typing();
+            if owner.is_some()
+                && current
+                    .as_ref()
+                    .is_some_and(|j| !j.done.load(Ordering::SeqCst))
+            {
+                return Err(TypeTextError::Busy);
+            }
+            current.replace(job.clone()).map(Typing)
+        };
+        if let Some(old) = &old {
+            old.stop();
         }
+        // Let the user stop typing before the first progress update.
+        self.shared.changed();
         // Holds the shared state, not the session: closing the console still closes it.
-        self.shared
-            .rt
-            .spawn(run_job(self.shared.clone(), job.clone(), chars, every));
+        let (shared, next) = (self.shared.clone(), job.clone());
+        self.shared.rt.spawn(async move {
+            if let Some(old) = old {
+                old.wait().await;
+            }
+            run_job(shared, next, chars, every, allowed).await;
+        });
         Ok(Typing(job))
     }
 
@@ -188,7 +273,7 @@ impl ConsoleSession {
         })
     }
 
-    /// Stops typing after the current character; the rest isn't typed.
+    /// Stops typing after the current character.
     pub fn stop_typing(&self) {
         if let Some(job) = self.shared.typing().as_ref() {
             job.stop.store(true, Ordering::SeqCst);
@@ -228,6 +313,45 @@ mod tests {
     fn over(job: &Typing) -> impl Fn() -> bool {
         let job = job.clone();
         move || job.finished() || job.stopped()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn agent_cannot_replace_owner_typing() {
+        let session = session();
+        let owner = session.type_text("owner").unwrap();
+        let agent = session.type_for_agent("agent", Duration::ZERO, session.owner_input(), || true);
+        assert!(matches!(agent, Err(TypeTextError::Busy)));
+        owner.wait().await;
+        assert!(owner.finished());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn zero_delay_notifies_at_start_and_uses_the_timer() {
+        let session = session();
+        let changes = Arc::new(AtomicUsize::new(0));
+        session.on_change({
+            let changes = changes.clone();
+            move || {
+                changes.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        // Start between ticks so even a zero delay advances the paused clock.
+        // Later delays can finish on the same tick.
+        let half_tick = Duration::from_micros(500);
+        tokio::time::advance(half_tick).await;
+        let start = tokio::time::Instant::now();
+        let job = session.type_text_every("aB", Duration::ZERO).unwrap();
+        assert_eq!(changes.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            session.typing(),
+            Some(TypingProgress { typed: 0, total: 2 })
+        );
+
+        job.wait().await;
+        assert!(job.finished());
+        assert!(start.elapsed() >= half_tick);
+        assert_eq!(session.typing(), None);
     }
 
     /// A caller's handle follows its own job: newer typing replacing it stops it, without

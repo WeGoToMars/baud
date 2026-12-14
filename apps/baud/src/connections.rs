@@ -176,6 +176,7 @@ pub fn remove(s: &mut State, conn: ConnectionId) {
     crate::console::close_connection(s, conn);
     s.dispatch(Command::Disconnect(conn));
     crate::favorites::forget(s, conn);
+    crate::console::forget_typing(s, |_, vm| vm.conn == conn);
     crate::agents::forget_connection(s, conn);
     if s.ui.filter == Filter::Connection(conn) {
         s.set_filter(Filter::All);

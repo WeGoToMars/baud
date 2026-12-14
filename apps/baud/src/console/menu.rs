@@ -40,11 +40,10 @@ impl MenuButton {
             .key(format!("{}-more", self.key))
             .keyboard_focus_only()
             .preserve_focus_on_press(true);
-        items(Menu::new(self.key))
+        items(Menu::new(self.key).placement(Placement::BottomEnd))
             .label(self.label)
             .trigger(trigger)
             .open(open)
-            .placement(Placement::BottomEnd)
             // The menu would hand focus back to its button; the keyboard belongs to the guest.
             .on_close_tx(|s: &mut State, tx: &mut Tx| {
                 s.ui.popup = Popup::None;

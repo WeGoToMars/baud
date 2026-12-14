@@ -25,12 +25,12 @@ mod stats;
 mod view;
 
 pub use baud_rfb::{
-    DisconnectReason, InputEvent, InputPolicy, KeyCode, KeyInput, UnknownKey, buttons,
-    key_for_char, key_for_code, parse_chord, untypable,
+    DisconnectReason, InputEvent, InputPolicy, KeyCode, KeyInput, MAX_CLIPBOARD_BYTES, UnknownKey,
+    buttons, key_for_char, key_for_code, parse_chord, untypable,
 };
 pub use session::{
-    Capture, Changes, ConsoleMonitor, ConsoleSession, ConsoleStatus, FitShortfall, TypeTextError,
-    Typing, TypingProgress,
+    Capture, Changes, ClipboardActivity, ConsoleMonitor, ConsoleSession, ConsoleStatus,
+    FitShortfall, TypeTextError, Typing, TypingProgress,
 };
 pub use stats::{ConsoleStats, Protocol};
 pub use view::{ConsoleView, MonitorView};

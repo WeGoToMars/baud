@@ -42,6 +42,9 @@
 //! 0b6f4c3e-9d1a-4e57-8a7e-2f1c5b9d3a60 = ["vm:urn:vcloud:vm:5e1f…", "group:urn:vcloud:vapp:77a0…"]
 //! ```
 //!
+//! Under `[console_typing."<connection id>"]`, set a machine's ID to `"fast"` (5 ms) or
+//! `"turbo"` (0 ms). Other machines use the standard 15 ms delay between key events.
+//!
 //! Any kind of connection may have a `fingerprint`. Without one the server needs a certificate
 //! the OS trusts. With it, exactly that certificate is accepted, and a different one (say,
 //! after a renewal) stops the connection until the user has compared the new one and trusted
@@ -69,6 +72,7 @@ use url::Url;
 
 pub mod arrange;
 pub mod capture;
+pub mod console_typing;
 pub mod favorites;
 pub mod links;
 pub mod mcp;
@@ -122,6 +126,7 @@ pub struct Loaded {
     pub problems: Vec<String>,
     /// The `[capture]` settings, their defaults where the file has none.
     pub capture: capture::Settings,
+    pub console_typing: console_typing::Settings,
     pub favorites: favorites::Favorites,
     pub links: links::Settings,
     /// The agent server's settings.
@@ -151,6 +156,7 @@ pub fn load_from(path: &Path) -> Loaded {
     let (doc, profiles, mut problems) = open(path).unwrap_or_else(unread);
     Loaded {
         capture: capture::read(&doc, path, &mut problems),
+        console_typing: console_typing::read(&doc, path, &mut problems),
         favorites: favorites::read(&doc, path, &mut problems),
         links: links::read(&doc, path, &mut problems),
         mcp: mcp::read(&doc, path, &mut problems),
@@ -210,9 +216,17 @@ fn read(text: &str, base: Option<&Path>) -> Result<File, String> {
         let line = 1 + text.bytes().take(at).filter(|&b| b == b'\n').count();
         format!("Invalid connections TOML at line {line}")
     })?;
-    let known = ["connection", "capture", "favorites", "links", "mcp"];
+    let known = [
+        "connection",
+        "capture",
+        "console_typing",
+        "favorites",
+        "links",
+        "mcp",
+    ];
     let stray = doc.iter().any(|(k, _)| !known.contains(&k));
-    let only = "Only [[connection]], [capture], [favorites], [links] and [mcp] are read";
+    let only =
+        "Only [[connection]], [capture], [console_typing], [favorites], [links] and [mcp] are read";
     let stray = stray.then(|| only.into());
     let mut problems = Vec::from_iter(stray);
     let mut profiles: Vec<Profile> = Vec::new();

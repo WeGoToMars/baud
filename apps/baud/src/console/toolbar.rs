@@ -7,6 +7,7 @@ use rune_kit::{
     glyphs,
 };
 
+use super::clipboard;
 use super::menu::{self, MenuButton};
 use super::{
     Console, Place, ToolMenu, at, at_mut, capture, close, open_type_text, toggle_fit, toggle_stats,
@@ -75,7 +76,7 @@ fn chord(names: &[&str]) -> Vec<KeyCode> {
 /// guest on the left, and the view's own controls on the right.
 #[derive(Default)]
 pub struct Tools {
-    /// Type text, Ctrl+Alt+Del and the other chords.
+    /// Typing, clipboard and keyboard controls.
     pub keys: Vec<El>,
     /// Capture, view options, picture in picture, the other window, close: the same
     /// order in every window.
@@ -242,7 +243,11 @@ fn keys_buttons(s: &State, c: &Console, place: Place, k: &Kit, layer: &mut Vec<E
             .key("console-agent")
             .help("Press a key or click to take over")
     });
-    agent.into_iter().chain([type_text, keys]).collect()
+    let clipboard = clipboard::button(s, c, place, k, layer);
+    agent
+        .into_iter()
+        .chain([type_text, clipboard, keys])
+        .collect()
 }
 
 /// Sends a chord to the console at `place`, as the owner's input.
