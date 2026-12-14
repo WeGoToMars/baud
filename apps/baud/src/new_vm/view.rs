@@ -8,6 +8,7 @@ use rune_kit::{
     Skeleton, Switch, TextInput,
 };
 
+use super::appliance::{properties, size};
 use super::source::{catalog_iso, file};
 use super::{
     NewVmForm, Source, connections, create, edit, form_mut, load_isos, probe, switch_connection,
@@ -287,6 +288,7 @@ fn form(f: &NewVmForm, o: &NewVmOptions, k: &Kit, popups: &mut Vec<El>) -> El {
         Source::CatalogIso => out = out.child(catalog_iso(f, k, popups)),
         Source::File => out = out.child(file(f, k, popups)),
     }
+    out = out.children(size(f, k, popups));
 
     // Hardware.
     let appliance = f.file_class() == Some(ImageClass::Appliance);
@@ -361,7 +363,7 @@ fn form(f: &NewVmForm, o: &NewVmOptions, k: &Kit, popups: &mut Vec<El>) -> El {
             &choices,
             current.as_deref(),
             f,
-            None,
+            Some("Select…"),
             k,
             popups,
             |s, id| {
@@ -427,5 +429,16 @@ fn form(f: &NewVmForm, o: &NewVmOptions, k: &Kit, popups: &mut Vec<El>) -> El {
         .on_toggle(|s: &mut State| edit(s, |f| f.power_on = !f.power_on))
         .build(k)
         .key("newvm-power-on");
-    out.child(power)
+    // Shares the power switch's row to match the loading skeleton height.
+    let mut switches = row().w_full().gap(24.0).child(power);
+    if o.nested_virtualization {
+        let nested = Switch::new(f.nested)
+            .label("Expose hardware virtualization")
+            .on_toggle(|s: &mut State| edit(s, |f| f.nested = !f.nested))
+            .build(k)
+            .key("newvm-nested")
+            .help("Lets the guest run a hypervisor of its own, such as ESXi");
+        switches = switches.child(nested);
+    }
+    out.child(switches).children(properties(f, k, popups))
 }

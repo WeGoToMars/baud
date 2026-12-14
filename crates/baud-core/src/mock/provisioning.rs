@@ -25,6 +25,8 @@ pub(super) struct Store {
     fail: Mutex<Option<String>>,
     /// The local file of each ISO upload, as the provider was handed it.
     files: Mutex<Vec<PathBuf>>,
+    /// Each VM asked for, as the provider was handed it.
+    created: Mutex<Vec<NewVm>>,
 }
 
 /// The catalog uploads go to first.
@@ -33,7 +35,7 @@ pub const DEMO_STORE: &str = "Uploads";
 /// The other store that takes ISOs: the demo catalog of that name.
 const LAB_STORE: &str = "Lab";
 
-const GUEST_OS: [(&str, &str, OsFamily); 5] = [
+const GUEST_OS: [(&str, &str, OsFamily); 6] = [
     ("ubuntu64Guest", "Ubuntu Linux (64-bit)", OsFamily::Linux),
     ("debian12_64Guest", "Debian 12 (64-bit)", OsFamily::Linux),
     (
@@ -42,8 +44,49 @@ const GUEST_OS: [(&str, &str, OsFamily); 5] = [
         OsFamily::Windows,
     ),
     ("windows11_64Guest", "Windows 11", OsFamily::Windows),
+    (
+        "vmkernel8Guest",
+        "VMware ESXi 8.0 or later",
+        OsFamily::Other,
+    ),
     ("otherGuest64", "Other (64-bit)", OsFamily::Other),
 ];
+
+/// The demo's guest OS types.
+pub(super) fn guest_os() -> Vec<GuestOs> {
+    (GUEST_OS.iter())
+        .map(|&(id, label, family)| GuestOs {
+            id: id.into(),
+            label: label.into(),
+            family,
+        })
+        .collect()
+}
+
+/// Maps a demo VM's OS label to its guest OS ID by exact name, leading word, or `otherGuest64`.
+pub(super) fn guest_id(os: Option<&str>) -> &'static str {
+    let word = |s: &str| {
+        s.split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_lowercase()
+    };
+    let os = os.unwrap_or_default();
+    (GUEST_OS.iter().find(|g| g.1 == os))
+        .or_else(|| GUEST_OS.iter().find(|g| word(g.1) == word(os)))
+        .map_or("otherGuest64", |g| g.0)
+}
+
+/// Looks up the display name for a demo guest OS ID, failing if unknown.
+pub(super) fn guest_label(id: &str, op: &'static str) -> Result<&'static str> {
+    match GUEST_OS.iter().find(|g| g.0 == id) {
+        Some(g) => Ok(g.1),
+        None => Err(Error::Invalid {
+            message: format!("The guest OS type \"{id}\" isn't supported."),
+            ctx: MockProvider::ctx(op),
+        }),
+    }
+}
 
 impl MockProvider {
     /// Makes uploads and creates fail with `message` (`Some`) or work again (`None`).
@@ -54,6 +97,11 @@ impl MockProvider {
     /// The local file of each ISO upload so far, as the provider was handed it.
     pub fn uploaded_files(&self) -> Vec<PathBuf> {
         lock(&self.provisioning.files).clone()
+    }
+
+    /// Each VM asked for so far, as the provider was handed it.
+    pub fn created_specs(&self) -> Vec<NewVm> {
+        lock(&self.provisioning.created).clone()
     }
 
     /// The ISOs uploaded so far.
@@ -138,18 +186,13 @@ impl Provisioning for MockProvider {
                 stores: self.stores().into(),
                 groups: self.group_choices(),
             }],
-            guest_os: GUEST_OS
-                .iter()
-                .map(|&(id, label, family)| GuestOs {
-                    id: id.into(),
-                    label: label.into(),
-                    family,
-                })
-                .collect(),
+            guest_os: guest_os(),
             max_cpus: 32,
             max_memory_mib: 256 << 10,
+            nested_virtualization: true,
             needs_stream_optimized: false,
             vm_name: None,
+            sizes_and_properties_refused: None,
         })
     }
 
@@ -212,7 +255,11 @@ impl Provisioning for MockProvider {
             message,
             ctx: ctx(),
         };
+        lock(&self.provisioning.created).push(spec.clone());
         spec.validate()?;
+        if let Some(id) = &spec.guest_os {
+            guest_label(id, "create VM")?;
+        }
         let name = spec.name.clone();
         if spec.place != self.place() {
             return Err(Error::NotFound { ctx: ctx() });
@@ -221,10 +268,10 @@ impl Provisioning for MockProvider {
             return Err(invalid(format!("There already is a VM named {name}")));
         }
         let appliance = match &spec.source {
-            VmSource::Appliance { image, .. } => image
+            VmSource::Appliance { image, size, .. } => image
                 .appliance
                 .as_ref()
-                .and_then(|a| a.vms.first().cloned()),
+                .and_then(|a| Some((a.vms.first()?.clone(), a.hardware(size.as_deref())?.clone()))),
             _ => None,
         };
         let (disk_bytes, upload) = match &spec.source {
@@ -253,11 +300,11 @@ impl Provisioning for MockProvider {
         };
         let cpus = spec
             .cpus
-            .or(appliance.as_ref().and_then(|a| a.cpus))
+            .or(appliance.as_ref().and_then(|(_, hw)| hw.cpus))
             .unwrap_or(1);
         let memory_mib = spec
             .memory_mib
-            .or(appliance.as_ref().and_then(|a| a.memory_mib))
+            .or(appliance.as_ref().and_then(|(_, hw)| hw.memory_mib))
             .unwrap_or(1024);
         if let Some(bytes) = upload {
             self.send(Call::CreateVm, bytes, &progress)
@@ -274,7 +321,7 @@ impl Provisioning for MockProvider {
         let os = spec
             .guest_os
             .as_deref()
-            .or(appliance.as_ref().and_then(|a| a.os.as_deref()));
+            .or(appliance.as_ref().and_then(|(vm, _)| vm.os.as_deref()));
         let os = os.map(|id| {
             GUEST_OS
                 .iter()
@@ -317,6 +364,9 @@ impl Provisioning for MockProvider {
                 .media
                 .insert(vm.clone(), vec![super::media::demo_drive(Some(inserted))]);
         }
+        let mut hardware = super::hardware::demo_hardware(&summary);
+        hardware.nested_virtualization = Some(spec.nested_virtualization);
+        inner.hardware.insert(vm.clone(), hardware);
         inner.vms.push(summary.clone());
         let change = Change::Upsert {
             obj: vm.clone(),

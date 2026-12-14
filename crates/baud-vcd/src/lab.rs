@@ -86,6 +86,7 @@ async fn scratch(
         // "Other Linux" can't have EFI firmware at hardware version 21.
         guest_os: Some("ubuntu64Guest".into()),
         firmware,
+        nested_virtualization: false,
         source: VmSource::Blank {
             disk_gib: 1,
             iso: None,
@@ -329,6 +330,156 @@ async fn hardware() {
         .await
     })
     .await;
+}
+
+/// Lab test (`BAUD_VCD_GUEST=1`): verifies VDC guest OS options, nested ESXi creation with
+/// hardware virtualization, disk controller selection, and hardware edits while powered off.
+#[tokio::test]
+#[ignore = "needs a Cloud Director lab"]
+async fn guest_type() {
+    lab::run(Some("BAUD_VCD_GUEST"), connect(), async |p| {
+        let name = "baud-test-guest";
+        for taken in p.list_vms(false).await?.iter().map(|v| &v.name) {
+            if [name, "baud-test-other"].contains(&taken.as_str()) {
+                return Err(fail(format!("a VM named {taken} exists; not touching it")));
+            }
+        }
+        let prov = p.provisioning().unwrap();
+        let offered = prov.options().await?.guest_os;
+        println!("New VM offers {} guest OS types", offered.len());
+        assert!(
+            offered.iter().any(|g| g.id == "vmkernel8Guest"),
+            "no ESXi 8"
+        );
+        let place = place(p).await?.r#ref;
+        let spec = |guest: &str| NewVm {
+            name: name.into(),
+            place: place.clone(),
+            storage: None,
+            network: None,
+            cpus: Some(2),
+            memory_mib: Some(1024),
+            guest_os: Some(guest.into()),
+            firmware: None,
+            nested_virtualization: true,
+            source: VmSource::Blank {
+                disk_gib: 1,
+                iso: None,
+            },
+            power_on: false,
+            group: None,
+        };
+        match make(prov, spec("madeUpGuest64"), "unknown type").await {
+            Err(e) => println!("an unknown type: {}", e.user_message()),
+            Ok(vm) => {
+                remove(p, &vm, name).await?;
+                return Err(fail("the site took an unknown guest OS type"));
+            }
+        }
+        assert!(
+            records(p, "vApp", name).await?.is_empty(),
+            "the refused create left its vApp"
+        );
+        let vm = make(prov, spec("vmkernel8Guest"), "ESXi").await?;
+        let body = async || {
+            let hw = p.hardware().unwrap();
+            let read = async || {
+                let c = hw.get(&vm).await?;
+                println!(
+                    "    {} CPUs, {:?}, nested {:?}",
+                    c.cpus, c.guest_os, c.nested_virtualization
+                );
+                Ok::<_, Error>(c)
+            };
+            let c = read().await?;
+            assert_eq!(c.guest_os.as_deref(), Some("vmkernel8Guest"));
+            assert_eq!(c.nested_virtualization, Some(true));
+            // ESXi's installer finds a disk only on paravirtual SCSI ("5").
+            assert_eq!(disks_as_the_site_says(p, &vm, "vmkernel8Guest").await?, "5");
+            println!("    Edit hardware offers {} types", c.limits.guest_os.len());
+            let listed = c.limits.guest_os.iter().any(|g| g.id == "vmkernel7Guest");
+            assert!(listed, "the picker lacks ESXi 7");
+
+            let refused = HardwareChange {
+                guest_os: Some("madeUpGuest64".into()),
+                nested_virtualization: Some(false),
+                ..Default::default()
+            };
+            match hw.apply(&vm, &refused).await {
+                Err(e) => println!("an unknown type with the switch off: {}", e.user_message()),
+                Ok(_) => return Err(fail("the site took an unknown guest OS type")),
+            }
+            let c = read().await?;
+            assert_eq!(c.guest_os.as_deref(), Some("vmkernel8Guest"));
+            assert_eq!(
+                c.nested_virtualization,
+                Some(true),
+                "a refused change switched"
+            );
+
+            let esxi7 = HardwareChange {
+                guest_os: Some("vmkernel7Guest".into()),
+                ..Default::default()
+            };
+            println!("    {:?}", c.describe(&esxi7));
+            wait(p, hw.apply(&vm, &esxi7).await?, "ESXi 7").await?;
+            let c = read().await?;
+            assert_eq!(c.guest_os.as_deref(), Some("vmkernel7Guest"));
+            assert_eq!(
+                c.nested_virtualization,
+                Some(true),
+                "a reconfigure switched"
+            );
+
+            let off = HardwareChange {
+                cpus: Some(1),
+                nested_virtualization: Some(false),
+                ..Default::default()
+            };
+            wait(p, hw.apply(&vm, &off).await?, "1 CPU, nested off").await?;
+            let c = read().await?;
+            assert_eq!((c.cpus, c.nested_virtualization), (1, Some(false)));
+            Ok(())
+        };
+        let outcome = AssertUnwindSafe(body()).catch_unwind().await;
+        settle(outcome, remove(p, &vm, name).await)?;
+
+        let other = NewVm {
+            name: "baud-test-other".into(),
+            nested_virtualization: false,
+            ..spec("otherGuest64")
+        };
+        let vm = make(prov, other, "Other (64-bit)").await?;
+        let disks = disks_as_the_site_says(p, &vm, "otherGuest64").await;
+        settle(Ok(disks.map(drop)), remove(p, &vm, "baud-test-other").await)
+    })
+    .await;
+}
+
+/// The adapter code of the VM's disks, after checking they all have the one the VM's VDC
+/// gives `os` at the VM's hardware version, read straight from the site's reply.
+async fn disks_as_the_site_says(p: &VcdProvider, vm: &ObjectRef, os: &str) -> Result<String> {
+    use crate::provisioning::{hardware_version, list};
+    let made = p.inner.vm_entity(vm, "get vm").await?;
+    let adapters: Vec<String> = (list(&made, "/section").iter())
+        .flat_map(|s| list(s, "/diskSection/diskSettings"))
+        .map(|d| d["adapterType"]["value"].as_str().unwrap_or("?").to_owned())
+        .collect();
+    let rec = p.inner.record(vm).await?;
+    let version = format!("vmx-{}", rec.hardware_version.unwrap_or(0));
+    let hwv = hardware_version(&p.inner.client, rec.vdc.as_deref().unwrap_or("?"), &version);
+    let hwv = hwv.await?;
+    let families = list(&hwv, "/supportedOperatingSystems/operatingSystemFamilyInfo");
+    let site = (families.iter())
+        .flat_map(|f| list(f, "/operatingSystem"))
+        .find(|o| o["internalName"] == os)
+        .map(|o| o["defaultHardDiskAdapterType"]["value"].to_string());
+    println!("    {os} at {version}: disks on {adapters:?}, the site's default {site:?}");
+    let site = site.ok_or_else(|| fail(format!("{version} doesn't list {os}")))?;
+    match !adapters.is_empty() && adapters.iter().all(|a| *a == site) {
+        true => Ok(site),
+        false => Err(fail(format!("{os}'s disks aren't on {site}: {adapters:?}"))),
+    }
 }
 
 /// Small ISOs from the lab's catalogs; the first one found of each list is used.
@@ -800,16 +951,51 @@ async fn created(p: &VcdProvider, vm: &ObjectRef) -> Result<baud_core::HardwareC
     Ok(hw)
 }
 
+/// The VM's property values as Cloud Director keeps them in its product sections, by
+/// `class.key.instance`; a password's only as whether it's set.
+async fn properties(p: &VcdProvider, vm: &ObjectRef) -> Result<Vec<(String, String)>> {
+    let href = crate::convert::object_href(&p.inner.client.base, vm);
+    let href = format!(
+        "{}/productSections/",
+        href.ok_or_else(|| fail("no VM href"))?
+    );
+    let accept = "application/*+xml;version=39.1";
+    let (_, xml) = p
+        .inner
+        .client
+        .get_bytes(&href, accept, "lab properties")
+        .await?;
+    let doc = baud_image::xml::parse(&String::from_utf8_lossy(&xml), 32).map_err(fail)?;
+    let mut out = Vec::new();
+    for section in doc.descendants().filter(|n| n.name == "ProductSection") {
+        let at = |a| section.attr(a);
+        for prop in section.children("Property") {
+            let key = prop.attr("key").unwrap_or_default();
+            let id = baud_core::property_id(at("class"), key, at("instance"));
+            let set = prop.child("Value").and_then(|v| v.attr("value"));
+            let value = set.or(prop.attr("value")).unwrap_or_default();
+            let value = match prop.attr("password") {
+                Some("true") => format!("(a password, set: {})", !value.is_empty()),
+                _ => value.to_owned(),
+            };
+            out.push((id, value));
+        }
+    }
+    println!("    properties {out:?}");
+    Ok(out)
+}
+
 /// `Provisioning` with throwaway objects named `baud-test-<timestamp>…`, the steps
 /// `BAUD_VCD_PROVISION` lists: `iso` (uploaded in 128 KiB ranges and listed), `cancel` (an
 /// upload cancelled after its first range leaves nothing), `blank` (EFI, with that ISO),
 /// `space` (a blank VM named `<prefix> with space`: the name New VM promises against what the
 /// site made), `disk` (a 64 MB raw disk grown to 1 GB), `disk-cancel`, `ova` (a stream-optimized
 /// VMDK, sent unconverted), `ova-qcow2` (a qcow2 disk, converted on the way), `stuck` (an
-/// upload that never got a byte, removed the way a failed call cleans up) and `add-vm` (a
+/// upload that never got a byte, removed the way a failed call cleans up), `add-vm` (a
 /// vApp of one blank VM that New VM offers to join, then a blank VM, with that ISO, one from a
 /// disk image and one from an OVA added to it; deleting them one by one leaves the vApp until
-/// its last VM).
+/// its last VM) and `appliance` (the test appliance at its large size with
+/// `lab::APPLIANCE_VALUES` and hardware virtualization exposed, read back).
 /// Creates print the notes they ended with. Nothing is powered on.
 /// `BAUD_VCD_PROVISION_NETWORK` names an org network for the VMs' adapters. At the end
 /// everything of this run that is the user's goes.
@@ -846,6 +1032,7 @@ async fn provisioning() {
             memory_mib: Some(512),
             guest_os: Some("otherLinux64Guest".into()),
             firmware: None,
+            nested_virtualization: false,
             source,
             power_on: false,
             group: None,
@@ -896,6 +1083,8 @@ async fn provisioning() {
             Ok(VmSource::Appliance {
                 image: baud_image::probe(&ova)?,
                 store: None,
+                size: None,
+                properties: Default::default(),
             })
         };
         let mut iso = None;
@@ -1063,6 +1252,34 @@ async fn provisioning() {
                                 (vapps, members().await?.len()),
                                 (usize::from(left > 0), left)
                             );
+                        }
+                    }
+                    "appliance" => {
+                        let source = VmSource::Appliance {
+                            image: baud_image::probe(&lab::appliance_ova(&work, false))?,
+                            store: None,
+                            size: Some("large".into()),
+                            properties: lab::appliance_values(),
+                        };
+                        let new = NewVm {
+                            cpus: None,
+                            memory_mib: None,
+                            nested_virtualization: true,
+                            ..spec(step, source)
+                        };
+                        let vm = make(prov, new, step).await?;
+                        let hw = created(p, &vm).await?;
+                        let disks: Vec<u64> = hw.disks.iter().map(|d| d.size_mib).collect();
+                        let got = (hw.cpus, hw.memory_mib, disks, hw.nested_virtualization);
+                        assert_eq!(got, (2, 512, vec![32, 64], Some(true)));
+                        let kept = properties(p, &vm).await?;
+                        for (id, want) in lab::APPLIANCE_VALUES {
+                            let got = kept.iter().find(|(k, _)| k == id).map(|(_, v)| v);
+                            let ok = match id {
+                                "root.password" => got.is_some_and(|v| v.ends_with("set: true)")),
+                                _ => got.is_some_and(|v| v == want),
+                            };
+                            assert!(ok, "{id} isn't as set");
                         }
                     }
                     other => return Err(fail(format!("unknown step {other}"))),
@@ -1233,6 +1450,7 @@ async fn leftovers() {
                 }
             }
         }
+        println!("yours named baud-test-*/baud-audit-*: {mine:?}");
         match mine.is_empty() {
             true => Ok(()),
             false => Err(fail(format!("left behind: {mine:?}"))),
@@ -1311,6 +1529,7 @@ fn blank_vm(name: String, place: ObjectRef, group: Option<String>) -> NewVm {
         memory_mib: Some(512),
         guest_os: Some("ubuntu64Guest".into()),
         firmware: None,
+        nested_virtualization: false,
         source: VmSource::Blank {
             disk_gib: 1,
             iso: None,

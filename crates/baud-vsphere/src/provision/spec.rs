@@ -15,7 +15,7 @@ use crate::xml::{Node, esc};
 /// Where uploaded ISOs go on a datastore.
 pub const UPLOAD_DIR: &str = "baud-uploads";
 
-/// `VirtualMachineConfigSpec` fields in schema order, up to `firmware`; enough to insert the
+/// `VirtualMachineConfigSpec` fields in schema order, up to `nestedHVEnabled`; enough to insert the
 /// ones we set in the right place among whatever an import spec already holds.
 const CONFIG_ORDER: &[&str] = &[
     "changeVersion",
@@ -69,6 +69,11 @@ const CONFIG_ORDER: &[&str] = &[
     "vAssertsEnabled",
     "changeTrackingEnabled",
     "firmware",
+    "maxMksConnections",
+    "guestAutoLockEnabled",
+    "managedBy",
+    "memoryReservationLockedToMax",
+    "nestedHVEnabled",
 ];
 
 fn el(tag: &str, text: &str) -> String {
@@ -99,6 +104,8 @@ pub struct Blank<'a> {
     /// `[datastore] path/to.iso`.
     pub iso: Option<&'a str>,
     pub nic: Option<&'a NicBacking>,
+    /// Expose hardware virtualization to the guest.
+    pub nested: bool,
 }
 
 fn nic_backing(b: &NicBacking) -> String {
@@ -175,11 +182,14 @@ pub fn blank_config(b: &Blank<'_>) -> String {
         s.push_str(&nic_change(n, -103));
     }
     s.push_str(&el("firmware", firmware_word(b.firmware)));
+    if b.nested {
+        s.push_str(&el("nestedHVEnabled", "true"));
+    }
     s
 }
 
-/// What the user set over an appliance's own hardware.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What the user set over an appliance's own hardware and properties.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Overrides<'a> {
     pub cpus: Option<u32>,
     pub memory_mib: Option<u64>,
@@ -187,6 +197,35 @@ pub struct Overrides<'a> {
     pub firmware: Option<Firmware>,
     /// Remove the descriptor's network adapters (the user chose no network).
     pub drop_nics: bool,
+    /// Expose hardware virtualization to the guest.
+    pub nested: bool,
+    /// The size to deploy; `None` is the OVF's default.
+    pub size: Option<&'a str>,
+    /// Property id → value, for the properties the user set.
+    pub properties: &'a [(&'a str, &'a str)],
+    /// The OVF environment to give the guest as `guestinfo.ovfEnv`, where the host doesn't
+    /// deliver it.
+    pub ovf_env: Option<&'a str>,
+}
+
+/// The `extraConfig` key a guest reads its OVF environment from (VMware Tools'
+/// `vmtoolsd --cmd "info-get guestinfo.ovfEnv"`).
+const OVF_ENV_KEY: &str = "guestinfo.ovfEnv";
+
+/// An `extraConfig` `OptionValue` with a string value.
+fn extra_config(key: &str, value: &str) -> Node {
+    let string = Node {
+        name: "value".into(),
+        attrs: vec![("xsi:type".into(), "xsd:string".into())],
+        text: value.into(),
+        children: Vec::new(),
+    };
+    Node {
+        name: "extraConfig".into(),
+        attrs: vec![("xsi:type".into(), "OptionValue".into())],
+        text: String::new(),
+        children: vec![Node::leaf("key", key), string],
+    }
 }
 
 /// Sets a text child of a config spec, inserting it in schema order when it's missing.
@@ -196,6 +235,13 @@ fn set_config(config: &mut Node, name: &str, text: &str) {
         c.children.clear();
         return;
     }
+    add_config(config, Node::leaf(name, text));
+}
+
+/// Adds a child to a config spec after the ones of its name and those before it in schema
+/// order.
+fn add_config(config: &mut Node, node: Node) {
+    let name = node.name.clone();
     let rank = |n: &str| {
         CONFIG_ORDER
             .iter()
@@ -205,9 +251,9 @@ fn set_config(config: &mut Node, name: &str, text: &str) {
     let at = config
         .children
         .iter()
-        .position(|c| rank(&c.name) > rank(name))
+        .position(|c| rank(&c.name) > rank(&name))
         .unwrap_or(config.children.len());
-    config.children.insert(at, Node::leaf(name, text));
+    config.children.insert(at, node);
 }
 
 /// The VM's import spec within what `CreateImportSpec` returned: itself, or the one VM inside
@@ -243,6 +289,12 @@ pub fn apply_overrides(spec: &mut Node, o: &Overrides<'_>) {
     if let Some(f) = o.firmware {
         set_config(config, "firmware", firmware_word(f));
     }
+    if o.nested {
+        set_config(config, "nestedHVEnabled", "true");
+    }
+    if let Some(env) = o.ovf_env {
+        add_config(config, extra_config(OVF_ENV_KEY, env));
+    }
     if o.drop_nics {
         config.children.retain(|c| {
             c.name != "deviceChange"
@@ -267,6 +319,11 @@ pub fn grow_first_disk(devices: &Node, kib: u64) -> Option<String> {
     {
         return None;
     }
+    Some(disk_edit(disk, kib))
+}
+
+/// A `deviceChange` growing `disk`, as the VM reports it, to `kib`.
+pub fn disk_edit(disk: &Node, kib: u64) -> String {
     let mut disk = disk.clone();
     if let Some(c) = disk.child_mut("capacityInKB") {
         c.text = kib.to_string();
@@ -277,7 +334,7 @@ pub fn grow_first_disk(devices: &Node, kib: u64) -> Option<String> {
     let mut s = String::from("<deviceChange><operation>edit</operation>");
     crate::xml::write(&disk, "device", &mut s);
     s.push_str("</deviceChange>");
-    Some(s)
+    s
 }
 
 /// The id an uploaded ISO gets: `[datastore-60] baud-uploads/x.iso`, the datastore path with
@@ -415,6 +472,7 @@ mod tests {
             ide_key: 200,
             iso: Some("[LocalDS_0] baud-uploads/a.iso"),
             nic: Some(&net),
+            nested: true,
         };
         let s = blank_config(&b);
         let order: Vec<usize> = [
@@ -436,7 +494,7 @@ mod tests {
         assert!(s.contains(
             "<port><switchUuid>fea9</switchUuid><portgroupKey>dvportgroup-12</portgroupKey></port>"
         ));
-        assert!(s.ends_with("<firmware>efi</firmware>"));
+        assert!(s.ends_with("<firmware>efi</firmware><nestedHVEnabled>true</nestedHVEnabled>"));
         // The body is well-formed once the envelope declares xsi.
         let doc = crate::xml::parse(&format!("<c xmlns:xsi=\"x\">{s}</c>")).unwrap();
         assert_eq!(doc.children[0].children("deviceChange").count(), 4);
@@ -469,6 +527,9 @@ mod tests {
             guest_id: Some("ubuntu64Guest"),
             firmware: Some(Firmware::Efi),
             drop_nics: true,
+            nested: true,
+            ovf_env: Some("<Environment/>"),
+            ..Overrides::default()
         };
         apply_overrides(&mut spec, &o);
         let config = spec.child("configSpec").unwrap();
@@ -485,8 +546,10 @@ mod tests {
                 "memoryMB",
                 "deviceChange",
                 "deviceChange",
+                "extraConfig",
                 "vAppConfig",
-                "firmware"
+                "firmware",
+                "nestedHVEnabled"
             ]
         );
         assert_eq!(config.text_of("numCPUs"), Some("3"));
@@ -507,6 +570,10 @@ mod tests {
         };
         assert!(xml.starts_with(
             "<spec xsi:type=\"VirtualMachineImportSpec\"><configSpec><name>baud-test-fixture</name>"
+        ));
+        // The OVF environment as a string option, as `ovftool --X:injectOvfEnv` sets it.
+        assert!(xml.contains(
+            "<extraConfig xsi:type=\"OptionValue\"><key>guestinfo.ovfEnv</key><value xsi:type=\"xsd:string\">&lt;Environment/&gt;</value></extraConfig>"
         ));
     }
 }

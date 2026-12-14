@@ -1,0 +1,150 @@
+{
+  "href": "https://vcd.example/api/vmx-21",
+  "type": "application/vnd.vmware.vcloud.virtualHardwareVersion+json",
+  "name": "vmx-21",
+  "maxCPUs": 128,
+  "maxMemorySizeMb": 6275072,
+  "supportsNestedHV": true,
+  "supportedOperatingSystems": {
+    "operatingSystemFamilyInfo": [
+      {
+        "name": "Microsoft Windows",
+        "operatingSystemFamilyId": 1,
+        "operatingSystem": [
+          {
+            "internalName": "windows2022srvNext_64Guest",
+            "name": "Microsoft Windows Server 2025 (64-bit)",
+            "supportedForCreate": true,
+            "supportLevel": "supported",
+            "defaultHardDiskAdapterType": {
+              "value": 5,
+              "ref": "ParaVirtualSCSIController"
+            },
+            "recommendedFirmware": "efi",
+            "minimumHardwareVersion": 20
+          },
+          {
+            "internalName": "windows11_64Guest",
+            "name": "Microsoft Windows 11 (64-bit)",
+            "supportedForCreate": true,
+            "supportLevel": "supported",
+            "defaultHardDiskAdapterType": {
+              "value": 4,
+              "ref": "VirtualLsiLogicSASController"
+            },
+            "recommendedFirmware": "efi",
+            "minimumHardwareVersion": 20
+          },
+          {
+            "internalName": "windows12_64Guest",
+            "name": "Microsoft Windows (64-bit)",
+            "supportedForCreate": false,
+            "supportLevel": "supported",
+            "defaultHardDiskAdapterType": {
+              "value": 5,
+              "ref": "ParaVirtualSCSIController"
+            },
+            "recommendedFirmware": "efi",
+            "minimumHardwareVersion": 20
+          }
+        ]
+      },
+      {
+        "name": "Linux",
+        "operatingSystemFamilyId": 2,
+        "operatingSystem": [
+          {
+            "internalName": "crxSys1Guest",
+            "name": "VMware Photon CRX (64-bit)",
+            "supportedForCreate": false,
+            "supportLevel": "unsupported",
+            "defaultHardDiskAdapterType": {
+              "value": 5,
+              "ref": "ParaVirtualSCSIController"
+            },
+            "recommendedFirmware": "bios",
+            "minimumHardwareVersion": 21
+          },
+          {
+            "internalName": "ubuntu64Guest",
+            "name": "Ubuntu Linux (64-bit)",
+            "supportedForCreate": true,
+            "supportLevel": "supported",
+            "defaultHardDiskAdapterType": {
+              "value": 5,
+              "ref": "ParaVirtualSCSIController"
+            },
+            "recommendedFirmware": "efi",
+            "minimumHardwareVersion": 4
+          },
+          {
+            "internalName": "otherLinux64Guest",
+            "name": "Other Linux (64-bit)",
+            "supportedForCreate": true,
+            "supportLevel": "legacy",
+            "defaultHardDiskAdapterType": {
+              "value": 3,
+              "ref": "VirtualLsiLogicController"
+            },
+            "recommendedFirmware": "bios",
+            "minimumHardwareVersion": 4
+          }
+        ]
+      },
+      {
+        "name": "Other",
+        "operatingSystemFamilyId": 3,
+        "operatingSystem": [
+          {
+            "internalName": "vmkernel8Guest",
+            "name": "VMware ESXi 8.0 or later",
+            "supportedForCreate": true,
+            "supportLevel": "unsupported",
+            "defaultHardDiskAdapterType": {
+              "value": 5,
+              "ref": "ParaVirtualSCSIController"
+            },
+            "recommendedFirmware": "efi",
+            "minimumHardwareVersion": 20
+          },
+          {
+            "internalName": "darwin23_64Guest",
+            "name": "Apple macOS 14 (64-bit)",
+            "supportedForCreate": false,
+            "supportLevel": "unsupported",
+            "defaultHardDiskAdapterType": {
+              "value": 6,
+              "ref": "VirtualAHCIController"
+            },
+            "recommendedFirmware": "efi",
+            "minimumHardwareVersion": 20
+          },
+          {
+            "internalName": "vmkernel6Guest",
+            "name": "VMware ESXi 6.0",
+            "supportedForCreate": true,
+            "supportLevel": "unsupported",
+            "defaultHardDiskAdapterType": {
+              "value": 3,
+              "ref": "VirtualLsiLogicController"
+            },
+            "recommendedFirmware": "bios",
+            "minimumHardwareVersion": 11
+          },
+          {
+            "internalName": "otherGuest64",
+            "name": "Other (64-bit)",
+            "supportedForCreate": true,
+            "supportLevel": "supported",
+            "defaultHardDiskAdapterType": {
+              "value": 3,
+              "ref": "VirtualLsiLogicController"
+            },
+            "recommendedFirmware": "bios",
+            "minimumHardwareVersion": 4
+          }
+        ]
+      }
+    ]
+  }
+}

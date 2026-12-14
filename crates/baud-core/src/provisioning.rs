@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::appliance::{Appliance, PropertyValues};
 use crate::boot::Firmware;
 use crate::error::{Error, Result};
 use crate::ids::ObjectRef;
@@ -104,7 +105,7 @@ pub struct LocalImage {
     pub compression: Option<Compression>,
     /// The file's size on disk.
     pub file_bytes: u64,
-    /// The disk as the guest sees it: a disk image's capacity, an appliance's disks summed.
+    /// Logical disk size seen by the guest (capacity for a disk image, or total default-size disks for an appliance).
     pub virtual_bytes: Option<u64>,
     /// For OVF and OVA: the VMs the package describes.
     pub appliance: Option<Appliance>,
@@ -126,39 +127,27 @@ impl LocalImage {
     }
 }
 
-/// What an OVF descriptor says.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Appliance {
-    pub name: Option<String>,
-    pub vms: Vec<ApplianceVm>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ApplianceVm {
-    pub name: String,
-    pub cpus: Option<u32>,
-    pub memory_mib: Option<u64>,
-    pub nics: u32,
-    /// The OVF's OS description or VMware `osType`, e.g. "ubuntu64Guest".
-    pub os: Option<String>,
-    pub firmware: Option<Firmware>,
-}
-
 /// Where new VMs and uploads can go, as the user is allowed to.
 #[derive(Clone, Debug, Default)]
 pub struct NewVmOptions {
     /// VCD VDCs, Proxmox nodes, vSphere clusters, hosts or resource pools.
     pub places: Vec<Place>,
-    /// Operating system types for a new VM, best known first.
+    /// Operating system types for a new VM, in the order the platform gives them.
     pub guest_os: Vec<GuestOs>,
     pub max_cpus: u32,
     pub max_memory_mib: u64,
+    /// Whether [`NewVm::nested_virtualization`] is supported (false on Proxmox VE, where it
+    /// depends on the CPU type).
+    pub nested_virtualization: bool,
     /// Every disk goes up as a stream-optimized VMDK (VCD, vSphere): baud converts the others,
     /// and an image it can't convert ([`LocalImage::unconvertible`]) can't be used here.
     pub needs_stream_optimized: bool,
     /// What the platform makes of a new VM's name, where it doesn't keep it as typed (Proxmox
     /// takes DNS names): the name `create_vm` will use, or why it can't use one.
     pub vm_name: Option<fn(&str) -> Result<String>>,
+    /// Reason the platform cannot deploy an appliance with a size or properties (e.g. Proxmox VE).
+    /// Shown in the dialog instead of those controls, and used to reject calls that set them.
+    pub sizes_and_properties_refused: Option<&'static str>,
 }
 
 /// One place a VM can be created.
@@ -231,10 +220,13 @@ pub struct NewVm {
     /// `None` takes an appliance's own; required otherwise.
     pub cpus: Option<u32>,
     pub memory_mib: Option<u64>,
-    /// A [`GuestOs::id`]; `None` takes the appliance's, or the platform's "other 64-bit".
+    /// Guest OS ID (from [`NewVmOptions::guest_os`] or any ID the platform accepts); defaults to the
+    /// appliance's OS or the platform's generic 64-bit type.
     pub guest_os: Option<String>,
     /// `None` takes the appliance's, or the platform's default.
     pub firmware: Option<Firmware>,
+    /// Expose hardware virtualization when [`NewVmOptions::nested_virtualization`] is true.
+    pub nested_virtualization: bool,
     pub source: VmSource,
     pub power_on: bool,
     /// A [`Place::groups`] id: the VM joins that group. `None` makes it a group of its own
@@ -259,8 +251,20 @@ impl NewVm {
         {
             return invalid("Give the VM a name.".into());
         }
-        if matches!(self.source, VmSource::Appliance { .. }) {
-            return Ok(());
+        if let VmSource::Appliance {
+            image,
+            size,
+            properties,
+            ..
+        } = &self.source
+        {
+            let none = Appliance::default();
+            let appliance = image.appliance.as_ref().unwrap_or(&none);
+            let problems = appliance.problems(size.as_deref(), properties);
+            return match problems.is_empty() {
+                true => Ok(()),
+                false => invalid(problems.join(" ")),
+            };
         }
         if self.cpus.unwrap_or(0) == 0 {
             return invalid("Choose how many CPUs the VM gets.".into());
@@ -295,11 +299,14 @@ pub enum VmSource {
         grow_to_gib: Option<u64>,
         store: Option<ObjectRef>,
     },
-    /// An OVF or OVA describing one VM: its hardware comes from the descriptor, except what
-    /// [`NewVm`] sets.
+    /// An OVF or OVA describing one VM: its hardware comes from the descriptor at `size` (an
+    /// [`crate::ApplianceSize::id`]; `None` is its default), except what [`NewVm`] sets.
+    /// `properties` are the values the user set; the others keep their defaults.
     Appliance {
         image: LocalImage,
         store: Option<ObjectRef>,
+        size: Option<String>,
+        properties: PropertyValues,
     },
 }
 

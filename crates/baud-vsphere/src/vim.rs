@@ -345,6 +345,10 @@ pub struct ImportParams<'a> {
     pub host: Option<&'a MoRef>,
     /// OVF network name → network.
     pub networks: &'a [(String, MoRef)],
+    /// The size to deploy (a `Configuration` id); `None` is the OVF's default.
+    pub deployment_option: Option<&'a str>,
+    /// Property id (`class.key.instance`) → value, for the properties the user set.
+    pub properties: &'a [(&'a str, &'a str)],
 }
 
 pub fn create_import_spec(
@@ -356,7 +360,8 @@ pub fn create_import_spec(
 ) -> String {
     // OvfCreateImportSpecParams, in schema order.
     let mut params = format!(
-        "<locale></locale><deploymentOption></deploymentOption>{}",
+        "<locale></locale>{}{}",
+        el("deploymentOption", p.deployment_option.unwrap_or_default()),
         el("entityName", p.entity_name)
     );
     if let Some(h) = p.host {
@@ -368,6 +373,14 @@ pub fn create_import_spec(
             "<networkMapping>{}{}</networkMapping>",
             el("name", name),
             net.xml("network")
+        );
+    }
+    for (key, value) in p.properties {
+        let _ = write!(
+            params,
+            "<propertyMapping>{}{}</propertyMapping>",
+            el("key", key),
+            el("value", value)
         );
     }
     params.push_str("<diskProvisioning>thin</diskProvisioning>");

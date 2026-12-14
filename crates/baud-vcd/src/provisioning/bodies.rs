@@ -3,7 +3,7 @@
 use baud_image::xml::escape;
 use serde_json::Value;
 
-use super::{disk_adapter, list};
+use super::list;
 use crate::facet::{text, uint};
 
 /// The `Media` that starts an ISO upload.
@@ -124,6 +124,8 @@ pub(crate) struct BlankVm<'a> {
     pub cpus: u32,
     pub memory_mib: u64,
     pub disk_mib: u64,
+    /// The disk's controller, as VCD's `adapterType` code.
+    pub adapter: &'a str,
     pub hardware: &'a str,
     /// Storage policy href; `None` is the VDC's default.
     pub storage: Option<&'a str>,
@@ -201,7 +203,7 @@ fn create_item_xml(b: &BlankVm<'_>, network: Option<&str>) -> String {
         cpus = b.cpus,
         memory = b.memory_mib,
         disk = b.disk_mib,
-        adapter = disk_adapter(b.os),
+        adapter = b.adapter,
         hw = escape(b.hardware),
         storage = storage_xml(b.storage),
     )

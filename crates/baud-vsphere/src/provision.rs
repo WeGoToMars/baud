@@ -16,17 +16,20 @@
 //!   `ReconfigVM_Task` when asked.
 
 mod create;
-mod guests;
+pub(crate) mod guests;
 mod import;
 mod inventory;
-mod spec;
+pub(crate) mod spec;
 mod transfer;
 
 use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
 use std::time::Instant;
 
-use baud_core::tuning::{SERVER_TASK_LIMIT, VSPHERE_ISO_SEARCHES, VSPHERE_PRIV_BATCH};
+use baud_core::tuning::{
+    SERVER_TASK_LIMIT, VSPHERE_ISO_SEARCHES, VSPHERE_PART_REDELETE_GAP, VSPHERE_PART_REDELETES,
+    VSPHERE_PRIV_BATCH,
+};
 use baud_core::{
     DELETE_NEEDS_OFF, Error, ImageKind, IsoImage, NewVm, NewVmOptions, ObjectKind, ObjectRef,
     Phase, Progress, Provisioning, Result, TaskHandle, Upload, VmSource, clean_name, size_label,
@@ -48,8 +51,8 @@ use crate::{Inner, VsphereProvider};
 /// Guest id when the user picks none: "Other (64-bit)".
 const DEFAULT_GUEST: &str = "otherGuest64";
 /// Limits when the server's config options don't say (vcsim): hardware version 13's.
-const FALLBACK_MAX_CPUS: u32 = 128;
-const FALLBACK_MAX_MEMORY_MIB: u64 = 6 * 1024 * 1024;
+pub(crate) const FALLBACK_MAX_CPUS: u32 = 128;
+pub(crate) const FALLBACK_MAX_MEMORY_MIB: u64 = 6 * 1024 * 1024;
 /// VM names longer than this are refused by vCenter.
 const MAX_NAME: usize = 80;
 /// `searchCaseInsensitive` covers other spellings where the host honours it.
@@ -205,8 +208,9 @@ impl Inner {
         Grants::Known(all)
     }
 
-    async fn config_option(&self, c: &inventory::Compute) -> ConfigOption {
-        let Some(eb) = &c.env_browser else {
+    /// Queries `QueryConfigOption` on `eb`, returning defaults if absent or unsupported.
+    pub(crate) async fn config_option(&self, eb: Option<&MoRef>) -> ConfigOption {
+        let Some(eb) = eb else {
             return ConfigOption::default();
         };
         match self
@@ -343,7 +347,7 @@ impl Provisioning for VsphereProvider {
             .find_map(|p| inv.target(&p.r#ref))
             .map(|t| t.compute);
         let opt = match first {
-            Some(c) => inner.config_option(c).await,
+            Some(c) => inner.config_option(c.env_browser.as_ref()).await,
             None => ConfigOption::default(),
         };
         Ok(NewVmOptions {
@@ -351,8 +355,10 @@ impl Provisioning for VsphereProvider {
             guest_os: guests::guest_list(&opt),
             max_cpus: opt.max_cpus.unwrap_or(FALLBACK_MAX_CPUS),
             max_memory_mib: opt.max_memory_mib.unwrap_or(FALLBACK_MAX_MEMORY_MIB),
+            nested_virtualization: true,
             needs_stream_optimized: true,
             vm_name: None,
+            sizes_and_properties_refused: None,
         })
     }
 
@@ -510,7 +516,15 @@ impl Provisioning for VsphereProvider {
                 e => e,
             };
             progress.report(Phase::CleaningUp, 0, None);
-            let cleanup = inner.delete_file(&part, &dc.moref).await;
+            let mut cleanup = inner.delete_file(&part, &dc.moref).await;
+            // vCenter relays uploads to the host and may keep writing briefly after the client
+            // aborts (seen on 9.1), so retry deletion a few times. Deleting a missing file succeeds.
+            if inner.platform.vcenter {
+                for _ in 0..VSPHERE_PART_REDELETES {
+                    tokio::time::sleep(VSPHERE_PART_REDELETE_GAP).await;
+                    cleanup = cleanup.and(inner.delete_file(&part, &dc.moref).await);
+                }
+            }
             let what = format!("the partial upload {part}");
             return Err(with_cleanup(e, cleanup, &what, &[]));
         }

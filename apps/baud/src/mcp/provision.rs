@@ -16,6 +16,9 @@
 //! Cancelling the call stops its wait, not the job, as closing the dialog does: `activity_cancel`
 //! stops the job as the Activity list's Cancel does.
 
+pub(super) mod appliance;
+
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -97,11 +100,13 @@ pub struct CreateParams {
     /// 4096 unless given, or an appliance's own; rounded to 4 MiB.
     #[schemars(range(min = NEW_VM_MEMORY_MIN_MIB))]
     pub memory_mib: Option<u64>,
-    /// A guest OS type's id from vm_create_options; unless given, an appliance's own or the
-    /// platform's generic 64-bit type.
+    /// Guest OS type ID from vm_create_options, or any ID the platform accepts. Defaults to the
+    /// appliance's OS or the platform's generic 64-bit type.
     pub guest_os: Option<String>,
     /// Unless given, an appliance's own or the platform's default.
     pub firmware: Option<Firmware>,
+    /// Expose hardware virtualization to the guest (where vm_create_options allows); false by default.
+    pub nested_virtualization: Option<bool>,
     pub source: Source,
     /// A vApp at the place for it to join, by id or name from vm_create_options; unless given,
     /// Cloud Director makes it a vApp of its own.
@@ -135,9 +140,13 @@ pub enum Source {
         grow_to_gib: Option<u64>,
         store: Option<String>,
     },
-    /// An OVA appliance on this computer, describing one VM: its hardware comes from it unless
-    /// given here.
-    Appliance { path: String },
+    /// Local single-VM OVA path, optional deployment `size`, and `properties` map (keyed by ID).
+    /// Explicit CPU/memory settings override the appliance defaults.
+    Appliance {
+        path: String,
+        size: Option<String>,
+        properties: Option<BTreeMap<String, String>>,
+    },
 }
 
 /// How the new VM starts.
@@ -195,10 +204,16 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
             ));
         }
         Source::Blank { local_iso_path, .. } => local_iso_path.as_deref(),
-        Source::Disk { path, .. } | Source::Appliance { path } => Some(path.as_str()),
+        Source::Disk { path, .. } | Source::Appliance { path, .. } => Some(path.as_str()),
     };
     let reads_local = path.map(local).transpose()?.is_some();
     let o = options(b, conn).await?;
+    if let Source::Appliance {
+        size, properties, ..
+    } = &p.source
+    {
+        appliance::refused(&o, size.as_deref(), properties.as_ref())?;
+    }
     let place = match &p.place {
         Some(given) => pick(&o.places, given, "place", place_named)?,
         None => (o.places.first()).ok_or_else(|| ToolError(nowhere(b, conn, "make VMs")))?,
@@ -219,12 +234,10 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
     let group = (p.group.as_ref())
         .map(|g| pick(&place.groups, g, "group", choice_named))
         .transpose()?;
-    let known = |os: &&String| o.guest_os.iter().any(|g| g.id == **os);
-    if let Some(os) = p.guest_os.as_ref().filter(|os| !known(os)) {
-        let why = format!(
-            "no guest OS type here has the id \"{os}\"; find one with vm_create_options' os_query"
-        );
-        return Err(bad("guest_os", &why));
+    let nested = p.nested_virtualization.unwrap_or(false);
+    if nested && !o.nested_virtualization {
+        let why = "this platform has no hardware virtualization setting";
+        return Err(bad("nested_virtualization", why));
     }
     let cpus = o.max_cpus.max(1);
     if let Some(c) = p.cpus.filter(|c| !(1..=cpus).contains(c)) {
@@ -297,9 +310,15 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
             Some(i) => format!("{}, booting {}", blank(*disk_gib), i.name),
             None => blank(*disk_gib),
         },
-        Source::Disk { path, .. } | Source::Appliance { path } => {
-            format!("{path} on this computer, staged in {store_name}")
-        }
+        Source::Disk { path, .. } => format!("{path} on this computer, staged in {store_name}"),
+        Source::Appliance {
+            path,
+            size,
+            properties,
+        } => format!(
+            "{path} on this computer, staged in {store_name}{}",
+            appliance::card(size.as_deref(), properties.as_ref())
+        ),
     };
     let vapps = b.app().platform(conn).is_some_and(|pl| pl.groups);
     let (to, into) = match group {
@@ -346,10 +365,21 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
             grow_to_gib,
             store: staged,
         },
-        Source::Appliance { path } => VmSource::Appliance {
-            image: read(b, &path, &o, ImageClass::Appliance).await?,
-            store: staged,
-        },
+        Source::Appliance {
+            path,
+            size,
+            properties,
+        } => {
+            let image = read(b, &path, &o, ImageClass::Appliance).await?;
+            let (size, properties) =
+                appliance::checked(image.appliance.as_ref(), size, properties)?;
+            VmSource::Appliance {
+                image,
+                store: staged,
+                size,
+                properties,
+            }
+        }
     };
     // The dialog's defaults, but an appliance's own hardware unless the call sets it.
     let (cpus, memory_mib) = match appliance {
@@ -369,6 +399,7 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
         memory_mib: memory_mib.map(|m| m.div_ceil(4) * 4),
         guest_os: p.guest_os,
         firmware: p.firmware.map(Into::into),
+        nested_virtualization: nested,
         source,
         power_on: p.power_on.unwrap_or(false),
         group: group.map(|g| g.id.clone()),

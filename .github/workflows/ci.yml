@@ -146,9 +146,59 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Alpine musl builds: linked dynamically (`-crt-static`) because Vulkan, X11, and Wayland
+  # load via dlopen at runtime. Uses `docker run` because GitHub Actions cannot run inside an
+  # Alpine job container on ARM64.
+  build-musl:
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-26.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-26.04-arm
+
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cargo-home
+            target
+          key: release-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-${{ matrix.target }}-
+
+      # The image tag follows stable Rust, like the other builds; the Alpine release stays fixed.
+      - name: Build release binary
+        run: |
+          mkdir -p .cargo-home/registry .cargo-home/git
+          docker run --rm -v "$PWD:/src" -w /src \
+            -v "$PWD/.cargo-home/registry:/usr/local/cargo/registry" \
+            -v "$PWD/.cargo-home/git:/usr/local/cargo/git" \
+            -e RUST_FONTCONFIG_DLOPEN=1 -e RUSTFLAGS="-C target-feature=-crt-static" \
+            rust:alpine3.24 cargo build --release --locked -p baud --target "$TARGET"
+
+      - name: Package archive
+        run: |
+          mkdir -p dist
+          tar -czf "dist/baud-$TARGET.tar.gz" -C "target/$TARGET/release" baud
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: baud-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
   release:
     name: Create GitHub Release
-    needs: [check, build]
+    needs: [check, build, build-musl]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-26.04
     permissions:
@@ -172,7 +222,8 @@ jobs:
             -
 
             ## Get started
-            1. Download the file for your system: `baud-aarch64-apple-darwin.zip` (Apple Silicon Mac), `baud-x86_64-apple-darwin.zip` (Intel Mac), `baud-*-pc-windows-msvc.zip` (Windows), `baud-*-unknown-linux-gnu.deb` (Debian, Ubuntu), `baud-*-unknown-linux-gnu.rpm` (Fedora, openSUSE) or `baud-*-unknown-linux-gnu.tar.gz` (other Linux).
+            1. Download the file for your system: `baud-aarch64-apple-darwin.zip` (Apple Silicon Mac), `baud-x86_64-apple-darwin.zip` (Intel Mac), `baud-*-pc-windows-msvc.zip` (Windows), `baud-*-unknown-linux-gnu.deb` (Debian, Ubuntu), `baud-*-unknown-linux-gnu.rpm` (Fedora, openSUSE), `baud-*-unknown-linux-gnu.tar.gz` (other glibc-based Linux) or `baud-*-unknown-linux-musl.tar.gz` (Alpine and other musl-based Linux).
             2. Unpack it and run baud (on a Mac, move `baud.app` to Applications first). On Linux you can install the package instead: `sudo apt install ./baud-*.deb`, `sudo dnf install ./baud-*.rpm`, or on openSUSE `sudo zypper install --allow-unsigned-rpm ./baud-*.rpm`. The package adds baud to the app menu and lets it open vmrc:// links, which the plain binary in the tarball can't.
             3. First launch on macOS: because the app is not notarized, macOS blocks the first run. Open System Settings → Privacy & Security → Open Anyway, or run: `xattr -dr com.apple.quarantine /Applications/baud.app`
+            4. On Alpine (3.20 or newer), install the libraries baud needs: `apk add libgcc vulkan-loader mesa-vulkan-intel libx11 libxcursor libxi libxkbcommon-x11 wayland-libs-client`. Replace `mesa-vulkan-intel` with your GPU's driver: `mesa-vulkan-ati` for AMD, `mesa-vulkan-nouveau` for NVIDIA, or `mesa-vulkan-swrast` without a GPU. To save passwords, you also need a keyring such as GNOME Keyring or KWallet. The file picker needs `xdg-desktop-portal`.
           files: dist/*

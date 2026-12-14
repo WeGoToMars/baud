@@ -9,10 +9,10 @@ Requires **VCD 10.6+** (API 39.1).
 | **Power** | On, off, shut down, reboot, reset, suspend, resume |
 | **Snapshots** | Take, revert, delete |
 | **Console** | MKS via console proxy; guest display resize (with VMware Tools) |
-| **Hardware** | Edit CPUs, memory, disks (grow, add), video memory |
+| **Hardware** | Edit CPUs, memory, disks (grow, add), video memory; guest OS type and hardware virtualization (for nested hypervisors such as ESXi), both with the VM off |
 | **CD/DVD** | Insert/eject catalog ISOs, upload ISOs to catalog |
 | **Boot** | View firmware, Secure Boot, boot delay, boot into setup |
 | **Networking** | View, add, edit, remove NICs |
-| **Provisioning** | Blank VM, ISO, disk image, OVF/OVA (new or existing vApp); delete VM (last VM deletes its vApp) |
+| **Provisioning** | Blank VM, ISO, disk image, OVF/OVA (new or existing vApp; choose size and set properties); guest OS types from the site; delete VM (last VM deletes its vApp) |
 | **vApps & leases** | Power (plus discard suspended state), rename, Markdown description, lease renewal/limits, change owner, group snapshot, delete |
 | **Monitoring & notes** | Usage, VMware Tools status/install, guest thumbnails, task history, Activity (with cancel), Markdown notes |

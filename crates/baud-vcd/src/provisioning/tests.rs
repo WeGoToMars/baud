@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use super::bodies::{Nic, SourcedVm, instantiate_xml};
+use super::disk_adapter;
 
 fn golden(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -50,4 +51,13 @@ fn instantiation_puts_the_first_nic_on_the_network_and_the_rest_on_none() {
     };
     let none = instantiate_xml("t", &item, None);
     assert!(!none.contains("InstantiationParams"), "{none}");
+}
+
+/// A new disk gets the controller the site gives its type (LSI Logic, "3", for ESXi 6.0, whose
+/// installer has no paravirtual driver); a type the site doesn't list gets paravirtual SCSI.
+#[test]
+fn a_new_disk_gets_the_sites_controller_for_its_type() {
+    let hwv: serde_json::Value = serde_json::from_str(&golden("hwv-vmx-21.json")).unwrap();
+    assert_eq!(disk_adapter(&hwv, "vmkernel6Guest"), "3");
+    assert_eq!(disk_adapter(&hwv, "madeUpGuest64"), "5");
 }

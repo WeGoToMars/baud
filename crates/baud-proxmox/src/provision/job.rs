@@ -17,10 +17,10 @@ use serde_json::Value;
 
 use super::invalid;
 use super::plan::{
-    Hardware, Plan, create_form, disk_bus, disk_opts, disk_size, file_based, imports,
-    iso_file_name, iso_ref, merge_package_args, needs_import, needs_room, nic_model, parse_iso,
-    parse_store, percent, plan_from_metadata, unpack_store, uploads_disk_images, vm_name,
-    volid_storage,
+    Hardware, NO_SIZES_OR_PROPERTIES, Plan, create_form, disk_bus, disk_opts, disk_size,
+    file_based, imports, iso_file_name, iso_ref, merge_package_args, needs_import, needs_room,
+    nic_model, parse_iso, parse_store, percent, plan_from_metadata, unpack_store,
+    uploads_disk_images, vm_name, volid_storage,
 };
 use crate::Inner;
 use crate::convert::{self, GuestType, guest_path, seg};
@@ -348,7 +348,15 @@ impl<'a> Job<'a> {
                     ..Plan::default()
                 }
             }
-            VmSource::Appliance { image, store } => {
+            VmSource::Appliance {
+                image,
+                store,
+                size,
+                properties,
+            } => {
+                if size.is_some() || !properties.0.is_empty() {
+                    return Err(invalid(NO_SIZES_OR_PROPERTIES));
+                }
                 // Below 8.4 or without an import storage, say that before asking for a repack.
                 let import = self.import_store(store.as_ref(), &storages)?;
                 if image.kind != ImageKind::Ova {

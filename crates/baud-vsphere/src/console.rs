@@ -48,7 +48,8 @@ pub async fn console_from_clone_ticket(
     // A task of its own: dropping this future doesn't skip the logout.
     let opened = tokio::spawn(async move {
         let opened = async {
-            let sc = client.service_content().await?;
+            let sc = client.service_content().await;
+            let sc = sc.map_err(|e| e.at_sign_in("vCenter or ESXi"))?;
             client.login().await?;
             let name = vm_name(&client, &sc, &vm).await?;
             let t = webmks_ticket(&client, &vm).await?;
@@ -104,13 +105,13 @@ fn endpoint(
     })
 }
 
-/// Which certificate the console host may present. vCenter runs the VM's console on the ESXi
-/// host, whose (usually self-signed) certificate differs from vCenter's; the ticket names its
-/// SHA-256 thumbprint, and since the ticket came over the trusted API connection, pinning that
-/// thumbprint trusts no more than the connection does. Without one (servers before vSphere 6.7
-/// send only the SHA-1 `sslThumbprint`; standalone ESXi 8.0.3 sends no list) the console gets
-/// the connection's own trust when it is on the host we connected to, and what the OS trusts
-/// otherwise.
+/// Chooses TLS verification for the console connection:
+/// - Pin the ticket's SHA-256 thumbprint when present.
+/// - On the same host as the API endpoint, reuse the connection's trust (e.g. standalone ESXi 8.0.3,
+///   which omits SHA-256).
+/// - On a different host without SHA-256 (e.g. vCenter 9.1, which sends only SHA-1 and re-signs
+///   hosts with its own CA), pin the ticket's SHA-1 `sslThumbprint`.
+/// - Otherwise fall back to the OS trust store.
 fn console_tls(
     t: &convert::MksTicket,
     console_host: &str,
@@ -124,14 +125,25 @@ fn console_tls(
             alg.eq_ignore_ascii_case("sha256") || alg.eq_ignore_ascii_case("sha-256")
         })
         .find_map(|(_, fp)| baud_net::normalize_fingerprint(fp));
-    match sha256 {
-        Some(fp) => Trust::PinSha256(fp),
-        None => trust.for_host(console_host, endpoint_host),
+    let bare = |h: &str| h.trim_matches(['[', ']']).to_ascii_lowercase();
+    let sha1 = t.ssl_thumbprint.as_deref().filter(|fp| {
+        let hex: Vec<char> = fp.chars().filter(|c| *c != ':').collect();
+        hex.len() == 40 && hex.iter().all(char::is_ascii_hexdigit)
+    });
+    match (sha256, sha1) {
+        (Some(fp), _) => Trust::PinSha256(fp),
+        _ if bare(console_host) == bare(endpoint_host) => {
+            trust.for_host(console_host, endpoint_host)
+        }
+        (None, Some(fp)) => Trust::PinSha1(fp.to_owned()),
+        (None, None) => Trust::WebPki,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use secrecy::ExposeSecret;
+
     use super::*;
     use crate::convert::MksTicket;
 
@@ -145,7 +157,41 @@ mod tests {
                 .iter()
                 .map(|(a, f)| ((*a).to_owned(), (*f).to_owned()))
                 .collect(),
+            ssl_thumbprint: None,
         }
+    }
+
+    const ESX_SHA1: &str = "8F:36:55:86:B5:6F:9C:68:D1:77:47:29:D7:A7:3A:D6:CC:35:D6:B9";
+
+    /// vCenter 9.1's ticket: `host` by IP, `url` naming the host's own `localhost.localdomain`,
+    /// and only a SHA-1 `sslThumbprint`.
+    #[test]
+    fn vcenter_91_ticket_goes_to_the_host_pinned_by_sha1() {
+        let mut t = ticket(Some("172.18.3.78"), &[]);
+        t.port = Some(443);
+        t.url = Some("wss://localhost.localdomain:443/ticket/t".into());
+        t.ssl_thumbprint = Some(ESX_SHA1.into());
+        let vc: Url = "https://vc.lab/".parse().unwrap();
+        let ep = endpoint(&t, &vc, true, &Trust::PinSha256("ab".repeat(32))).unwrap();
+        let ConsoleEndpoint::VmwareMks { url, tls } = ep else {
+            panic!("not a WebMKS console");
+        };
+        assert_eq!(url.expose_secret(), "wss://172.18.3.78/ticket/t");
+        assert_eq!(tls, Trust::PinSha1(ESX_SHA1.into()));
+        // Without `host`, the URL is all there is.
+        t.host = None;
+        let url = convert::webmks_url(&t, &vc, true).unwrap();
+        assert_eq!(url, "wss://localhost.localdomain:443/ticket/t");
+        // A malformed SHA-1 isn't pinned.
+        t.ssl_thumbprint = Some("12:34".into());
+        assert_eq!(
+            console_tls(&t, "esx2.lab", "vc.lab", &Trust::WebPki),
+            Trust::WebPki
+        );
+        // On the host we connected to, the connection's own trust wins over the SHA-1.
+        t.ssl_thumbprint = Some(ESX_SHA1.into());
+        let pin = Trust::PinSha256("cd".repeat(32));
+        assert_eq!(console_tls(&t, "esx1.lab", "esx1.lab", &pin), pin);
     }
 
     const ESX_SHA256: &str = "01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF";

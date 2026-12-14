@@ -528,6 +528,10 @@ pub(crate) fn merge_package_args(form: &mut Vec<(String, String)>, args: &HashMa
     }
 }
 
+/// Why Proxmox VE refuses an appliance's size and property values, and the New VM dialog
+/// offers neither: PVE's import ignores sizes, and a PVE guest has no OVF environment.
+pub(crate) const NO_SIZES_OR_PROPERTIES: &str = "Proxmox VE imports an appliance as its OVF describes it, without a size or properties. To pick them, create the VM on Cloud Director or vSphere.";
+
 /// What a source adds to the VM.
 #[derive(Default)]
 pub(super) struct Plan {

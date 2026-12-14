@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use baud_core::{
-    Change, ConnectionId, Error, ImageKind, IsoImage, LocalImage, NewVm, ObjectKind, ObjectRef,
-    Progress, Provider, Provisioning, SnapshotSpec, Trust, VmSource, VmdkVariant, conformance,
+    Change, ConnectionId, Error, HardwareChange, ImageKind, IsoImage, LocalImage, NewVm,
+    ObjectKind, ObjectRef, OsFamily, Progress, PropertyValues, Provider, Provisioning,
+    SnapshotSpec, Trust, VmSource, VmdkVariant, conformance,
 };
 use baud_net::testing::{CERT_SHA256, Req, Resp, Server, Sessions, tls_server};
 use futures::StreamExt;
@@ -389,6 +390,7 @@ async fn a_failed_staging_template_delete_keeps_the_new_vm() {
         memory_mib: Some(512),
         guest_os: None,
         firmware: None,
+        nested_virtualization: false,
         source: VmSource::Disk {
             image: LocalImage {
                 path: disk,
@@ -426,6 +428,139 @@ async fn a_failed_staging_template_delete_keeps_the_new_vm() {
     assert!(
         notes[0].starts_with("Couldn't clean up the template uploaded for new"),
         "{notes:?}"
+    );
+}
+
+/// An appliance at a size, with a property set: its descriptor goes up at that size, without
+/// the disk file only another size uses, and the value goes into the new VM's product sections
+/// before it first starts.
+#[tokio::test]
+async fn an_appliance_goes_up_at_its_size_with_its_values_set_before_it_starts() {
+    const VDC: &str = "aaaaaaaa-0000-4000-8000-000000000009";
+    const CATALOG: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const VM: &str = "/api/vApp/vm-bbbbbbbb-0000-4000-8000-000000000001";
+    const SECTIONS: &str = r#"<ProductSectionList xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1"><ovf:ProductSection><ovf:Property ovf:key="workers" ovf:type="uint16" ovf:value="4"/></ovf:ProductSection></ProductSectionList>"#;
+    let (log, puts) = (Log::default(), Arc::new(Mutex::new(Vec::new())));
+    let put = puts.clone();
+    let server = log.serve(move |req, base| {
+        let at = |p: &str| base.join(p).unwrap().to_string();
+        let ok = |v| reply(200, v);
+        let task = |id: &str| json!({"href": at(&format!("api/task/{id}")), "status": "success"});
+        let p = req.path.as_str();
+        if req.method == "PUT" {
+            put.lock().unwrap().push((p.to_owned(), req.body.clone()));
+        }
+        match (req.method.as_str(), p) {
+            ("POST", "/cloudapi/1.0.0/sessions") => session(1),
+            ("GET", _) if p == format!("/api/vdc/{VDC}") => ok(json!({
+                "name": "VDC", "href": at(&format!("api/vdc/{VDC}")),
+                "link": [{"rel": "add",
+                          "href": at(&format!("api/vdc/{VDC}/action/instantiateVAppTemplate"))}],
+                "capabilities": {"supportedHardwareVersions": {"supportedHardwareVersion":
+                    [{"name": "vmx-21", "isDefault": true}]}},
+            })),
+            ("GET", _) if p == format!("/api/catalog/{CATALOG}") => ok(json!({
+                "name": "Cat", "href": at(&format!("api/catalog/{CATALOG}")),
+                "link": [{"rel": "add", "href": at(&format!("api/catalog/{CATALOG}/action/upload"))}],
+            })),
+            ("POST", _) if p.ends_with("/action/upload") => {
+                ok(json!({"entity": {"href": at("api/vAppTemplate/vappTemplate-t")}}))
+            }
+            ("GET", "/api/vAppTemplate/vappTemplate-t") => ok(json!({
+                "name": "staging", "tasks": {"task": []},
+                "files": {"file": [
+                    {"name": "descriptor.ovf", "size": -1,
+                     "link": [{"rel": "upload:default", "href": at("transfer/x/descriptor.ovf")}]},
+                    {"name": "disk1.vmdk", "size": 512,
+                     "link": [{"rel": "upload:default", "href": at("transfer/x/disk1.vmdk")}]},
+                    {"name": "data.vmdk", "size": 512,
+                     "link": [{"rel": "upload:default", "href": at("transfer/x/data.vmdk")}]}]},
+                "children": {"vm": [{"href": at("api/vAppTemplate/vm-tv"), "name": "tv"}]},
+            })),
+            ("PUT", _) if p.starts_with("/transfer/") => ok(json!({})),
+            ("POST", _) if p.ends_with("/action/instantiateVAppTemplate") => reply(
+                201,
+                json!({"href": at("api/vApp/vapp-a"), "tasks": {"task": [task("inst")]}}),
+            ),
+            ("GET", "/api/vApp/vapp-a") => ok(json!({
+                "href": at("api/vApp/vapp-a"), "tasks": {"task": []},
+                "children": {"vm": [{"href": at(&VM[1..]), "name": "new"}]},
+            })),
+            ("GET", VM) => ok(json!({
+                "name": "new", "status": 8,
+                "section": [{"_type": "VmSpecSectionType", "numCpus": 2, "numCoresPerSocket": 1,
+                             "memoryResourceMb": {"configured": 512}}],
+            })),
+            ("GET", _) if p == format!("{VM}/productSections/") => Resp::new(200, SECTIONS),
+            ("PUT", _) if p == format!("{VM}/productSections/") => reply(202, task("props")),
+            ("POST", _) if p == format!("{VM}/power/action/powerOn") => reply(202, task("on")),
+            ("DELETE", _) => reply(202, task("del")),
+            _ => reply(404, json!({})),
+        }
+    });
+    let p = provider(server.url.clone()).await;
+    let conn = p.info().conn;
+    let dir = baud_image::scratch_dir("baud-vcd-test-").unwrap();
+    let ovf = dir.path().join("appliance.ovf");
+    // Its large size's data disk with a file of its own.
+    let fixture = include_str!("../../baud-image/tests/fixtures/appliance.ovf")
+        .replace(
+            r#"ovf:diskId="data""#,
+            r#"ovf:diskId="data" ovf:fileRef="file2""#,
+        )
+        .replace(
+            "<References>",
+            r#"<References><File ovf:href="data.vmdk" ovf:id="file2"/>"#,
+        );
+    std::fs::write(&ovf, fixture).unwrap();
+    for disk in ["disk1.vmdk", "data.vmdk"] {
+        std::fs::write(dir.path().join(disk), [0u8; 512]).unwrap();
+    }
+    let catalog = format!("urn:vcloud:catalog:{CATALOG}");
+    let spec = NewVm {
+        name: "new".into(),
+        place: ObjectRef::new(conn, ObjectKind::Vdc, format!("urn:vcloud:vdc:{VDC}")),
+        storage: None,
+        network: None,
+        cpus: None,
+        memory_mib: None,
+        guest_os: None,
+        firmware: None,
+        nested_virtualization: false,
+        source: VmSource::Appliance {
+            image: baud_image::probe(&ovf).unwrap(),
+            store: Some(ObjectRef::new(conn, ObjectKind::Catalog, catalog)),
+            size: Some("tiny".into()),
+            properties: PropertyValues([("workers".into(), "8".into())].into()),
+        },
+        power_on: true,
+        group: None,
+    };
+    let made = p.create_vm(spec, Progress::ignore()).await;
+    made.map_err(|e| e.user_message()).unwrap();
+    let puts = puts.lock().unwrap().clone();
+    let body = |path: &str| (puts.iter()).find_map(|(p, b)| (p == path).then_some(b.as_str()));
+    let descriptor = body("/transfer/x/descriptor.ovf").expect("the descriptor went up");
+    // Resolved at the tiny size, not the default: no sizes left, its memory, no data disk.
+    let tiny = !descriptor.contains("DeploymentOptionSection")
+        && descriptor.contains("<rasd:VirtualQuantity>128<")
+        && !descriptor.contains("data.vmdk");
+    assert!(tiny, "{descriptor}");
+    assert!(body("/transfer/x/disk1.vmdk").is_some());
+    assert!(
+        body("/transfer/x/data.vmdk").is_none(),
+        "only the large size uses it"
+    );
+    let sections = body(&format!("{VM}/productSections/")).expect("the values went in");
+    assert!(
+        sections.contains(r#"<ovf:Value ovf:value="8"/>"#),
+        "{sections}"
+    );
+    let order = log.take();
+    let step = |s: &str| order.iter().position(|r| r.ends_with(s)).unwrap();
+    assert!(
+        step("/productSections/") < step("/power/action/powerOn"),
+        "{order:?}"
     );
 }
 
@@ -588,6 +723,90 @@ fn one_vm(log: &Log) -> Server {
     })
 }
 
+/// A VDC's reply for hardware version vmx-21, recorded on VCD 10.6 and trimmed to a few guest
+/// OS types per family.
+fn hwv() -> Value {
+    serde_json::from_str(include_str!("../fixtures/provisioning/hwv-vmx-21.json")).unwrap()
+}
+
+/// Edit hardware offers the guest OS types of the VM's own VDC at the VM's hardware version,
+/// sends a type in `reconfigureVm` and switches hardware virtualization by its own link only
+/// after that: a type the site refuses leaves the switch as it was.
+#[tokio::test]
+async fn hardware_virtualization_switches_only_after_the_site_takes_the_rest() {
+    let (log, refuse) = (Log::default(), Arc::new(AtomicBool::new(true)));
+    let no = refuse.clone();
+    let server = log.serve(move |req, base| {
+        let at = |p: &str| base.join(p).unwrap().to_string();
+        let vm = format!("/api/vApp/vm-{VM}");
+        let p = req.path.as_str();
+        match (req.method.as_str(), p) {
+            ("POST", "/cloudapi/1.0.0/sessions") => session(1),
+            ("GET", _) if p.starts_with("/api/query?type=vm") => {
+                let rec = json!({"href": at(&vm[1..]), "name": "esx", "hardwareVersion": 19,
+                                 "vdc": at(&format!("api/vdc/{VDC}"))});
+                reply(200, json!({"record": [rec], "total": 1}))
+            }
+            ("GET", _) if p == format!("/api/vdc/{VDC}/hwv/vmx-19") => reply(200, hwv()),
+            ("GET", _) if p == vm => {
+                let actions = [
+                    "reconfigureVm",
+                    "enableNestedHypervisor",
+                    "disableNestedHypervisor",
+                ];
+                let links: Vec<Value> = (actions.iter())
+                    .map(|a| json!({"rel": a, "href": at(&format!("{vm}/action/{a}"))}))
+                    .collect();
+                let spec = json!({"_type": "VmSpecSectionType", "osType": "vmkernel8Guest",
+                                  "numCpus": 2, "memoryResourceMb": {"configured": 1024}});
+                reply(
+                    200,
+                    json!({"name": "esx", "status": 8, "nestedHypervisorEnabled": true,
+                                  "link": links, "section": [spec]}),
+                )
+            }
+            ("POST", _) if p.ends_with("/reconfigureVm") && no.load(SeqCst) => reply(
+                400,
+                json!({"message": "Guest OS 'madeUpGuest64' is not supported"}),
+            ),
+            ("POST", _) => reply(202, json!({"href": at("api/task/t1"), "status": "running"})),
+            ("GET", "/api/task/t1") => {
+                reply(200, json!({"href": at("api/task/t1"), "status": "success"}))
+            }
+            _ => reply(404, json!({})),
+        }
+    });
+    let p = provider(server.url.clone()).await;
+    let (vm, hw) = (vm(&p), p.hardware().unwrap());
+    let listed = hw.get(&vm).await.unwrap().limits.guest_os;
+    assert!(
+        listed.iter().any(|g| g.id == "vmkernel8Guest"),
+        "{listed:?}"
+    );
+    let actions = || {
+        let log = log.0.lock().unwrap();
+        let posts = log.iter().filter_map(|l| l.strip_prefix("POST /api/vApp/"));
+        posts
+            .map(|l| l.rsplit('/').next().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let change = |os: &str| HardwareChange {
+        guest_os: Some(os.into()),
+        nested_virtualization: Some(false),
+        ..Default::default()
+    };
+    let refused = hw.apply(&vm, &change("madeUpGuest64")).await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(actions(), ["reconfigureVm"], "the switch stays as it was");
+
+    refuse.store(false, SeqCst);
+    hw.apply(&vm, &change("vmkernel7Guest")).await.unwrap();
+    assert_eq!(
+        actions(),
+        ["reconfigureVm", "reconfigureVm", "disableNestedHypervisor"]
+    );
+}
+
 /// The eject before an insert is watched on the shared task poller, so a failed status
 /// read is retried instead of ending the insert.
 #[tokio::test]
@@ -728,7 +947,8 @@ async fn notes_are_the_vms_description() {
 
 /// New VM offers the VDC's vApps that take more VMs (their `recompose` link) and no others,
 /// from one query whose records carry their links; no vApp is read for it. The user's own come
-/// first; another user's names its owner.
+/// first; another user's names its owner. The guest OS types are the ones the VDC's default
+/// hardware version takes for new VMs, in the site's order and families, read once.
 #[tokio::test]
 async fn places_offer_only_the_vapps_that_take_more_vms() {
     let log = Log::default();
@@ -752,8 +972,18 @@ async fn places_offer_only_the_vapps_that_take_more_vms() {
             ("GET", _) if p == format!("/api/vdc/{VDC}") => {
                 let compose = at(&format!("api/vdc/{VDC}/action/composeVApp"));
                 let link = [json!({"rel": "add", "href": compose})];
-                reply(200, json!({"name": "VDC", "href": vdc, "link": link}))
+                let versions = [
+                    json!({"name": "vmx-21", "default": true}),
+                    json!({"name": "vmx-22", "default": null}),
+                ];
+                let caps =
+                    json!({"supportedHardwareVersions": {"supportedHardwareVersion": versions}});
+                reply(
+                    200,
+                    json!({"name": "VDC", "href": vdc, "link": link, "capabilities": caps}),
+                )
             }
+            ("GET", _) if p == format!("/api/vdc/{VDC}/hwv/vmx-21") => reply(200, hwv()),
             // Like the site: links only when asked for, and only this VDC's vApps.
             (_, _) if p.starts_with("/api/query?type=vApp&") => {
                 let links = q.get("links").map(String::as_str) == Some("true");
@@ -791,7 +1021,22 @@ async fn places_offer_only_the_vapps_that_take_more_vms() {
     });
     let p = provider(server.url.clone()).await;
     log.take();
-    let places = p.provisioning().unwrap().options().await.unwrap().places;
+    let options = p.provisioning().unwrap().options().await.unwrap();
+    let types: Vec<(&str, OsFamily)> = (options.guest_os.iter())
+        .map(|g| (g.id.as_str(), g.family))
+        .collect();
+    use OsFamily::{Linux, Other, Windows};
+    let site = [
+        ("windows2022srvNext_64Guest", Windows),
+        ("windows11_64Guest", Windows),
+        ("ubuntu64Guest", Linux),
+        ("otherLinux64Guest", Linux),
+        ("vmkernel8Guest", Other),
+        ("vmkernel6Guest", Other),
+        ("otherGuest64", Other),
+    ];
+    assert_eq!(types, site, "only those it takes for new VMs");
+    let places = options.places;
     let groups: Vec<(&str, &str, Option<&str>)> = (places[0].groups.iter())
         .map(|g| (g.id.as_str(), g.name.as_str(), g.detail.as_deref()))
         .collect();
@@ -809,6 +1054,8 @@ async fn places_offer_only_the_vapps_that_take_more_vms() {
     let reads = log.take();
     let vapps = |r: &&String| r.contains("type=vApp&") || r.contains("/api/vApp/");
     assert_eq!(reads.iter().filter(vapps).count(), 1, "{reads:?}");
+    let types = |r: &&String| r.contains("/hwv/");
+    assert_eq!(reads.iter().filter(types).count(), 1, "{reads:?}");
 }
 
 /// The vApp New VM adds a VM to, "lab": one VM, the `recompose` link, and "VM Network" on the
@@ -841,6 +1088,7 @@ fn join_site(log: &Log, site: Arc<JoinSite>) -> Server {
                 "capabilities": {"supportedHardwareVersions": {"supportedHardwareVersion":
                     [{"name": "vmx-21", "isDefault": true}]}},
             })),
+            ("GET", _) if p == format!("api/vdc/{VDC}/hwv/vmx-21") => ok(hwv()),
             ("GET", _) if p == vapp => {
                 let mut kids = vec![json!({"href": at(&format!("api/vApp/vm-{VM}")), "name": "db"})];
                 if site.added.load(SeqCst) {
@@ -876,7 +1124,7 @@ fn join_site(log: &Log, site: Arc<JoinSite>) -> Server {
             ("GET", _) if p == vm => ok(json!({
                 "name": "web", "status": 8, "href": at(&vm),
                 "section": [{"_type": "VmSpecSectionType", "numCpus": 2, "numCoresPerSocket": 1,
-                             "memoryResourceMb": {"configured": 2048}, "osType": "ubuntu64Guest"}],
+                             "memoryResourceMb": {"configured": 2048}, "osType": "otherLinux64Guest"}],
             })),
             ("POST", _) if p == format!("{vm}/action/reconfigureVm") => {
                 reply(400, json!({"message": "The VM can't take that."}))
@@ -904,7 +1152,7 @@ fn join_site(log: &Log, site: Arc<JoinSite>) -> Server {
     })
 }
 
-/// A blank VM joining "lab", 2 CPUs and 2 GB, on Blue_Team.
+/// A blank VM joining "lab", 2 CPUs and 2 GB, on Blue_Team, as "Other Linux (64-bit)".
 fn joining(p: &VcdProvider) -> NewVm {
     let conn = p.info().conn;
     NewVm {
@@ -914,8 +1162,9 @@ fn joining(p: &VcdProvider) -> NewVm {
         network: Some("urn:vcloud:network:b".into()),
         cpus: Some(2),
         memory_mib: Some(2048),
-        guest_os: Some("ubuntu64Guest".into()),
+        guest_os: Some("otherLinux64Guest".into()),
         firmware: None,
+        nested_virtualization: false,
         source: VmSource::Blank {
             disk_gib: 4,
             iso: None,
@@ -925,9 +1174,11 @@ fn joining(p: &VcdProvider) -> NewVm {
     }
 }
 
-/// A New VM with a group is recomposed into that vApp: the body carries the VM's spec, its
-/// adapter on the vApp's network for the chosen org network, and nothing that would change the
-/// vApp itself (name, description, networks, lease). The VDC offers no `composeVApp`.
+/// A New VM with a group is recomposed into that vApp. The body carries the VM's spec, with its
+/// disk on the site's controller for its guest OS type (LSI Logic for "Other Linux"). It puts
+/// the VM's adapter on the vApp's network for the chosen org network. It carries nothing that
+/// would change the vApp itself (name, description, networks, lease). The VDC offers no
+/// `composeVApp`.
 #[tokio::test]
 async fn a_new_vm_with_a_group_joins_that_vapp() {
     let (log, site) = (Log::default(), Arc::new(JoinSite::default()));
@@ -941,7 +1192,8 @@ async fn a_new_vm_with_a_group_joins_that_vapp() {
         "<NumCpus>2</NumCpus>",
         "<Configured>2048</Configured>",
         "<SizeMb>4096</SizeMb>",
-        "<OsType>ubuntu64Guest</OsType>",
+        "<OsType>otherLinux64Guest</OsType>",
+        "<AdapterType>3</AdapterType>",
         r#"<NetworkConnection network="VM Network">"#,
     ] {
         assert!(body.contains(part), "{part} missing from {body}");

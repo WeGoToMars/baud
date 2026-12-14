@@ -18,6 +18,7 @@ mod boot;
 mod client;
 mod convert;
 mod guest;
+mod hardware;
 #[cfg(all(test, feature = "lab"))]
 mod lab;
 mod metrics;
@@ -515,6 +516,7 @@ impl Provider for ProxmoxProvider {
             ),
             Err(_) => self.inner.cached_state(obj),
         };
+        // Hardware takes the boot options' rules: QEMU only, and `VM.Config.Options`.
         let boot = boot::verdict(at.t, template, state, privs.as_deref());
         let mut set = convert::actions(
             at.t,
@@ -523,7 +525,8 @@ impl Provider for ProxmoxProvider {
             privs.as_deref(),
             feature.ok().map(|f| f.has_feature),
         )
-        .with(baud_core::Action::EditBoot, boot);
+        .with(baud_core::Action::EditBoot, boot.clone())
+        .with(baud_core::Action::Reconfigure, boot);
         // A deleted VMID is handed out again at once; the creation time tells the guests apart.
         set.identity = config.ok().and_then(|c| {
             let ctime = convert::ctime_from_meta(c.get("meta")?.as_str()?)?;
@@ -604,6 +607,10 @@ impl Provider for ProxmoxProvider {
     }
 
     fn boot(&self) -> Option<&dyn baud_core::Boot> {
+        Some(self)
+    }
+
+    fn hardware(&self) -> Option<&dyn baud_core::Hardware> {
         Some(self)
     }
 

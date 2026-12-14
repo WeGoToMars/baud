@@ -24,6 +24,7 @@ use baud_core::{
 use futures::{FutureExt, StreamExt};
 use secrecy::{ExposeSecret, SecretString};
 
+use crate::vim::{self, ObjSpec, PropSpec};
 use crate::{VsphereConfig, VsphereProvider};
 
 /// Logs in. The password comes only from `BAUD_VSPHERE_PASSWORD_FILE`; the certificate is
@@ -208,6 +209,7 @@ async fn notes() {
             memory_mib: Some(256),
             guest_os: None,
             firmware: None,
+            nested_virtualization: false,
             source: VmSource::Blank {
                 disk_gib: 1,
                 iso: None,
@@ -276,6 +278,7 @@ async fn vmrc_link() {
             memory_mib: Some(256),
             guest_os: None,
             firmware: None,
+            nested_virtualization: false,
             source: VmSource::Blank {
                 disk_gib: 1,
                 iso: None,
@@ -339,6 +342,153 @@ async fn vmrc_link() {
     .await;
 }
 
+const OVF_ENV: &str = "guestinfo.ovfEnv";
+
+/// A .vmx value with its `|XX` (hex) escapes, which it uses for `"` and the like, undone.
+fn vmx_unescape(v: &str) -> String {
+    let mut out = String::new();
+    let mut rest = v;
+    while let Some(i) = rest.find('|') {
+        out.push_str(&rest[..i]);
+        let byte = rest
+            .get(i + 1..i + 3)
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        let (c, skip) = byte.map_or(('|', 1), |b| (char::from(b), 3));
+        out.push(c);
+        rest = &rest[i + skip..];
+    }
+    out + rest
+}
+
+/// Lab test (`BAUD_VSPHERE_APPLIANCE=1`): deploys the test appliance at its large size with
+/// properties and nested virtualization, verifies readback (including `guestinfo.ovfEnv` on
+/// standalone ESXi), and deletes it without printing passwords.
+#[tokio::test]
+#[ignore = "needs vCenter, ESXi or vcsim"]
+async fn appliance() {
+    lab::run(Some("BAUD_VSPHERE_APPLIANCE"), connect(), async |p| {
+        let name = format!("baud-test-{}-appliance", std::process::id());
+        let prov = p.provisioning().ok_or_else(|| fail("no provisioning"))?;
+        let place = prov.options().await?.places.into_iter().next();
+        let place = place.ok_or_else(|| fail("nowhere to create VMs"))?;
+        let network = place.networks.first().map(|n| n.id.clone());
+        let dir = std::env::temp_dir().join(&name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let spec = NewVm {
+            name: name.clone(),
+            place: place.r#ref,
+            storage: None,
+            network,
+            cpus: None,
+            memory_mib: None,
+            guest_os: None,
+            firmware: None,
+            nested_virtualization: true,
+            source: VmSource::Appliance {
+                image: baud_image::probe(&lab::appliance_ova(&dir, true))?,
+                store: None,
+                size: Some("large".into()),
+                properties: lab::appliance_values(),
+            },
+            power_on: false,
+            group: None,
+        };
+        let vm = prov.create_vm(spec, progress("appliance", None)).await?;
+        let moref = crate::vm_moref(&vm)?;
+        let read = async |paths: &[&str]| {
+            let kind = "VirtualMachine";
+            let spec = vim::filter_spec(&[PropSpec { kind, paths }], &[ObjSpec::One(&moref)]);
+            p.inner.retrieve(&spec, None, "read the VM").await
+        };
+        // ESXi hands guestinfo values back empty over the API, so the document comes from the
+        // VM's .vmx file.
+        let vmx = async || {
+            let resp = read(&["config.files.vmPathName"]).await?;
+            let path = crate::first_prop(&resp, "config.files.vmPathName").flatten();
+            let path = path.map(|n| n.text.as_str()).unwrap_or_default();
+            let at = path.strip_prefix('[').and_then(|s| s.split_once("] "));
+            let (ds, file) = at.ok_or_else(|| fail("no .vmx path"))?;
+            let mut url = p.inner.endpoint.clone();
+            url.set_path("/folder");
+            url.set_query(None);
+            url.path_segments_mut().unwrap().extend(file.split('/'));
+            // A standalone host's one datacenter.
+            (url.query_pairs_mut())
+                .append_pair("dcPath", "ha-datacenter")
+                .append_pair("dsName", ds);
+            let mut req = p.inner.client.http().get(url);
+            if let Some(c) = p.inner.client.cookie() {
+                req = req.header(reqwest::header::COOKIE, c.expose_secret());
+            }
+            let resp = req.send().await.map_err(|e| fail(e.to_string()))?;
+            let resp = resp.error_for_status().map_err(|e| fail(e.to_string()))?;
+            let text = resp.text().await.map_err(|e| fail(e.to_string()))?;
+            let line = text
+                .lines()
+                .find_map(|l| l.strip_prefix("guestinfo.ovfEnv = \""));
+            Ok::<_, Error>(line.map(|v| vmx_unescape(v.trim_end_matches('"'))))
+        };
+        let checks = AssertUnwindSafe(async {
+            let hw = p.hardware().ok_or_else(|| fail("no hardware facet"))?;
+            let c = hw.get(&vm).await?;
+            let disks: Vec<u64> = c.disks.iter().map(|d| d.size_mib).collect();
+            let got = (c.cpus, c.memory_mib, disks, c.nested_virtualization);
+            println!("  cpus, memory MiB, disks MiB, nested: {got:?}");
+            assert_eq!(
+                got,
+                (2, 512, vec![32, 64], Some(true)),
+                "the large size, nested"
+            );
+            let resp = read(&["config.vAppConfig"]).await?;
+            let vapp = crate::first_prop(&resp, "config.vAppConfig").flatten();
+            let transport: Vec<&str> = (vapp.into_iter())
+                .flat_map(|v| v.children("ovfEnvironmentTransport"))
+                .map(|t| t.text.as_str())
+                .collect();
+            println!(
+                "  vApp options: {}, transport {transport:?}",
+                vapp.is_some()
+            );
+            for prop in vapp.into_iter().flat_map(|v| v.children("property")) {
+                let field = |k| prop.text_of(k).unwrap_or("");
+                let secret = field("type").starts_with("password");
+                let value = if secret {
+                    "(a password)"
+                } else {
+                    field("value")
+                };
+                let id = [field("classId"), field("id"), field("instanceId")];
+                println!("    property {id:?} = {value:?}");
+            }
+            if p.inner.sc.about.is_vcenter() {
+                return Ok(());
+            }
+            let Some(doc) = vmx().await? else {
+                return Err(fail(format!("no {OVF_ENV} in the .vmx")));
+            };
+            // None of the lab's values needs escaping.
+            let has =
+                |(k, v): &(&str, &str)| doc.contains(&format!("oe:key=\"{k}\" oe:value=\"{v}\""));
+            let all = lab::APPLIANCE_VALUES.iter().all(has);
+            println!(
+                "  {OVF_ENV} in the .vmx: {} bytes, every value set: {all}",
+                doc.len()
+            );
+            if !all {
+                return Err(fail("the OVF environment misses a value"));
+            }
+            Ok(())
+        });
+        let outcome = checks.catch_unwind().await;
+        let cleanup = async {
+            remove(p, &vm).await?;
+            lab::gone(p, &name).await
+        };
+        settle(outcome, cleanup.await)
+    })
+    .await;
+}
+
 /// The Activity list, with `BAUD_VSPHERE_TASKS=1`: a blank scratch VM (no network) powered on,
 /// then a memory snapshot of it, each read while it runs and cancelled if the server allows it,
 /// with the change feed running (a standalone host lists only its recent tasks). Every task
@@ -371,6 +521,7 @@ async fn tasks() {
             memory_mib: Some(1024),
             guest_os: Some("otherLinux64Guest".into()),
             firmware: None,
+            nested_virtualization: false,
             source: VmSource::Blank {
                 disk_gib: 1,
                 iso: None,
@@ -399,6 +550,148 @@ async fn tasks() {
         let cleanup = async {
             remove(p, &vm).await?;
             feed.abort();
+            let left = vms(p, NAME).await?.len();
+            println!("  VMs named {NAME} left: {left}");
+            match left {
+                0 => Ok(()),
+                _ => Err(fail("the scratch VM is left")),
+            }
+        };
+        settle(outcome, cleanup.await)
+    })
+    .await;
+}
+
+/// Lab test (`BAUD_VSPHERE_GUEST=1`): verifies guest OS validation, nested ESXi creation with
+/// hardware virtualization, and `Hardware::apply` while off vs running. Set
+/// `BAUD_VSPHERE_REMOVE=baud-test-guest` to clean up an existing test VM first.
+#[tokio::test]
+#[ignore = "needs vCenter, ESXi or vcsim"]
+async fn guest_type() {
+    const NAME: &str = "baud-test-guest";
+    lab::run(Some("BAUD_VSPHERE_GUEST"), connect(), async |p| {
+        for v in vms(p, NAME).await?.iter().filter(|v| v.name == NAME) {
+            if var("BAUD_VSPHERE_REMOVE").as_deref() != Some(NAME) {
+                return Err(fail(format!("a VM named {NAME} exists; not touching it")));
+            }
+            remove(p, &v.r#ref).await?;
+            println!("removed the {NAME} a failed run left");
+        }
+        let prov = p.provisioning().ok_or_else(|| fail("no provisioning"))?;
+        let place = prov.options().await?.places.into_iter().next();
+        let place = place.ok_or_else(|| fail("nowhere to create VMs"))?;
+        let spec = |guest: &str| NewVm {
+            name: NAME.into(),
+            place: place.r#ref.clone(),
+            storage: None,
+            network: None,
+            cpus: Some(2),
+            memory_mib: Some(1024),
+            guest_os: Some(guest.into()),
+            firmware: None,
+            nested_virtualization: true,
+            source: VmSource::Blank {
+                disk_gib: 1,
+                iso: None,
+            },
+            power_on: false,
+            group: None,
+        };
+        match prov
+            .create_vm(spec("madeUpGuest64"), Progress::ignore())
+            .await
+        {
+            Err(e) => println!("an unknown type: {}", e.user_message()),
+            Ok(vm) => {
+                remove(p, &vm).await?;
+                return Err(fail("the host took an unknown guest OS type"));
+            }
+        }
+        assert!(
+            vms(p, NAME).await?.is_empty(),
+            "the refused create left a VM"
+        );
+        let vm = prov
+            .create_vm(spec("vmkernel8Guest"), Progress::ignore())
+            .await?;
+        println!("created {NAME}");
+        let checks = AssertUnwindSafe(async {
+            let hw = p.hardware().ok_or_else(|| fail("no hardware facet"))?;
+            let c = hw.get(&vm).await?;
+            println!(
+                "    made: {:?}, nested {:?}",
+                c.guest_os, c.nested_virtualization
+            );
+            assert_eq!(c.guest_os.as_deref(), Some("vmkernel8Guest"));
+            assert_eq!(c.nested_virtualization, Some(true));
+            let esxi: Vec<_> = (c.limits.guest_os.iter())
+                .filter(|g| g.id.starts_with("vmkernel"))
+                .map(|g| format!("{} ({})", g.id, g.label))
+                .collect();
+            println!(
+                "    the host lists {} types; ESXi: {esxi:?}",
+                c.limits.guest_os.len()
+            );
+            let moref = crate::vm_moref(&vm)?;
+            // ESXi's installer finds a disk only on paravirtual SCSI.
+            let props = crate::vim::PropSpec {
+                kind: "VirtualMachine",
+                paths: &["config.hardware"],
+            };
+            let spec = crate::vim::filter_spec(&[props], &[crate::vim::ObjSpec::One(&moref)]);
+            let resp = p.inner.retrieve(&spec, None, "lab").await?;
+            let (objs, _) = crate::convert::retrieve_result(&resp);
+            let hardware = (objs.first().into_iter().flat_map(|o| &o.props))
+                .find_map(|(_, v)| *v)
+                .ok_or_else(|| fail("no hardware"))?;
+            let devices: Vec<_> = hardware.children("device").collect();
+            let controllers: Vec<_> = (devices.iter())
+                .filter(|d| d.xsi_type() == Some("VirtualDisk"))
+                .filter_map(|d| {
+                    let key = d.parse_of::<i32>("controllerKey");
+                    let c = devices.iter().find(|c| c.parse_of::<i32>("key") == key)?;
+                    c.xsi_type()
+                })
+                .collect();
+            println!("    disk controllers: {controllers:?}");
+            assert_eq!(controllers, ["ParaVirtualSCSIController"]);
+            assert!(
+                esxi.iter().any(|g| g.starts_with("vmkernel7Guest ")),
+                "no ESXi 7"
+            );
+            let change = baud_core::HardwareChange {
+                guest_os: Some("vmkernel7Guest".into()),
+                nested_virtualization: Some(false),
+                ..Default::default()
+            };
+            println!("    {:?}", c.describe(&change));
+            wait(p, hw.apply(&vm, &change).await?, "ESXi 7, nested off").await?;
+            let c = hw.get(&vm).await?;
+            println!(
+                "    now: {:?}, nested {:?}",
+                c.guest_os, c.nested_virtualization
+            );
+            assert_eq!(c.guest_os.as_deref(), Some("vmkernel7Guest"));
+            assert_eq!(c.nested_virtualization, Some(false));
+            println!(
+                "    list row guest OS: {:?}",
+                p.get_vm(&vm).await?.summary.guest_os
+            );
+
+            wait(p, p.power(&vm, PowerOp::On).await?, "power on").await?;
+            let back = baud_core::HardwareChange {
+                guest_os: Some("vmkernel8Guest".into()),
+                ..Default::default()
+            };
+            match hw.apply(&vm, &back).await {
+                Err(e) => println!("baud while on: {}", e.user_message()),
+                Ok(_) => return Err(fail("baud sent a guest OS change while on")),
+            }
+            Ok(())
+        });
+        let outcome = checks.catch_unwind().await;
+        let cleanup = async {
+            remove(p, &vm).await?;
             let left = vms(p, NAME).await?.len();
             println!("  VMs named {NAME} left: {left}");
             match left {
@@ -536,6 +829,7 @@ async fn provisioning() {
             memory_mib: Some(256),
             guest_os: None,
             firmware: None,
+            nested_virtualization: false,
             source,
             power_on: false,
             group: None,
@@ -679,6 +973,8 @@ async fn provisioning() {
             let source = VmSource::Appliance {
                 image: baud_image::probe(&write_ova(&dir, &format!("{ours}ova"), "appliance.img"))?,
                 store: None,
+                size: None,
+                properties: Default::default(),
             };
             let ova = NewVm {
                 cpus: Some(2),
@@ -692,6 +988,8 @@ async fn provisioning() {
                 let source = VmSource::Appliance {
                     image: baud_image::probe(Path::new(&path))?,
                     store: None,
+                    size: None,
+                    properties: Default::default(),
                 };
                 let ova = NewVm {
                     cpus: None,

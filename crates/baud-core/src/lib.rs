@@ -7,6 +7,7 @@
 //! platform it is talking to.
 
 mod actions;
+mod appliance;
 mod boot;
 #[cfg(feature = "mock")]
 pub mod conformance;
@@ -34,6 +35,10 @@ mod vm;
 pub mod vmrc;
 
 pub use actions::{Action, ActionSet, DenyReason, Verdict};
+pub use appliance::{
+    Appliance, ApplianceHardware, ApplianceProperty, ApplianceSize, ApplianceVm, PropertyKind,
+    PropertyValues, property_id,
+};
 pub use boot::{
     Boot, BootChange, BootConfig, BootDevice, BootPart, BootRules, Firmware, delay_label,
 };
@@ -63,9 +68,9 @@ pub use provider::{
     Snapshot, SnapshotFeatures, SnapshotSpec, Snapshots,
 };
 pub use provisioning::{
-    Appliance, ApplianceVm, Choice, Compression, DELETE_NEEDS_OFF, GuestOs, ImageClass, ImageKind,
-    ImageStore, LocalImage, NewVm, NewVmOptions, OsFamily, Phase, Place, Progress, Provisioning,
-    Step, Upload, VmSource, VmdkVariant, clean_name,
+    Choice, Compression, DELETE_NEEDS_OFF, GuestOs, ImageClass, ImageKind, ImageStore, LocalImage,
+    NewVm, NewVmOptions, OsFamily, Phase, Place, Progress, Provisioning, Step, Upload, VmSource,
+    VmdkVariant, clean_name,
 };
 pub use task::{
     Change, ChangeHint, RemoteError, SHOWN, TaskHandle, TaskInfo, TaskRef, TaskState, Tasks,

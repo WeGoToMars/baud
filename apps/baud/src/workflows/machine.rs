@@ -1,8 +1,10 @@
-use baud_core::{Boot, Hardware, IpMode, Networking, PowerState, Provider, Snapshots};
+use baud_core::{
+    Boot, Hardware, IpMode, Networking, PowerState, Provider, SHUT_DOWN_FIRST, Snapshots,
+};
 use futures::executor::block_on;
 use rune::{Ime, Key, KeyEvent, Mods};
 
-use super::select_vm;
+use super::{select_vm, shows};
 use crate::testing::{Rt, demo, states};
 
 const TALL: (f32, f32) = (1240.0, 1800.0);
@@ -96,6 +98,55 @@ fn edits_a_machines_boot_delay_and_cpus() {
         ui.find("hw-submit").is_none()
     });
     assert_eq!(block_on(Hardware::get(&*provider, &vm)).unwrap().cpus, 5);
+}
+
+/// Guest OS and nested virtualization edits require the VM to be powered off.
+#[test]
+fn changes_the_guest_os_type_and_exposes_hardware_virtualization() {
+    let (mut rt, provider) = demo(TALL);
+    let vm = select_vm(&mut rt, &*provider, "pfsense-edge");
+    rt.wait_for("the hardware summary", |ui| {
+        ui.find("edit-hardware").is_some()
+    });
+    rt.click("edit-hardware");
+    rt.wait_for("the hardware virtualization switch", |ui| {
+        ui.find("hw-nested").is_some()
+    });
+    let off = block_on(provider.list_vms(false))
+        .unwrap()
+        .into_iter()
+        .find(|candidate| candidate.r#ref == vm)
+        .unwrap();
+    let put = |power| {
+        let mut row = off.clone();
+        row.power = power;
+        row.fetched_at = std::time::SystemTime::now();
+        provider.put_vm(row);
+    };
+    put(PowerState::On);
+    rt.click("hw-nested");
+    rt.wait_for("the shut-down note under the switch", |ui| {
+        shows(ui, SHUT_DOWN_FIRST) && states(ui, "hw-submit").iter().any(|s| s == "disabled")
+    });
+
+    put(PowerState::Off);
+    rt.click("hw-os-trigger");
+    let esxi = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.text.as_deref() == Some("VMware ESXi 8.0 or later"))
+        .expect("ESXi among the guest OS types");
+    rt.click(&esxi.path);
+    rt.wait_for("Apply to be available", |ui| {
+        !states(ui, "hw-submit").iter().any(|s| s == "disabled")
+    });
+    rt.click("hw-submit");
+    rt.wait_for("the hardware dialog to close", |ui| {
+        ui.find("hw-submit").is_none()
+    });
+    let now = block_on(Hardware::get(&*provider, &vm)).unwrap();
+    assert_eq!(now.guest_os.as_deref(), Some("vmkernel8Guest"));
+    assert_eq!(now.nested_virtualization, Some(true));
 }
 
 #[test]

@@ -7,6 +7,11 @@
 //!   will not be updated"), so CPUs, memory and disks change in one task; a new disk is a
 //!   `diskSettings` entry without a `diskId`.
 //!
+//! - Guest OS type: the section's `osType`, sent the same way. Any id goes: VCD checks it.
+//! - Hardware virtualization: the VM's own `nestedHypervisorEnabled`, set by POSTing to its
+//!   `action/enableNestedHypervisor` or `…/disableNestedHypervisor` link, which VCD offers only
+//!   while the VM is off.
+//!
 //! - Video memory: Cloud Director shows tenants no video card, so it's VMware's `svga.vramSize`
 //!   ExtraConfig (bytes) in the XML `virtualHardwareSection`: read there, and set by PUTting the
 //!   section back with the entry. That needs a right most tenant roles lack: VCD answers
@@ -19,8 +24,8 @@
 //! already read. Its absence is how VCD says "no right to edit this VM".
 
 use baud_core::{
-    Error, Hardware, HardwareChange, HardwareConfig, HardwareLimits, ObjectRef, PowerState, Result,
-    TaskHandle, VMWARE_VIDEO_MEMORY_MIB, VirtualDisk, fit_cores_per_socket,
+    Error, GuestOs, Hardware, HardwareChange, HardwareConfig, HardwareLimits, ObjectRef,
+    PowerState, Result, TaskHandle, VMWARE_VIDEO_MEMORY_MIB, VirtualDisk, fit_cores_per_socket,
 };
 use serde_json::{Value, json};
 
@@ -34,7 +39,7 @@ pub(crate) const VM_CONTENT_TYPE: &str = "application/vnd.vmware.vcloud.vm+json;
 /// What a task says it did.
 pub(crate) const OPERATION: &str = "Edit hardware";
 
-/// VCD's own limits, which a VDC's policies can lower; the server has the last word.
+/// VCD defaults that a VDC's policies can narrow; guest OS options are populated on read.
 pub(crate) const LIMITS: HardwareLimits = HardwareLimits {
     max_cpus: 128,
     max_memory_mib: 6 * 1024 * 1024,
@@ -43,6 +48,7 @@ pub(crate) const LIMITS: HardwareLimits = HardwareLimits {
     max_disk_mib: 62 * 1024 * 1024,
     can_add_disk: true,
     video_memory_mib: VMWARE_VIDEO_MEMORY_MIB,
+    guest_os: Vec::new(),
 };
 
 /// The ExtraConfig key for video memory, in bytes.
@@ -171,6 +177,10 @@ pub(crate) fn config(vm: &Value) -> Result<HardwareConfig> {
         memory_hot_add: flag("memoryHotAddEnabled"),
         // Only in the XML hardware section; `Hardware::get` fills it in.
         video_memory_mib: None,
+        guest_os: text(spec, "osType").map(str::to_owned),
+        nested_virtualization: Some(
+            (vm.get("nestedHypervisorEnabled").and_then(Value::as_bool)).unwrap_or(false),
+        ),
         limits: LIMITS,
     })
 }
@@ -225,6 +235,9 @@ pub(crate) fn reconfigure_body(
         if let Some(m) = mem.as_object_mut() {
             m.insert("configured".into(), json!(mib));
         }
+    }
+    if let Some(os) = &change.guest_os {
+        obj.insert("osType".into(), json!(os));
     }
     let new_disk = match change.add_disk_mib {
         Some(size) => {
@@ -300,7 +313,35 @@ pub(crate) fn reconfigure_body(
     Ok(json!({ "name": name, "section": [spec] }))
 }
 
+/// The link in the VM JSON `vm` that turns hardware virtualization on (`on`) or off for its
+/// guest. A missing link is an error: the VM's power state or the user's rights forbid the
+/// change. VCD offers neither link while the VM runs.
+pub(crate) fn nested_link(vm: &Value, on: bool) -> Result<String> {
+    let action = if on {
+        "enableNestedHypervisor"
+    } else {
+        "disableNestedHypervisor"
+    };
+    let link = crate::provisioning::action_link(vm, action);
+    let what = "change hardware virtualization on this VM";
+    facet::require(link.is_some(), power(vm), false, "edit hardware", what)?;
+    Ok(link.unwrap_or_default())
+}
+
 impl VcdProvider {
+    /// Guest OS types supported by the VM's VDC at its hardware version.
+    async fn guest_os(&self, vm: &ObjectRef) -> Result<Vec<GuestOs>> {
+        let rec = self.inner.record(vm).await?;
+        let (Some(vdc), Some(version)) = (rec.vdc, rec.hardware_version) else {
+            return Err(Error::Protocol(
+                "the VM's record has no VDC or hardware version".into(),
+            ));
+        };
+        let (client, version) = (&self.inner.client, format!("vmx-{version}"));
+        let hwv = crate::provisioning::hardware_version(client, &vdc, &version);
+        Ok(crate::provisioning::guest_os(&hwv.await?))
+    }
+
     /// The VM's `virtualHardwareSection` as VCD's XML: the only form with ExtraConfig.
     async fn hardware_section_xml(&self, vm: &ObjectRef) -> Result<String> {
         let href = format!("{}/virtualHardwareSection/", self.inner.vm_path(vm)?);
@@ -339,17 +380,16 @@ impl VcdProvider {
 impl Hardware for VcdProvider {
     async fn get(&self, vm: &ObjectRef) -> Result<HardwareConfig> {
         let mut cfg = config(&self.inner.vm_entity(vm, "get vm hardware").await?)?;
-        // Not worth failing the editor over: unknown reads as the default.
-        cfg.video_memory_mib = self
-            .hardware_section_xml(vm)
-            .await
-            .ok()
-            .and_then(|x| video_memory(&x));
+        let (section, types) = futures::join!(self.hardware_section_xml(vm), self.guest_os(vm));
+        // Neither is worth failing the editor over. Unknown video memory reads as the default,
+        // and without the list the editor hides the guest OS picker.
+        cfg.video_memory_mib = section.ok().and_then(|x| video_memory(&x));
+        cfg.limits.guest_os = types.unwrap_or_default();
         Ok(cfg)
     }
 
-    /// Reads the VM again, so the rules are checked against its state now, not when the
-    /// dialog opened; refuses shrinking disks and changes that need the VM off.
+    /// Re-fetches the VM so rules validate against current state; refuses shrinking disks or
+    /// edits that require the VM to be off.
     async fn apply(&self, vm: &ObjectRef, change: &HardwareChange) -> Result<TaskHandle> {
         let json = self.inner.vm_entity(vm, "get vm hardware").await?;
         let editable = has_link(&json, RECONFIGURE_REL);
@@ -360,6 +400,9 @@ impl Hardware for VcdProvider {
             cfg.video_memory_mib = video_memory(&self.hardware_section_xml(vm).await?);
         }
         let change = cfg.trim(change);
+        if change.guest_os.is_some() {
+            cfg.limits.guest_os = self.guest_os(vm).await?;
+        }
         if let Some(p) = cfg
             .check(&change, power(&json) == PowerState::On)
             .into_iter()
@@ -376,31 +419,42 @@ impl Hardware for VcdProvider {
                 ctx: ctx("edit hardware"),
             });
         }
-        // Video memory first: it's the part most roles can't change, and a refusal then leaves
-        // everything as it was. With nothing else to change, its task is the change's.
-        let task: TaskJson = match change.video_memory_mib {
-            Some(mib)
-                if HardwareChange {
-                    video_memory_mib: None,
-                    ..change.clone()
-                }
-                .is_empty() =>
-            {
-                self.put_video_memory(vm, mib).await?
+        // Video memory goes first. Most roles can't change it, so a refusal leaves everything
+        // as it was. The other changes follow in one reconfigure, where VCD checks the guest OS
+        // type (it takes any id). Hardware virtualization goes last, as its own action. Its link
+        // is checked before anything is sent, and a refusal leaves the setting as it was. Each
+        // step waits for the one before, and the last step's task stands for the whole change.
+        let nested = (change.nested_virtualization)
+            .map(|on| nested_link(&json, on))
+            .transpose()?;
+        let rest = HardwareChange {
+            video_memory_mib: None,
+            nested_virtualization: None,
+            ..change.clone()
+        };
+        let mut task: Option<TaskJson> = None;
+        if let Some(mib) = change.video_memory_mib {
+            task = Some(self.put_video_memory(vm, mib).await?);
+        }
+        if !rest.is_empty() {
+            if let Some(t) = task.take() {
+                self.inner.finish(&t).await?;
             }
-            video => {
-                if let Some(mib) = video {
-                    let task = self.put_video_memory(vm, mib).await?;
-                    self.inner.finish(&task).await?;
-                }
-                let body = reconfigure_body(&json, &cfg, &change)?.to_string();
-                let path = format!("{}/action/reconfigureVm", self.inner.vm_path(vm)?);
+            let body = reconfigure_body(&json, &cfg, &rest)?.to_string();
+            let path = format!("{}/action/reconfigureVm", self.inner.vm_path(vm)?);
+            let sent =
                 self.inner
                     .client
-                    .post(&path, Some((VM_CONTENT_TYPE, body)), "edit hardware")
-                    .await?
+                    .post(&path, Some((VM_CONTENT_TYPE, body)), "edit hardware");
+            task = Some(sent.await?);
+        }
+        if let Some(href) = nested {
+            if let Some(t) = task.take() {
+                self.inner.finish(&t).await?;
             }
-        };
+            task = Some(self.inner.client.post(&href, None, "edit hardware").await?);
+        }
+        let task = task.ok_or_else(|| Error::Protocol("no step for the change".into()))?;
         Ok(self.inner.handle(&task, vm, text(&json, "name"), OPERATION))
     }
 }
@@ -415,6 +469,7 @@ mod tests {
         json!({
             "name": "web",
             "status": 8,
+            "nestedHypervisorEnabled": true,
             "link": [{"rel": "reconfigureVm", "href": "https://vcd.example/api/vApp/vm-1/action/reconfigureVm"}],
             "storageProfile": {"name": "Lab storage", "href": "https://vcd.example/api/vdcStorageProfile/x"},
             "vmCapabilities": {"memoryHotAddEnabled": false, "cpuHotAddEnabled": true},
@@ -452,6 +507,10 @@ mod tests {
             (4, Some(2), 4096)
         );
         assert!(c.cpu_hot_add && !c.memory_hot_add);
+        assert_eq!(
+            (c.guest_os.as_deref(), c.nested_virtualization),
+            (Some("otherLinux64Guest"), Some(true))
+        );
         let disks: Vec<String> = c
             .disks
             .iter()
@@ -522,17 +581,20 @@ mod tests {
             (added["busNumber"].as_u64(), added["unitNumber"].as_u64()),
             (Some(0), Some(2))
         );
-        // 2 cores per socket fit 6 CPUs; they don't fit 5, which falls back to 1.
+        // 2 cores per socket fit 6 CPUs; they don't fit 5, which falls back to 1. A guest OS
+        // type goes in the same section.
         let odd = reconfigure_body(
             &vm,
             &cfg,
             &HardwareChange {
                 cpus: Some(5),
+                guest_os: Some("vmkernel8Guest".into()),
                 ..Default::default()
             },
         )
         .unwrap();
         assert_eq!(odd["section"][0]["numCoresPerSocket"], 1);
+        assert_eq!(odd["section"][0]["osType"], "vmkernel8Guest");
     }
 
     /// A new disk takes a slot no disk and no CD/DVD drive holds. VCD refuses one on

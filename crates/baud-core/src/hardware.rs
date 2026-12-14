@@ -1,11 +1,10 @@
-//! Virtual hardware: what a VM has (CPUs, memory, disks, video memory), what may change, and the change
-//! itself. [`HardwareConfig::check`] holds the rules every platform shares (disks only grow,
-//! hot-add or power off), so the UI can explain a refusal before anything is sent and providers
-//! refuse the same things on their side.
+//! Virtual hardware models and shared validation rules ([`HardwareConfig::check`]) used by
+//! both the UI and platform providers.
 
 use crate::error::Result;
 use crate::gib_label;
 use crate::ids::ObjectRef;
+use crate::provisioning::GuestOs;
 use crate::task::TaskHandle;
 
 /// One virtual hard disk.
@@ -36,6 +35,9 @@ pub struct HardwareLimits {
     pub can_add_disk: bool,
     /// The video memory sizes, in MiB, [`Hardware::apply`] can set; empty where it can't.
     pub video_memory_mib: &'static [u64],
+    /// Guest OS options offered in the UI; empty when changing the OS is unsupported.
+    /// [`Hardware::apply`] forwards any platform-recognized ID for server-side validation.
+    pub guest_os: Vec<GuestOs>,
 }
 
 /// A VM's current virtual hardware.
@@ -53,6 +55,11 @@ pub struct HardwareConfig {
     /// Video memory the VM was given explicitly. `None` where the platform's default applies
     /// and the platform doesn't say how much that is (Cloud Director: 4 MiB for new VMs).
     pub video_memory_mib: Option<u64>,
+    /// Platform-specific guest OS ID (e.g. VMware `ubuntu64Guest`, Proxmox `l26`).
+    pub guest_os: Option<String>,
+    /// Whether hardware virtualization is exposed to the guest, or `None` when unsupported
+    /// (e.g. Proxmox VE, where it follows the CPU type).
+    pub nested_virtualization: Option<bool>,
     pub limits: HardwareLimits,
 }
 
@@ -67,6 +74,10 @@ pub struct HardwareChange {
     pub add_disk_mib: Option<u64>,
     /// Video memory, one of [`HardwareLimits::video_memory_mib`]. Needs the VM off.
     pub video_memory_mib: Option<u64>,
+    /// Guest OS ID (may be outside [`HardwareLimits::guest_os`]). Requires the VM to be off.
+    pub guest_os: Option<String>,
+    /// Toggles hardware virtualization for the guest. Requires the VM to be off.
+    pub nested_virtualization: Option<bool>,
 }
 
 impl HardwareChange {
@@ -76,6 +87,8 @@ impl HardwareChange {
             && self.grow_disks.is_empty()
             && self.add_disk_mib.is_none()
             && self.video_memory_mib.is_none()
+            && self.guest_os.is_none()
+            && self.nested_virtualization.is_none()
     }
 }
 
@@ -138,6 +151,8 @@ pub enum HardwarePart {
     Disk(String),
     NewDisk,
     VideoMemory,
+    GuestOs,
+    NestedVirtualization,
 }
 
 /// Why a change can't be made (yet), in words for the user. `part` is what it's about: a
@@ -229,6 +244,33 @@ impl HardwareConfig {
                 problem(HardwarePart::VideoMemory, SHUT_DOWN_FIRST.into());
             }
         }
+        if let Some(os) =
+            (change.guest_os.as_deref()).filter(|&o| Some(o) != self.guest_os.as_deref())
+        {
+            if l.guest_os.is_empty() {
+                problem(
+                    HardwarePart::GuestOs,
+                    "The guest OS type can't be changed here.".into(),
+                );
+            } else if os.trim().is_empty() {
+                problem(HardwarePart::GuestOs, "Pick a guest OS type.".into());
+            } else if powered_on {
+                problem(HardwarePart::GuestOs, SHUT_DOWN_FIRST.into());
+            }
+        }
+        if change
+            .nested_virtualization
+            .is_some_and(|n| Some(n) != self.nested_virtualization)
+        {
+            if self.nested_virtualization.is_none() {
+                problem(
+                    HardwarePart::NestedVirtualization,
+                    "Hardware virtualization isn't a setting here.".into(),
+                );
+            } else if powered_on {
+                problem(HardwarePart::NestedVirtualization, SHUT_DOWN_FIRST.into());
+            }
+        }
         if let Some(size) = change.add_disk_mib {
             if !l.can_add_disk {
                 problem(
@@ -265,6 +307,10 @@ impl HardwareConfig {
             video_memory_mib: change
                 .video_memory_mib
                 .filter(|&m| Some(m) != self.video_memory_mib),
+            guest_os: (change.guest_os.clone()).filter(|o| Some(o) != self.guest_os.as_ref()),
+            nested_virtualization: change
+                .nested_virtualization
+                .filter(|&n| Some(n) != self.nested_virtualization),
         }
     }
 
@@ -300,6 +346,21 @@ impl HardwareConfig {
             let from =
                 (self.video_memory_mib).map_or_else(String::new, |m| format!(" {}", gib_label(m)));
             out.push(format!("Video memory{from} to {}", video_memory_label(mib)));
+        }
+        if let Some(os) = &change.guest_os {
+            let label = |id: &str| {
+                let known = self.limits.guest_os.iter().find(|g| g.id == id);
+                known.map_or(id, |g| g.label.as_str()).to_owned()
+            };
+            out.push(match &self.guest_os {
+                Some(was) => format!("Guest OS {} to {}", label(was), label(os)),
+                None => format!("Guest OS to {}", label(os)),
+            });
+        }
+        match change.nested_virtualization {
+            Some(true) => out.push("Hardware virtualization exposed to the guest".into()),
+            Some(false) => out.push("Hardware virtualization hidden from the guest".into()),
+            None => {}
         }
         out
     }
@@ -364,6 +425,8 @@ mod tests {
             cpu_hot_add: true,
             memory_hot_add: false,
             video_memory_mib: None,
+            guest_os: Some("otherGuest64".into()),
+            nested_virtualization: Some(false),
             limits: HardwareLimits {
                 max_cpus: 64,
                 max_memory_mib: 1 << 20,
@@ -371,6 +434,11 @@ mod tests {
                 max_disk_mib: 1 << 30,
                 can_add_disk: true,
                 video_memory_mib: VMWARE_VIDEO_MEMORY_MIB,
+                guest_os: vec![GuestOs {
+                    id: "vmkernel8Guest".into(),
+                    label: "VMware ESXi 8.0 or later".into(),
+                    family: crate::OsFamily::Other,
+                }],
             },
         }
     }
@@ -533,6 +601,58 @@ mod tests {
             set.describe(&video(32)),
             ["Video memory 16 MB to 32 MB, up to 3840 × 2160"]
         );
+    }
+
+    /// Any id goes (the platform checks it), but only with the VM off; a platform without the
+    /// setting refuses hardware virtualization whatever the state.
+    #[test]
+    fn guest_os_and_hardware_virtualization_need_the_vm_off() {
+        let c = config();
+        let esxi = HardwareChange {
+            guest_os: Some("vmkernel8Guest".into()),
+            nested_virtualization: Some(true),
+            ..Default::default()
+        };
+        assert!(c.check(&esxi, false).is_empty());
+        let unlisted = HardwareChange {
+            guest_os: Some("vmkernel65Guest".into()),
+            ..Default::default()
+        };
+        assert!(c.check(&unlisted, false).is_empty());
+        assert_eq!(
+            parts(&c.check(&esxi, true)),
+            [
+                (HardwarePart::GuestOs, true),
+                (HardwarePart::NestedVirtualization, true)
+            ]
+        );
+        assert_eq!(
+            c.describe(&esxi),
+            [
+                "Guest OS otherGuest64 to VMware ESXi 8.0 or later",
+                "Hardware virtualization exposed to the guest"
+            ]
+        );
+        let proxmox = HardwareConfig {
+            nested_virtualization: None,
+            ..c.clone()
+        };
+        let on = HardwareChange {
+            nested_virtualization: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            parts(&proxmox.check(&on, false)),
+            [(HardwarePart::NestedVirtualization, false)]
+        );
+        // Asking for what it has is no change, even while it runs.
+        let same = HardwareChange {
+            guest_os: Some("otherGuest64".into()),
+            nested_virtualization: Some(false),
+            ..Default::default()
+        };
+        assert!(c.check(&same, true).is_empty());
+        assert!(c.trim(&same).is_empty());
     }
 
     #[test]

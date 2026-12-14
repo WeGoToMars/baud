@@ -5,16 +5,21 @@
 //! An OVA is a tar; its members are found by walking the tar headers and read (or streamed by
 //! [`crate::FileBody`]) at their offsets inside it, never extracted.
 
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use crate::util::Src;
 use crate::xml::{Node, escape};
 use baud_core::tuning::{OVF_DEPTH, OVF_DESCRIPTOR_BYTES};
 use baud_core::{
-    Appliance, ApplianceVm, Compression, Firmware, ImageKind, LocalImage, Result, VmdkVariant,
+    Appliance, ApplianceHardware, ApplianceSize, ApplianceVm, Compression, Firmware, ImageKind,
+    LocalImage, Result, VmdkVariant,
 };
 
 pub mod edit;
+mod product;
+
+pub use product::environment;
 
 /// The `ovf:format` of a stream-optimized VMDK, which VCD and vSphere require.
 pub const STREAM_OPTIMIZED_FORMAT: &str =
@@ -285,6 +290,7 @@ fn parse(xml: &str) -> std::result::Result<Parsed, String> {
     }
     let mut disks = Vec::new();
     let mut disk_formats = Vec::new();
+    let mut capacities = HashMap::new();
     for d in env.children("DiskSection").flat_map(|s| s.children("Disk")) {
         let id = d.attr("diskId").ok_or("a Disk has no diskId")?.to_owned();
         let capacity: u64 = d
@@ -302,6 +308,7 @@ fn parse(xml: &str) -> std::result::Result<Parsed, String> {
                 d.attr("format").unwrap_or_default().to_owned(),
             ));
         }
+        capacities.insert(id, capacity.saturating_mul(unit));
         disks.push(PackageDisk {
             file_id,
             capacity_bytes: capacity.saturating_mul(unit),
@@ -310,13 +317,21 @@ fn parse(xml: &str) -> std::result::Result<Parsed, String> {
     let mut systems = Vec::new();
     let mut name = None;
     collect_systems(env, &mut systems, &mut name);
-    let vms: Vec<ApplianceVm> = systems.into_iter().map(vm).collect();
+    let sizes = product::sizes(env);
+    let vms: Vec<ApplianceVm> = (systems.into_iter())
+        .map(|vs| vm(vs, &capacities, &sizes))
+        .collect();
     let name = name.or_else(|| vms.first().map(|v| v.name.clone()));
     Ok(Parsed {
         files,
         disks,
         disk_formats,
-        appliance: Appliance { name, vms },
+        appliance: Appliance {
+            name,
+            vms,
+            sizes,
+            properties: product::properties(env),
+        },
     })
 }
 
@@ -336,7 +351,8 @@ fn collect_systems<'a>(node: &'a Node, out: &mut Vec<&'a Node>, name: &mut Optio
     }
 }
 
-fn vm(vs: &Node) -> ApplianceVm {
+/// Parses a `VirtualSystem` and its hardware across `sizes` (or a single hardware entry if unsized).
+fn vm(vs: &Node, capacities: &HashMap<String, u64>, sizes: &[ApplianceSize]) -> ApplianceVm {
     let mut out = ApplianceVm {
         name: vs
             .text_of("Name")
@@ -345,27 +361,14 @@ fn vm(vs: &Node) -> ApplianceVm {
             .to_owned(),
         ..Default::default()
     };
-    if let Some(hw) = vs.child("VirtualHardwareSection") {
-        for item in hw
-            .children
-            .iter()
-            .filter(|c| matches!(c.name.as_str(), "Item" | "EthernetPortItem"))
-        {
-            let quantity = item
-                .text_of("VirtualQuantity")
-                .and_then(|q| q.trim().parse::<u64>().ok());
-            match item.text_of("ResourceType").map(str::trim) {
-                Some("3") => out.cpus = quantity.and_then(|q| u32::try_from(q).ok()),
-                Some("4") => {
-                    let unit = item
-                        .text_of("AllocationUnits")
-                        .map_or(Some(1 << 20), unit_bytes);
-                    out.memory_mib = quantity.zip(unit).map(|(q, u)| q.saturating_mul(u) >> 20);
-                }
-                Some("10") => out.nics += 1,
-                _ => {}
-            }
-        }
+    let hw = vs.child("VirtualHardwareSection");
+    out.hardware = match sizes {
+        [] => vec![hardware(hw, capacities, None)],
+        _ => (sizes.iter())
+            .map(|s| hardware(hw, capacities, Some(&s.id)))
+            .collect(),
+    };
+    if let Some(hw) = hw {
         out.firmware = hw
             .descendants()
             .filter(|c| {
@@ -387,6 +390,45 @@ fn vm(vs: &Node) -> ApplianceVm {
             .or_else(|| os.text_of("Description"))
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
+    }
+    out
+}
+
+/// Sums the hardware items applicable to `size`, ignoring min/max bound ranges.
+fn hardware(
+    hw: Option<&Node>,
+    capacities: &HashMap<String, u64>,
+    size: Option<&str>,
+) -> ApplianceHardware {
+    let mut out = ApplianceHardware::default();
+    let items = hw.map_or(&[][..], |h| &h.children[..]).iter().filter(|c| {
+        matches!(c.name.as_str(), "Item" | "EthernetPortItem" | "StorageItem")
+            && product::at_size(c, size)
+            && !matches!(c.attr("bound"), Some("min" | "max"))
+    });
+    for item in items {
+        let quantity = item
+            .text_of("VirtualQuantity")
+            .and_then(|q| q.trim().parse::<u64>().ok());
+        match item.text_of("ResourceType").map(str::trim) {
+            Some("3") => out.cpus = quantity.and_then(|q| u32::try_from(q).ok()),
+            Some("4") => {
+                let unit = item
+                    .text_of("AllocationUnits")
+                    .map_or(Some(1 << 20), unit_bytes);
+                out.memory_mib = quantity.zip(unit).map(|(q, u)| q.saturating_mul(u) >> 20);
+            }
+            Some("10") => out.nics += 1,
+            Some("17") => {
+                // `ovf:/disk/<diskId>`; a disk backed straight by a file has no capacity here.
+                let host = item.text_of("HostResource").unwrap_or_default();
+                let id = host.trim().rsplit_once("/disk/").map(|(_, id)| id);
+                if let Some(bytes) = id.and_then(|id| capacities.get(id)) {
+                    out.disk_bytes.push(*bytes);
+                }
+            }
+            _ => {}
+        }
     }
     out
 }

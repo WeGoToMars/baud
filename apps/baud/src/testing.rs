@@ -36,6 +36,31 @@ pub fn iso_file(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
+/// Writes the test appliance (`crates/baud-image/tests/fixtures/appliance.ovf`: three sizes,
+/// and properties of each kind) as an OVA, its disk a few zeros.
+pub fn appliance_ova(dir: &Path) -> PathBuf {
+    let ovf = include_str!("../../../crates/baud-image/tests/fixtures/appliance.ovf");
+    let mut tar = Vec::new();
+    for (name, data) in [("appliance.ovf", ovf.as_bytes()), ("disk1.vmdk", &[0; 512])] {
+        let mut h = [0u8; 512];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        h[100..108].copy_from_slice(b"0000644\0");
+        h[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
+        h[156] = b'0';
+        h[257..263].copy_from_slice(b"ustar\0");
+        h[148..156].fill(b' ');
+        let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+        h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        tar.extend_from_slice(&h);
+        tar.extend_from_slice(data);
+        tar.resize(tar.len().next_multiple_of(512), 0);
+    }
+    tar.resize(tar.len() + 1024, 0);
+    let path = dir.join("appliance.ova");
+    std::fs::write(&path, tar).unwrap();
+    path
+}
+
 /// The app's runtime, with ways to wait for other threads, and the app's handle.
 pub struct Rt(Runtime<State>, AppHandle<State>);
 

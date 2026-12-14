@@ -1,6 +1,7 @@
-//! Small, exact edits to OVF text (a package's descriptor, a VCD hardware section) before it
-//! goes to a server: only the tags or text an edit changes are written anew, every other byte
-//! (sections baud doesn't read, vendor extensions, comments, formatting) goes as it was.
+//! Targeted edits to OVF XML (appliance descriptors and VCD hardware sections) that rewrite
+//! only modified tags/text while preserving all other bytes and vendor extensions.
+
+use std::collections::BTreeMap;
 
 use baud_core::tuning::OVF_DEPTH;
 use baud_core::{Error, Result};
@@ -205,4 +206,192 @@ pub fn set_extra_config(doc: &str, key: &str, value: &str) -> Result<String> {
         escape(value)
     );
     Ok(format!("{}{entry}{}", &doc[..at], &doc[at..]))
+}
+
+/// Rewrites `doc` so it describes only `size` (for platforms like Cloud Director that always
+/// deploy the OVF's default size).
+///
+/// Removes `DeploymentOptionSection`, elements/disks/files exclusive to other sizes, and
+/// `ovf:configuration` attributes on remaining elements, promoting size-specific property
+/// defaults to each property's default. Returns the rewritten XML and unused file `href`s to
+/// exclude from upload.
+pub fn resolve_size(doc: &str, size: &str) -> Result<(String, Vec<String>)> {
+    let root = crate::xml::parse(doc, OVF_DEPTH).map_err(bad)?;
+    let at = |n: &crate::xml::Node| super::product::at_size(n, Some(size));
+    // Disks only other sizes' items use, and the files only those disks use.
+    let disk_of = |n: &crate::xml::Node| {
+        let host = n.text_of("HostResource")?.trim();
+        host.rsplit_once("/disk/").map(|(_, id)| id.to_owned())
+    };
+    let items = root
+        .descendants()
+        .filter(|n| n.text_of("HostResource").is_some());
+    let (kept, gone): (Vec<_>, Vec<_>) = items.partition(|n| at(n));
+    let kept: Vec<String> = kept.into_iter().filter_map(disk_of).collect();
+    let dropped: Vec<String> = (gone.into_iter().filter_map(disk_of))
+        .filter(|d| !kept.contains(d))
+        .collect();
+    let disks: Vec<&crate::xml::Node> = root.descendants().filter(|n| n.name == "Disk").collect();
+    let file_of = |d: &&crate::xml::Node| d.attr("fileRef").map(str::to_owned);
+    let (gone_disks, kept_disks): (Vec<_>, Vec<_>) = (disks.iter()).partition(|d| {
+        d.attr("diskId")
+            .is_some_and(|id| dropped.iter().any(|x| x == id))
+    });
+    let kept_files: Vec<String> = kept_disks.iter().filter_map(file_of).collect();
+    let gone_files: Vec<String> = (gone_disks.iter().filter_map(file_of))
+        .filter(|f| !kept_files.contains(f))
+        .collect();
+    let unused: Vec<String> = (root.descendants())
+        .filter(|n| {
+            n.name == "File"
+                && n.attr("id")
+                    .is_some_and(|id| gone_files.iter().any(|f| f == id))
+        })
+        .filter_map(|n| n.attr("href").map(str::to_owned))
+        .collect();
+    // Each property's value at the size, in document order.
+    let values: Vec<Option<String>> = (root.descendants())
+        .filter(|n| n.name == "Property")
+        .map(|p| {
+            let size_value = p
+                .children("Value")
+                .find(|v| v.attr("configuration").is_some() && at(v));
+            let own = p
+                .children("Value")
+                .find(|v| v.attr("configuration").is_none());
+            size_value
+                .or(own)
+                .and_then(|v| v.attr("value"))
+                .map(str::to_owned)
+        })
+        .collect();
+
+    let (mut skip, mut property) = (0usize, 0usize);
+    let resolved = rewrite(doc, |event, _| {
+        if skip > 0 {
+            match event {
+                Event::Start(_) => skip += 1,
+                Event::End(_) => skip -= 1,
+                _ => {}
+            }
+            // Properties inside a dropped element still count.
+            if let Event::Start(e) | Event::Empty(e) = event
+                && local(e) == "Property"
+            {
+                property += 1;
+            }
+            return Some(String::new());
+        }
+        let (Event::Start(e) | Event::Empty(e)) = event else {
+            return None;
+        };
+        let empty = matches!(event, Event::Empty(_));
+        let name = local(e);
+        let config = attr(e, "configuration");
+        let drop = match name.as_str() {
+            "DeploymentOptionSection" | "Value" => true,
+            "Disk" => attr(e, "diskId").is_some_and(|id| dropped.contains(&id)),
+            "File" => attr(e, "id").is_some_and(|id| gone_files.contains(&id)),
+            _ => config
+                .as_deref()
+                .is_some_and(|ids| !ids.split_whitespace().any(|id| id == size)),
+        };
+        if name == "Property" {
+            property += 1;
+        }
+        if drop {
+            skip = usize::from(!empty);
+            return Some(String::new());
+        }
+        let value = match name.as_str() {
+            "Property" => values.get(property - 1).cloned().flatten(),
+            _ => None,
+        };
+        if config.is_none() && value.is_none() {
+            return None;
+        }
+        let mut changes = vec![("configuration", None)];
+        if let Some(v) = &value {
+            changes.push(("value", Some(v.as_str())));
+        }
+        Some(tag(e, empty, "key", &changes))
+    })?;
+    Ok((resolved, unused))
+}
+
+/// Applies property `values` (by [`baud_core::property_id`]) to a Cloud Director
+/// `ProductSectionList`, updating each property's `Value` element while leaving `ovf:value` as
+/// the default.
+pub fn set_property_values(doc: &str, values: &BTreeMap<String, String>) -> Result<String> {
+    let (mut class, mut instance) = (None::<String>, None::<String>);
+    // The open property's `Value` to write before its end tag, and inside one of its own
+    // `Value`s being replaced.
+    let (mut open, mut skip) = (None::<String>, 0usize);
+    rewrite(doc, |event, raw| {
+        if skip > 0 {
+            match event {
+                Event::Start(_) => skip += 1,
+                Event::End(_) => skip -= 1,
+                _ => {}
+            }
+            return Some(String::new());
+        }
+        match event {
+            Event::Start(e) | Event::Empty(e) => {
+                let empty = matches!(event, Event::Empty(_));
+                match local(e).as_str() {
+                    "ProductSection" => {
+                        (class, instance) = (attr(e, "class"), attr(e, "instance"));
+                        None
+                    }
+                    "Property" => {
+                        let key = attr(e, "key")?;
+                        let id =
+                            baud_core::property_id(class.as_deref(), &key, instance.as_deref());
+                        let value = values.get(&id)?;
+                        let element = value_element(e, value);
+                        if empty {
+                            let start = tag(e, false, "key", &[]);
+                            let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                            return Some(format!("{start}{element}</{name}>"));
+                        }
+                        open = Some(element);
+                        None
+                    }
+                    "Value" if open.is_some() && attr(e, "configuration").is_none() => {
+                        skip = usize::from(!empty);
+                        Some(String::new())
+                    }
+                    _ => None,
+                }
+            }
+            Event::End(e) if e.local_name().as_ref() == b"Property" => {
+                open.take().map(|v| format!("{v}{raw}"))
+            }
+            Event::End(e) if e.local_name().as_ref() == b"ProductSection" => {
+                (class, instance) = (None, None);
+                None
+            }
+            _ => None,
+        }
+    })
+}
+
+/// `<ovf:Value ovf:value="…"/>`: named with the prefix of the `Property` start tag `e`, its
+/// attribute with the prefix of `e`'s `key`.
+fn value_element(e: &BytesStart<'_>, value: &str) -> String {
+    let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+    let element = name.strip_suffix("Property").unwrap_or_default();
+    let key = e
+        .attributes()
+        .flatten()
+        .find(|a| a.key.local_name().as_ref() == b"key");
+    let attribute = key
+        .and_then(|a| {
+            a.key
+                .prefix()
+                .map(|p| format!("{}:", String::from_utf8_lossy(p.as_ref())))
+        })
+        .unwrap_or_default();
+    format!("<{element}Value {attribute}value=\"{}\"/>", escape(value))
 }
