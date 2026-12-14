@@ -34,6 +34,15 @@ cargo build --release -p baud   # build release binary
 cargo test --workspace          # run tests
 ```
 
+On Nix / NixOS (Linux):
+
+```sh
+nix run github:WeGoToMars/baud  # run baud directly
+nix develop                     # dev shell with Rust and Linux dependencies
+```
+
+Or add `github:WeGoToMars/baud` as a flake input and install `inputs.baud.packages.${pkgs.stdenv.hostPlatform.system}.default` (or use `inputs.baud.overlays.default`).
+
 ## Configuration
 
 Settings and connection profiles live in `connections.toml` (override with `BAUD_CONFIG_FILE`):
