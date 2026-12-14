@@ -4,8 +4,7 @@ use std::time::Duration;
 
 use baud_core::mock::{Call, Gate, MockProvider};
 use baud_core::{
-    ActionSet, Change, ChangeHint, ImageKind, ObjectKind, Phase, PowerState, TaskInfo, TaskState,
-    UsageRange,
+    Change, ChangeHint, ImageKind, ObjectKind, Phase, PowerState, TaskInfo, TaskState, UsageRange,
 };
 use futures::StreamExt;
 
@@ -86,12 +85,12 @@ pub(crate) fn demo() -> (
     (engine, rx, mock, conn)
 }
 
-/// The VM's permissions, read if they aren't yet, as the UI does once it's selected.
-fn permissions(engine: &Engine, rx: &mpsc::Receiver<Arc<AppState>>, vm: &ObjectRef) -> ActionSet {
+/// A queued snapshot may still carry the previous VM's permissions after its ID is reused.
+fn load_permissions(engine: &Engine, vm: &ObjectRef) {
     engine.dispatch(Command::Load(vm.clone(), Facet::Permissions));
-    let s = Some(engine.snapshot()).filter(|s| s.actions(vm).is_some());
-    let s = s.unwrap_or_else(|| wait_for(rx, |s| s.actions(vm).is_some()));
-    s.actions(vm).unwrap().clone()
+    until("the VM's permissions", || {
+        engine.snapshot().actions(vm).is_some()
+    });
 }
 
 /// A dialog's read that panics, or whose connection goes away meanwhile, still answers, with
@@ -903,7 +902,7 @@ fn a_finished_delete_leaves_a_vm_made_again_alone() {
 fn a_confirmed_change_needs_an_identity_it_can_read() {
     let (engine, rx, mock, conn) = demo();
     let pve = ObjectRef::new(conn, ObjectKind::Vm, "vm-pve-test");
-    permissions(&engine, &rx, &pve);
+    load_permissions(&engine, &pve);
     let seen = engine.snapshot().seen(&pve);
     mock.hide_identity(&pve);
     engine.delete_vm(pve.clone(), seen, |_| {});
@@ -952,7 +951,7 @@ fn a_vm_made_again_within_one_poll_survives_the_delete() {
 fn a_confirmed_snapshot_change_skips_a_vm_made_again() {
     let (engine, rx, mock, conn) = demo();
     let vm = ObjectRef::new(conn, ObjectKind::Vm, "vm-agentbox");
-    permissions(&engine, &rx, &vm);
+    load_permissions(&engine, &vm);
     engine.dispatch(Command::Load(vm.clone(), Facet::Snapshots));
     let s = wait_for(&rx, |s| s.snapshots(&vm).is_some_and(|v| v.ok().is_some()));
     let snap = s.snapshots(&vm).unwrap().ok().unwrap()[0].r#ref.clone();
@@ -983,9 +982,9 @@ fn a_confirmed_snapshot_change_skips_a_vm_made_again() {
 #[test]
 fn a_question_for_a_machine_made_again_isnt_asked() {
     use std::sync::atomic::{AtomicBool, Ordering};
-    let (engine, rx, mock, conn) = demo();
+    let (engine, _rx, mock, conn) = demo();
     let vm = ObjectRef::new(conn, ObjectKind::Vm, "vm-agentbox");
-    permissions(&engine, &rx, &vm);
+    load_permissions(&engine, &vm);
     let seen = engine.snapshot().seen(&vm);
     let again = mock.take_vm(&vm).unwrap();
     mock.set_vm(again);
@@ -1001,10 +1000,12 @@ fn a_question_for_a_machine_made_again_isnt_asked() {
         (answer, asked.load(Ordering::SeqCst))
     };
     assert_eq!(ask(seen), (Err(REPLACED.to_owned()), false));
-    let now = permissions(&engine, &rx, &vm).identity;
-    let why = "the old identity was forgotten and read again";
-    assert_ne!(now, seen.identity, "{why}");
-    assert_eq!(ask(engine.snapshot().seen(&vm)), (Ok(()), true));
+    assert!(engine.snapshot().actions(&vm).is_none());
+    load_permissions(&engine, &vm);
+    let now = engine.snapshot().seen(&vm);
+    assert!(now.identity.is_some());
+    assert_ne!(now.identity, seen.identity);
+    assert_eq!(ask(now), (Ok(()), true));
 }
 
 /// A change goes out only while the record it reserved is still there, and says why
@@ -1015,7 +1016,7 @@ fn a_change_for_a_vm_that_left_the_list_isnt_sent() {
     for (what, again) in [("Delete", false), ("Power on", false), ("Power on", true)] {
         let (engine, rx, mock, conn) = demo();
         let pve = ObjectRef::new(conn, ObjectKind::Vm, "vm-pve-test");
-        permissions(&engine, &rx, &pve);
+        load_permissions(&engine, &pve);
         let seen = engine.snapshot().seen(&pve);
         let gate = mock.hold(Call::AllowedActions, Some(&pve));
         match what {
