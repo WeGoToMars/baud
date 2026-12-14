@@ -74,8 +74,11 @@ impl ConsoleView {
             return e;
         }
         // Keys only reach the guest while the screen has focus, and a key with nowhere to go is
-        // dropped. So a console that appears takes focus, once its screen can (after "Connecting…").
-        e = e.on_mount(move |_: &mut S, tx: &mut Tx| tx.focus_when_shown(key.clone(), false));
+        // dropped. Keep the screen focusable even while "Connecting…" so it takes focus on mount
+        // immediately instead of letting a toolbar button steal focus before the first frame.
+        e = e
+            .focusable(true)
+            .on_mount(move |_: &mut S, tx: &mut Tx| tx.focus_when_shown(key.clone(), false));
         s.fit_guest(self.fit_guest);
         // Also while "Connecting…": same element, same size, so the first request can go out as
         // soon as the server allows it.
@@ -220,10 +223,7 @@ impl ConsoleView {
         });
 
         let (keys, all) = (s.clone(), self.all_keys);
-        e.focusable(true)
-            .on_physical_input(move |_: &mut S, ev: &PhysicalInput, tx| {
-                physical(&keys, all, ev, tx)
-            })
+        e.on_physical_input(move |_: &mut S, ev: &PhysicalInput, tx| physical(&keys, all, ev, tx))
     }
 }
 

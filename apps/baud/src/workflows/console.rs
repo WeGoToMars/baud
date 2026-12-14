@@ -47,7 +47,9 @@ fn open_guest(
     let (endpoint, guest) = fake_console::serve_recorded(network, 640, 400);
     provider.set_console_endpoint(&vm, endpoint);
     rt.key(KeyEvent::from(Key::Enter));
-    rt.wait_for("the live guest", |ui| ui.find("stats/size").is_some());
+    rt.wait_for("the live guest", |ui| {
+        ui.find("stats/size").is_some() && ui.presented_focus_key() == Some("console")
+    });
     guest
 }
 
