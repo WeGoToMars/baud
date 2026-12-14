@@ -123,6 +123,9 @@ impl State {
         // that only changed details (permissions, caches) skips the reindex.
         let inventory_changed = !Arc::ptr_eq(&self.app.inventory, &app.inventory);
         favorites::on_snapshot(self, &app);
+        if inventory_changed {
+            console::forget_typing(self, |s, vm| favorites::deleted(&s.app, &app, vm));
+        }
         agents::on_snapshot(self, &app);
         attention::on_snapshot(self, &app);
         self.app = app;
@@ -435,6 +438,7 @@ fn app(
             profiles,
             problems,
             capture,
+            console_typing,
             favorites,
             links,
             mcp,
@@ -447,6 +451,7 @@ fn app(
             ..State::new(Arc::new(first), engine)
         };
         s.ui.capture.settings = capture;
+        s.ui.console_typing = console_typing;
         s.ui.favorites = favorites;
         s.ui.links.settings = links;
         s.mcp.settings = mcp;

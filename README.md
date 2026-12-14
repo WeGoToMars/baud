@@ -85,6 +85,8 @@ Off by default. Enable in **Agents → Setup** (or `[mcp] enabled = true`) to se
 
 Configure global, per-connection, per-VM, and per-action rules in **Agents → Permissions**, and inspect or approve live calls in **Agents → Calls**.
 
+To adjust how fast an agent types, select a machine in **Agents → Permissions**.
+
 ## License
 
 MIT

@@ -107,6 +107,12 @@ impl Bridge {
         self.shared.feed.borrow().clone()
     }
 
+    /// Returns a function that checks whether the call was cancelled or the server stopped.
+    pub(super) fn cancellation(&self) -> impl Fn() -> bool + Send + 'static + use<> {
+        let (call, server) = (self.ct.clone(), self.shared.stop.clone());
+        move || call.is_cancelled() || server.is_cancelled()
+    }
+
     /// Ends when the call is cancelled or the server stops.
     pub async fn cancelled(&self) {
         tokio::select! {

@@ -75,7 +75,7 @@ impl Need {
 /// Leave to act, as [`Bridge::permit`] gave it: what the policy allowed, for
 /// [`Bridge::holds`] to decide again.
 pub struct Leave {
-    call: Call,
+    pub(super) call: Call,
     /// The machine as it was before any ask, which the owner's answer is for: every engine
     /// change and console ticket the call asks for takes it, never a newer one.
     pub seen: Seen,

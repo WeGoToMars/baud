@@ -335,9 +335,8 @@ impl Asks {
         Ok(save)
     }
 
-    /// Withdraws the asks waiting for the owner that `allowed` says their settings now allow by
-    /// themselves, such as a console's once access to its machine is given: a call waiting on
-    /// one takes it as an answer that approves nothing, and decides again.
+    /// Wakes calls that no longer need the owner's approval.
+    /// Clear the keys so the call relies on the updated policy alone.
     pub fn settle(&self, mut allowed: impl FnMut(&Ask) -> bool) {
         let mut records = self.records();
         let mut changed = false;

@@ -68,6 +68,38 @@ fn parses_profiles() {
 }
 
 #[test]
+fn agent_typing_speed_is_saved_per_machine_and_connection() {
+    use baud_core::{ObjectKind, ObjectRef};
+    use console_typing::{Speed, save};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    std::fs::write(&path, SAMPLE).unwrap();
+    let profiles = load_from(&path).profiles;
+    let vm = ObjectRef::new(profiles[0].id, ObjectKind::Vm, "qemu/100");
+    let other_vm = ObjectRef::new(profiles[0].id, ObjectKind::Vm, "qemu/101");
+    let other_connection = ObjectRef::new(profiles[1].id, ObjectKind::Vm, "qemu/100");
+    let set = |vm, speed| save(&path, vm, speed)().unwrap();
+
+    set(&vm, Speed::Turbo);
+    set(&other_vm, Speed::Fast);
+    let loaded = load_from(&path);
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+    assert_eq!(loaded.profiles, profiles);
+    assert_eq!(loaded.console_typing.speed(&vm), Speed::Turbo);
+    assert_eq!(loaded.console_typing.speed(&other_vm), Speed::Fast);
+    assert_eq!(
+        loaded.console_typing.speed(&other_connection),
+        Speed::Standard
+    );
+
+    set(&vm, Speed::Standard);
+    let loaded = load_from(&path);
+    assert_eq!(loaded.console_typing.speed(&vm), Speed::Standard);
+    assert_eq!(loaded.console_typing.speed(&other_vm), Speed::Fast);
+}
+
+#[test]
 fn rejects_bad_profiles() {
     let profile = |kind, body| format!("[[connection]]\nkind = \"{kind}\"\n{body}");
     for (kind, base, cases) in [

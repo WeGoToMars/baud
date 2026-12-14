@@ -197,6 +197,114 @@ pub(crate) fn let_go(guest: &Recorder) {
     }
 }
 
+#[test]
+fn turbo_typing_from_agent_permissions_reaches_the_guest_in_order() {
+    let mut lab = lab(Mode::Full, (1024, 768));
+    let vm = lab.vm.clone();
+    let place = format!("place/{}/{}", vm.conn.0, vm.id);
+    lab.rt().click("agents-row");
+    lab.rt()
+        .with_window(crate::agents::KEY, |window| {
+            window.frame(0.0);
+            window.click("agents-tab/segment1");
+            window.click("permissions-find");
+            window.ime(rune::Ime::Commit("agentbox".into()));
+            window.frame(0.0);
+            window.click(&place);
+            window.click("agent-typing-speed/segment2");
+        })
+        .expect("the Agents window");
+    assert_eq!(
+        lab.rt().state.ui.console_typing.speed(&vm),
+        crate::config::console_typing::Speed::Turbo,
+    );
+
+    let repetitions = 12;
+    let args = json!({
+        "vm": "agentbox", "screen": "1024x768", "screenshot": false,
+        "actions": [
+            {"action": "type", "text": "aB!\r\n".repeat(repetitions)},
+            {"action": "key", "text": "F2"},
+        ],
+    });
+    let (result, _) = acted(&lab.call("console_act", args));
+    assert_eq!(result["sent"], 2);
+    let mut expected = [
+        (0x61, true),
+        (0x61, false),
+        (0xffe1, true),
+        (0x42, true),
+        (0x42, false),
+        (0xffe1, false),
+        (0xffe1, true),
+        (0x21, true),
+        (0x21, false),
+        (0xffe1, false),
+        (0xff0d, true),
+        (0xff0d, false),
+    ]
+    .repeat(repetitions);
+    expected.extend([(0xffbf, true), (0xffbf, false)]);
+    let deadline = Instant::now() + crate::testing::WAIT;
+    while keys(&lab.guest).len() < expected.len() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the guest to receive the keys"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(keys(&lab.guest), expected);
+}
+
+/// Turbo can type many characters between progress updates. Revoking access
+/// must stop it after the current character.
+#[test]
+fn revoking_access_during_turbo_stops_at_the_current_character() {
+    let mut lab = lab(Mode::Ask, (1024, 768));
+    let vm = lab.vm.clone();
+    let s = &mut lab.rt().state;
+    let machine = Machine::of(&s.app, &vm);
+    let scope = machine.scope().unwrap();
+    let work = s
+        .mcp
+        .settings
+        .policy
+        .grant_console(&machine, Instant::now() + Duration::from_secs(60))
+        .unwrap();
+    crate::mcp::save(s, work);
+    crate::console::set_typing_speed(s, &vm, crate::config::console_typing::Speed::Turbo);
+    let args = json!({
+        "vm": "agentbox", "screen": "1024x768",
+        "actions": [{"action": "type", "text": "a".repeat(2000)}]
+    });
+    let call = lab.start("console_act", args);
+    let mut at_stop = None;
+    let result = lab.finish(call, |lab| {
+        if at_stop.is_some() {
+            return;
+        }
+        let Some(session) = lab.session() else { return };
+        let Some(before) = session.typing().filter(|p| p.typed > 0) else {
+            return;
+        };
+        let s = &mut lab.rt().state;
+        let work = s
+            .mcp
+            .settings
+            .policy
+            .set_rule(Key::Console, scope.clone(), None);
+        crate::mcp::save(s, work);
+        at_stop = Some(session.typing().map_or(before.typed, |p| p.typed));
+    });
+    assert!(refused(&result).contains("Console access to agentbox ended"));
+    let_go(&lab.guest);
+    let pressed = keys(&lab.guest).iter().filter(|(_, down)| *down).count();
+    assert!(
+        pressed > 0 && pressed <= at_stop.unwrap() + 1,
+        "{pressed} key presses, stopped at {at_stop:?}"
+    );
+}
+
 /// A screenshot is the guest's screen scaled to fit 1280 × 800, with the guest's resolution
 /// to pass back. A console that failed or dropped connects again where it is.
 #[test]
@@ -328,7 +436,7 @@ fn chords_and_text_reach_the_guest_and_untypable_text_sends_nothing() {
     assert!(progress.len() >= 2, "{progress:?}");
     assert!(progress.windows(2).all(|w| w[0] < w[1]), "{progress:?}");
 
-    // The owner's Type text goes first: the agent's text waits for it to end.
+    // An agent can't interrupt the owner's typing.
     let owners = lab
         .session()
         .unwrap()
@@ -336,7 +444,7 @@ fn chords_and_text_reach_the_guest_and_untypable_text_sends_nothing() {
         .unwrap();
     let actions = json!([{"action": "type", "text": "agent"}]);
     let (done, _) = acted(&lab.act("1024x768", actions));
-    let busy = "The owner is typing in this console; try again once they're done.";
+    let busy = "The owner is typing in this console. Try again when they finish.";
     assert_eq!(done["failed"], json!({"index": 0, "error": busy}));
     owners.stop();
 }

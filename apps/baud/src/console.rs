@@ -22,6 +22,7 @@ use baud_core::{ConnectionId, Error, ObjectRef, Provider};
 use baud_engine::Seen;
 use rune::Tx;
 
+use crate::config::console_typing::{self, Speed};
 use crate::console_window;
 use crate::{Modal, Popup, State};
 
@@ -341,6 +342,40 @@ pub fn toggle_fit(s: &mut State) {
 /// Shows or hides the status bar under the console.
 pub fn toggle_stats(s: &mut State) {
     s.ui.console_stats = !s.ui.console_stats;
+}
+
+/// Sets the agent typing speed for one VM and saves it in the background.
+pub(crate) fn set_typing_speed(s: &mut State, vm: &ObjectRef, speed: Speed) {
+    let settings = &mut s.ui.console_typing;
+    if settings.speed(vm) == speed {
+        return;
+    }
+    match speed {
+        Speed::Standard => {
+            settings.overrides.remove(vm);
+        }
+        _ => {
+            settings.overrides.insert(vm.clone(), speed);
+        }
+    }
+    if let Some(file) = &settings.file {
+        let work = console_typing::save(file, vm, speed);
+        s.off_thread("Couldn't save the agent typing speed", work);
+    }
+}
+
+/// Clears saved typing speeds for deleted VMs and removed connections.
+pub fn forget_typing(s: &mut State, gone: impl Fn(&State, &ObjectRef) -> bool) {
+    let machines: Vec<_> =
+        s.ui.console_typing
+            .overrides
+            .keys()
+            .filter(|vm| gone(s, vm))
+            .cloned()
+            .collect();
+    for vm in machines {
+        set_typing_speed(s, &vm, Speed::Standard);
+    }
 }
 
 /// From a window's `poll`: samples the status bar numbers of `c`, the console that window

@@ -111,12 +111,12 @@ fn types_text_into_the_guest_and_stops_a_long_delivery() {
         }),
         "the dialog remembers the last delay"
     );
-    let long = "a".repeat(400);
+    let long = "a".repeat(1_200);
     replace_text(&mut rt, "type-text-input", &long);
-    replace_text(&mut rt, delay, "100");
+    replace_text(&mut rt, delay, "0");
     rt.click("type-text-ok");
-    rt.wait_for("typing progress and the first key at the guest", |ui| {
-        ui.find("console-type-progress").is_some() && keys(&guest).len() > short.len()
+    rt.wait_for("Stop typing and the first key at the guest", |ui| {
+        ui.find("console-type-stop").is_some() && keys(&guest).len() > short.len()
     });
     let focus = rt.presented_focus_key().map(str::to_owned);
     rt.click("console-type-stop");
