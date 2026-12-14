@@ -248,6 +248,7 @@ fn poll_at(s: &mut State, now: Instant, wall: SystemTime, tx: &mut Tx) -> bool {
     }
     let changed = console::poll(s.ui.console.as_mut(), s.ui.console_stats, tx)
         | console::poll_clipboard(s, tx)
+        | console::poll_transfers(s, console::Place::Main, now, tx)
         | console::record::poll(s, tx)
         | guest::poll(s, now, tx)
         | media::poll(s, tx);
@@ -278,6 +279,7 @@ enum Wake {
     Stats,
     Recording,
     Guest,
+    Clipboard,
 }
 
 /// Arms `wake` to fire `after` from now, in place of where it was, or with `None` disarms it.

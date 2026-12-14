@@ -18,14 +18,8 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 
-/// Starts serving one console of `width` × `height` on `rt` and returns its endpoint. The
-/// server stops when the client goes.
-pub fn serve(rt: &tokio::runtime::Handle, width: u16, height: u16) -> ConsoleEndpoint {
-    serve_recorded(rt, width, height).0
-}
-
-/// What a client sent the fake server: keys and pointer moves, in order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Messages the fake server received from the client, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Received {
     Key {
         keysym: u32,
@@ -40,6 +34,10 @@ pub enum Received {
     DesktopSize {
         width: u16,
         height: u16,
+    },
+    /// Clipboard text sent by the client.
+    Clipboard {
+        text: String,
     },
 }
 
@@ -58,10 +56,15 @@ pub struct Recorder {
     disconnects: AtomicUsize,
     /// The largest size the "guest" takes, as video memory caps a VMware guest's.
     cap: Mutex<Option<(u16, u16)>>,
+    cut: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<String>>,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
 impl Recorder {
+    pub fn send_clipboard(&self, text: &str) {
+        self.cut.get().unwrap().send(text.to_owned()).unwrap();
+    }
+
     pub fn events(&self) -> Vec<Received> {
         self.events
             .lock()
@@ -141,6 +144,9 @@ impl Recorder {
                     out.push(Control::Resize(width, height));
                     Some(Received::DesktopSize { width, height })
                 }
+                6 => Some(Received::Clipboard {
+                    text: String::from_utf8_lossy(&m[8..]).into_owned(),
+                }),
                 _ => None,
             };
             if let Some(e) = event {
@@ -161,8 +167,8 @@ impl Drop for TrackDisconnect<'_> {
     }
 }
 
-/// [`serve`], plus a record of what the client sent. The server takes one connection only, so
-/// a client that reconnects fails to (tests rely on that to prove a console didn't reconnect).
+/// Starts a fake console and records client messages. It accepts only one connection
+/// so tests can detect unexpected reconnects.
 pub fn serve_recorded(
     rt: &tokio::runtime::Handle,
     width: u16,
@@ -235,6 +241,8 @@ fn serve_screen(
     let port = listener.local_addr().expect("local address").port();
     let recorder = Arc::new(Recorder::default());
     let rec = recorder.clone();
+    let (cut_tx, mut cut_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    recorder.cut.set(cut_tx).unwrap();
     rt.spawn(async move {
         let Ok((tcp, _)) = listener.accept().await else { return };
         drop(listener);
@@ -287,6 +295,10 @@ fn serve_screen(
                     Some(Ok(_)) => {}
                     _ => return,
                 },
+                text = cut_rx.recv() => match text {
+                    Some(text) if tx.send(send(cut_text(&text))).await.is_err() => return,
+                    _ => {}
+                },
                 _ = every.tick(), if moves => {
                     const SIDE: u16 = 64;
                     // Repaint where the square was, then draw it where it goes.
@@ -326,6 +338,14 @@ fn server_init(width: u16, height: u16) -> Vec<u8> {
     m.extend([32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]);
     m.extend((name.len() as u32).to_be_bytes());
     m.extend(name);
+    m
+}
+
+/// Encodes guest clipboard text as a `ServerCutText` message.
+fn cut_text(text: &str) -> Vec<u8> {
+    let mut m = vec![3, 0, 0, 0];
+    m.extend((text.len() as u32).to_be_bytes());
+    m.extend_from_slice(text.as_bytes());
     m
 }
 

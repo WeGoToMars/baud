@@ -27,7 +27,10 @@ mod transport;
 mod vmware;
 mod vncauth;
 
-pub use client::{Dialect, RfbClient, RfbConfig, RfbEvent};
+/// Maximum clipboard message size in bytes.
+pub const MAX_CLIPBOARD_BYTES: usize = limits::TEXT_BYTES;
+
+pub use client::{CutText, Dialect, RfbClient, RfbConfig, RfbEvent};
 pub use cursor::CursorShape;
 pub use framebuffer::{Framebuffer, Rect};
 pub use input::{

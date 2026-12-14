@@ -140,6 +140,118 @@ fn types_text_into_the_guest_and_stops_a_long_delivery() {
 }
 
 #[test]
+fn clipboard_transfers_are_manual_and_show_separate_times() {
+    let (mut rt, provider, network) = console_lab();
+    let guest = open_guest(&mut rt, &provider, &network, "agentbox");
+    let board = rune::clipboard::memory();
+    rt.use_clipboard(&board);
+    let sent = || {
+        guest
+            .events()
+            .into_iter()
+            .filter_map(|event| match event {
+                Received::Clipboard { text } => Some(text),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    rt.click("console-clipboard-more");
+    assert!(states(&rt, "clipboard-copy").contains(&"disabled".into()));
+    for key in ["clipboard-last-sent", "clipboard-last-received"] {
+        assert_eq!(shown_text(&rt, key).as_deref(), Some("Never"));
+    }
+    rt.click("clipboard-send");
+    rt.wait_for("empty clipboard feedback", |ui| {
+        super::shows(ui, "Couldn’t send clipboard text")
+    });
+    assert!(sent().is_empty());
+
+    board.set_text("local text");
+    rt.click("console-clipboard-more");
+    assert_eq!(
+        shown_text(&rt, "clipboard-last-sent").as_deref(),
+        Some("Never")
+    );
+    rt.click("clipboard-send");
+    rt.wait_for("clipboard text at the guest", |ui| {
+        sent() == ["local text"] && super::shows(ui, "Clipboard text sent")
+    });
+    assert_eq!(rt.presented_focus_key(), Some("console"));
+    rt.click("console-clipboard-more");
+    assert_ne!(shown_text(&rt, "clipboard-last-sent").unwrap(), "Never");
+    assert_eq!(
+        shown_text(&rt, "clipboard-last-received").as_deref(),
+        Some("Never")
+    );
+
+    guest.send_clipboard("guest text");
+    rt.wait_for("new clipboard text", |ui| {
+        ui.find("clipboard-unread").is_some()
+    });
+    assert_ne!(shown_text(&rt, "clipboard-last-received").unwrap(), "Never");
+    assert!(!super::shows(&rt, "guest text"));
+    assert_eq!(board.text().unwrap().as_str(), "local text");
+    board.fail_writes(Some("busy"));
+    rt.click("clipboard-copy");
+    rt.wait_for("copy failure", |ui| {
+        super::shows(ui, "Couldn’t copy from guest")
+    });
+    assert!(rt.find("clipboard-unread").is_some());
+    board.fail_writes(None);
+    rt.click("console-clipboard-more");
+    rt.click("clipboard-copy");
+    rt.wait_for("successful copy", |ui| {
+        ui.find("clipboard-unread").is_none()
+    });
+    assert_eq!(board.text().unwrap().as_str(), "guest text");
+    assert_eq!(sent(), ["local text"]);
+    rt.click("console-clipboard-more");
+    rt.click("clipboard-type");
+    assert!(rt.find("type-text-input").is_some());
+}
+
+#[test]
+fn clipboard_follows_the_guest_to_its_popout() {
+    let (mut rt, provider, network) = console_lab();
+    let first = open_guest(&mut rt, &provider, &network, "agentbox");
+    first.send_clipboard("first guest");
+    rt.wait_for("text from the first guest", |ui| {
+        ui.find("clipboard-unread").is_some()
+    });
+    rt.click("console-pop-out");
+    let second = open_guest(&mut rt, &provider, &network, "ubuntu-26");
+    assert!(rt.find("clipboard-unread").is_none());
+    let board = rune::clipboard::memory();
+    rt.with_window("console-popout-0", |w| {
+        w.use_clipboard(&board);
+        w.frame(0.0);
+        assert!(w.find("clipboard-unread").is_some());
+        w.click("console-clipboard-more");
+        w.click("clipboard-copy");
+        w.frame(0.0);
+        assert_eq!(board.text().unwrap().as_str(), "first guest");
+        board.set_text("to the pop-out");
+        w.click("console-clipboard-more");
+        w.click("clipboard-send");
+        w.frame(0.0);
+    })
+    .expect("pop-out");
+    rt.wait_for("text at the popped-out console", |_| {
+        first
+            .events()
+            .iter()
+            .any(|e| matches!(e, Received::Clipboard { text } if text == "to the pop-out"))
+    });
+    assert!(
+        !second
+            .events()
+            .iter()
+            .any(|e| matches!(e, Received::Clipboard { .. }))
+    );
+}
+
+#[test]
 fn keeps_a_guest_resolution_until_fit_is_reenabled_and_explains_a_guest_limit() {
     let (mut rt, provider, network) = console_lab();
     let guest = open_guest(&mut rt, &provider, &network, "agentbox");

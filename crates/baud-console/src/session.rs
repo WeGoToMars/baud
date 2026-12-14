@@ -12,7 +12,7 @@ use baud_rfb::{
     Connection, CursorShape, DisconnectReason, FrameSink, Framebuffer, InputEvent, InputPolicy,
     KeyCode, Rect, RfbEvent,
 };
-use rune::Pixels;
+use rune::{ClipboardContent, Pixels};
 use tokio::sync::watch;
 
 use crate::stats::{ConsoleStats, Meter, Protocol};
@@ -33,6 +33,17 @@ pub enum ConsoleStatus {
 
 type Notify = Arc<dyn Fn() + Send + Sync>;
 
+/// Clipboard activity for this connection.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct ClipboardActivity {
+    /// When baud last wrote text to the connection. The guest doesn't confirm delivery.
+    pub sent: Option<Instant>,
+    /// When plain text last arrived, even if the guest has since cleared it.
+    pub received: Option<Instant>,
+    /// Whether there is still text to copy.
+    pub available: bool,
+}
+
 struct State {
     status: ConsoleStatus,
     size: Option<(u16, u16)>,
@@ -49,6 +60,9 @@ struct State {
     buttons: u8,
     /// The guest's pointer shape; `None` while hidden or not sent yet.
     cursor: Option<Arc<CursorShape>>,
+    clipboard: ClipboardActivity,
+    // Keep only the latest text. Rune wipes its buffer when replaced or disconnected.
+    guest_text: Option<ClipboardContent>,
 }
 
 impl State {
@@ -147,6 +161,8 @@ impl Shared {
                 pointer: None,
                 buttons: 0,
                 cursor: None,
+                clipboard: ClipboardActivity::default(),
+                guest_text: None,
             }),
             notify: Mutex::new(None),
             progress,
@@ -407,8 +423,8 @@ impl ConsoleSession {
         self.shared.protocol
     }
 
-    /// Calls `f` (on the connection's thread) when the status, size or LEDs change, not per
-    /// frame. Typically `move || handle.update(|_, _| {})` so the view rebuilds.
+    /// Calls `f` when status, size, LEDs, typing progress or clipboard activity change.
+    /// Use `move || handle.update(|_, _| {})` to rebuild the view.
     pub fn on_change(&self, f: impl Fn() + Send + Sync + 'static) {
         *self.shared.notify.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
     }
@@ -448,6 +464,34 @@ impl ConsoleSession {
         for k in keys.iter().rev() {
             self.input(InputEvent::Key(k.input(false)));
         }
+    }
+
+    /// Whether both handles share the same console connection.
+    pub fn same_connection(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+
+    pub fn clipboard_activity(&self) -> ClipboardActivity {
+        self.shared.state().clipboard
+    }
+
+    /// The most recent plain text and its arrival time, for an explicit copy.
+    pub fn guest_clipboard(&self) -> Option<(Instant, ClipboardContent)> {
+        let st = self.shared.state();
+        Some((st.clipboard.received?, st.guest_text.clone()?))
+    }
+
+    /// Returns `true` if the session queued the text. [`ClipboardActivity::sent`]
+    /// updates once the connection finishes writing it.
+    pub fn send_clipboard(&self, text: &str) -> bool {
+        if self.input_policy() != InputPolicy::Full
+            || !matches!(self.status(), ConsoleStatus::Connected { .. })
+            || text.contains('\0')
+        {
+            return false;
+        }
+        let conn = self.shared.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.as_ref().is_some_and(|c| c.set_clipboard(text))
     }
 
     /// The view's relative pointer state ([`Shared::capture`]).
@@ -606,11 +650,36 @@ impl FrameSink for Sink {
                 st.cursor = c;
                 false
             }
+            RfbEvent::Clipboard(cut) => {
+                if self.shared.policy != InputPolicy::Full {
+                    return;
+                }
+                // Clear stale text on empty messages, extended messages or data with NUL bytes.
+                let available = cut.length > 0 && !cut.bytes.contains(&0);
+                st.guest_text = available.then(|| {
+                    // Some RFB servers still send Latin-1.
+                    let text = match std::str::from_utf8(&cut.bytes) {
+                        Ok(text) => text.to_owned(),
+                        Err(_) => cut.bytes.iter().copied().map(char::from).collect(),
+                    };
+                    ClipboardContent::new(text)
+                });
+                if available {
+                    st.clipboard.received = Some(Instant::now());
+                }
+                st.clipboard.available = available;
+                true
+            }
         };
         self.shared.pointer_changed(st, drawn);
         if changed {
             self.shared.changed();
         }
+    }
+
+    fn clipboard_sent(&mut self) {
+        self.shared.state().clipboard.sent = Some(Instant::now());
+        self.shared.changed();
     }
 
     fn traffic(&mut self, received: usize, sent: usize) {
@@ -620,7 +689,12 @@ impl FrameSink for Sink {
     }
 
     fn disconnected(&mut self, reason: &DisconnectReason) {
-        self.shared.state().status = ConsoleStatus::Disconnected(reason.clone());
+        {
+            let mut st = self.shared.state();
+            st.status = ConsoleStatus::Disconnected(reason.clone());
+            st.guest_text = None;
+            st.clipboard = ClipboardActivity::default();
+        }
         self.shared.progress.send_modify(|p| p.done = true);
         self.shared.changed();
     }
@@ -723,5 +797,49 @@ mod tests {
         assert!(!changes.has_changed().unwrap());
         sink.disconnected(&DisconnectReason::Closed);
         assert!(changes.borrow_and_update().done);
+    }
+
+    fn clipboard(bytes: &[u8]) -> RfbEvent {
+        RfbEvent::Clipboard(baud_rfb::CutText {
+            length: bytes.len() as i32,
+            bytes: Arc::from(bytes),
+        })
+    }
+
+    #[test]
+    fn only_the_latest_plain_text_is_available_until_disconnect() {
+        let (_rt, s, mut sink) = connected(InputPolicy::Full, (4, 3));
+        assert_eq!(s.clipboard_activity(), ClipboardActivity::default());
+        assert!(!s.send_clipboard("no socket"));
+        assert_eq!(s.clipboard_activity().sent, None);
+        sink.clipboard_sent();
+        assert!(s.clipboard_activity().sent.is_some());
+        assert!(s.guest_clipboard().is_none());
+        sink.event(clipboard("  café\n".as_bytes()));
+        assert_eq!(s.guest_clipboard().unwrap().1.text(), "  café\n");
+        sink.event(clipboard(b"caf\xe9"));
+        assert_eq!(s.guest_clipboard().unwrap().1.text(), "café");
+        sink.event(clipboard(b""));
+        assert!(!s.clipboard_activity().available);
+        assert!(s.guest_clipboard().is_none());
+        sink.event(clipboard(b"new"));
+        sink.event(RfbEvent::Clipboard(baud_rfb::CutText {
+            length: -4,
+            bytes: Arc::from(&b"data"[..]),
+        }));
+        assert!(s.guest_clipboard().is_none());
+        sink.event(clipboard(b"newer"));
+        sink.disconnected(&DisconnectReason::Closed);
+        assert_eq!(s.clipboard_activity(), ClipboardActivity::default());
+        assert!(s.guest_clipboard().is_none());
+    }
+
+    #[test]
+    fn view_only_sessions_ignore_clipboards() {
+        let (_rt, s, mut sink) = connected(InputPolicy::ViewOnly, (4, 3));
+        sink.event(clipboard(b"private"));
+        assert_eq!(s.clipboard_activity(), ClipboardActivity::default());
+        assert!(s.guest_clipboard().is_none());
+        assert!(!s.send_clipboard("blocked"));
     }
 }

@@ -26,6 +26,8 @@ pub trait FrameSink: Send + 'static {
     /// is where, clipped to the screen; after a resize it is the whole screen.
     fn frame(&mut self, fb: &Framebuffer, damage: &[Rect]);
     fn event(&mut self, event: RfbEvent);
+    /// Clipboard text was written to the socket. The guest doesn't confirm delivery.
+    fn clipboard_sent(&mut self) {}
     /// The connection is over; nothing is called after this.
     fn disconnected(&mut self, reason: &DisconnectReason);
     /// Bytes of RFB payload that arrived from or left for the server (WebSocket framing not
@@ -82,6 +84,7 @@ impl fmt::Display for DisconnectReason {
 enum Cmd {
     Input(InputEvent),
     GuestSize(u16, u16),
+    Clipboard(String),
     Close,
 }
 
@@ -118,6 +121,15 @@ impl Connection {
     /// Asks the guest to change its resolution: see [`RfbClient::request_guest_size`].
     pub fn request_guest_size(&self, width: u16, height: u16) {
         let _ = self.tx.send(Cmd::GuestSize(width, height));
+    }
+
+    /// Queues clipboard text for the connection. Returns `false` if the queue is closed,
+    /// the text is empty or it exceeds [`crate::MAX_CLIPBOARD_BYTES`].
+    /// [`RfbClient::set_clipboard`] can still reject a queued message.
+    pub fn set_clipboard(&self, text: &str) -> bool {
+        !text.is_empty()
+            && text.len() <= crate::limits::TEXT_BYTES
+            && self.tx.send(Cmd::Clipboard(text.to_owned())).is_ok()
     }
 
     pub fn close(&self) {
@@ -237,7 +249,7 @@ async fn run(
     let ws = loop {
         tokio::select! {
             r = &mut upgrade => break r,
-            cmd = cmds.recv() => if !apply(&mut client, cmd) {
+            cmd = cmds.recv() => if matches!(apply(&mut client, cmd), Applied::Close) {
                 return DisconnectReason::Closed;
             },
         }
@@ -257,8 +269,13 @@ async fn run(
     serve(ws, client, sink, cmds, url).await
 }
 
-/// Hands a command to the client; `false` for a close.
-fn apply(client: &mut RfbClient, cmd: Option<Cmd>) -> bool {
+enum Applied {
+    Continue,
+    Clipboard,
+    Close,
+}
+
+fn apply(client: &mut RfbClient, cmd: Option<Cmd>) -> Applied {
     match cmd {
         Some(Cmd::Input(ev)) => {
             client.input(ev);
@@ -266,9 +283,14 @@ fn apply(client: &mut RfbClient, cmd: Option<Cmd>) -> bool {
         Some(Cmd::GuestSize(w, h)) => {
             client.request_guest_size(w, h);
         }
-        Some(Cmd::Close) | None => return false,
+        Some(Cmd::Clipboard(text)) => {
+            if client.set_clipboard(&text) {
+                return Applied::Clipboard;
+            }
+        }
+        Some(Cmd::Close) | None => return Applied::Close,
     }
-    true
+    Applied::Continue
 }
 
 async fn close_socket(tx: &mut (impl Sink<Message, Error = WsError> + Unpin)) {
@@ -294,10 +316,15 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let mut idle = interval_at(heard + CONSOLE_PING_AFTER, CONSOLE_PING_AFTER);
 
     loop {
+        let mut clipboard = false;
         tokio::select! {
-            cmd = cmds.recv() => if !apply(&mut client, cmd) {
-                close_socket(&mut tx).await;
-                return DisconnectReason::Closed;
+            cmd = cmds.recv() => match apply(&mut client, cmd) {
+                Applied::Close => {
+                    close_socket(&mut tx).await;
+                    return DisconnectReason::Closed;
+                }
+                Applied::Clipboard => clipboard = true,
+                Applied::Continue => {}
             },
             msg = rx.next() => {
                 heard = Instant::now();
@@ -359,6 +386,9 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             sink.traffic(0, sent);
             if let Err(e) = tx.flush().await {
                 return DisconnectReason::Transport(scrub(e.to_string(), url));
+            }
+            if clipboard {
+                sink.clipboard_sent();
             }
         }
     }

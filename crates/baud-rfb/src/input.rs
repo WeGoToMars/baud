@@ -56,7 +56,7 @@ pub enum InputPolicy {
     /// Nothing is sent. The default.
     #[default]
     ViewOnly,
-    /// Pointer, buttons and keys.
+    /// Pointer, buttons, keys and clipboard text.
     Full,
 }
 
