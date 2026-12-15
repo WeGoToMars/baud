@@ -78,7 +78,7 @@ pub(super) fn inspector(
     ];
     let controls = match app.permission_error(&vm.r#ref) {
         Some(why) => permissions_failed(&vm.r#ref, why, k),
-        None => crate::power::controls(r, &s.app, &s.ui.popup, k, layer),
+        None => crate::power::controls(r, &s.app, &s.ui.menu, k, layer),
     };
 
     let mut out = col()

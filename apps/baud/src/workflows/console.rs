@@ -305,6 +305,36 @@ fn keeps_a_guest_resolution_until_fit_is_reenabled_and_explains_a_guest_limit() 
     assert_eq!(sizes().last(), Some(&(width as u16, height as u16)));
 }
 
+/// The toolbar's menus close themselves: picking an action closes its menu and gives the guest
+/// its keys back, a checked option keeps the menu open, and Escape closes it.
+#[test]
+fn toolbar_menus_close_on_a_pick_or_escape() {
+    use crate::Popup::ConsoleMenu;
+    use crate::console::{Place, ToolMenu};
+    let (mut rt, provider, network) = console_lab();
+    open_guest(&mut rt, &provider, &network, "agentbox");
+    let open = |rt: &Rt| rt.state.ui.menu.which().cloned();
+
+    rt.click("console-view-more");
+    assert_eq!(open(&rt), Some(ConsoleMenu(Place::Main, ToolMenu::View)));
+    rt.click("console-stats-toggle");
+    assert_eq!(open(&rt), None, "a pick closes the menu");
+    rt.wait_for("the guest's focus", |ui| {
+        ui.presented_focus_key() == Some("console")
+    });
+
+    rt.click("console-capture-more");
+    rt.click("console-capture/pointer");
+    let capture = Some(ConsoleMenu(Place::Main, ToolMenu::Capture));
+    assert_eq!(open(&rt), capture, "an option keeps it open");
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(0.0);
+    assert_eq!(open(&rt), None);
+    rt.wait_for("the guest's focus", |ui| {
+        ui.presented_focus_key() == Some("console")
+    });
+}
+
 fn physical(key: PhysicalKeyCode, mods: Mods, pressed: bool) -> PhysicalInput {
     PhysicalInput::Key {
         key,

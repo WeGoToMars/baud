@@ -145,7 +145,7 @@ fn list_row(c: &Call, selected: bool, k: &Kit) -> El {
         .selected(selected)
         .on_select(move |s: &mut State, _| {
             s.mcp.window.selected = Some(id);
-            s.mcp.window.call_menu = None;
+            s.mcp.window.call_menu.close();
         });
     r = match c.status {
         Status::Running if c.took.is_none() => r.status(RowStatus::Busy),
@@ -391,15 +391,10 @@ fn rule_menu(
         .map(|&k| format!("\"{}\"", key_label(k)))
         .collect();
     let does = format!("{verb} {} from now on", named.join(" and "));
-    let open = s.mcp.window.call_menu == Some(value);
     let trigger = Button::new(label)
         .variant(match value {
             Value::Allow => ButtonVariant::Neutral,
             _ => ButtonVariant::Ghost,
-        })
-        .on_press(move |s: &mut State| {
-            let open = s.mcp.window.call_menu == Some(value);
-            s.mcp.window.call_menu = (!open).then_some(value);
         })
         .build(k);
     let conn = s.app.connection(call.conn).map_or("", |c| c.name.as_str());
@@ -415,11 +410,11 @@ fn rule_menu(
         Scope::Connection(call.conn),
     ));
     reaches.push(("Everywhere", "Everywhere".into(), Scope::All));
-    let mut menu = Menu::new(name)
+    let menu = Menu::new(name)
         .label(label.trim_end_matches(" ▾"))
-        .trigger(trigger)
-        .open(open)
-        .on_close(|s: &mut State| s.mcp.window.call_menu = None);
+        .trigger(trigger);
+    let open = &s.mcp.window.call_menu;
+    let mut menu = open.bind(menu, value, |s| &mut s.mcp.window.call_menu);
     for (reach, label, scope) in reaches {
         let mut after = s.mcp.settings.policy.clone();
         for &key in &keys {
@@ -433,7 +428,6 @@ fn rule_menu(
         };
         let keys = keys.clone();
         menu = menu.item(item.on_select(move |s: &mut State| {
-            s.mcp.window.call_menu = None;
             let p = &mut s.mcp.settings.policy;
             for &key in &keys {
                 p.put(key, scope.clone(), Some(value), None);

@@ -235,7 +235,7 @@ pub fn fill_vapp_owner(s: &mut State) {
 /// `vapp-menu`: desktop-lab's ⋯ menu open.
 pub fn fill_vapp_menu(s: &mut State) {
     let group = desktop_lab(s);
-    s.ui.popup = crate::Popup::PowerMore(group);
+    s.ui.menu.open(crate::Popup::PowerMore(group));
 }
 
 /// `vapp-snapshot`: Take snapshot of desktop-lab, from its Snapshot row: the dialog a
@@ -397,10 +397,10 @@ pub fn fill_popout(s: &mut State) {
 
 fn fill_clipboard(s: &mut State) {
     demo_console(s, Some("Text from the demo guest"));
-    s.ui.popup = crate::Popup::ConsoleMenu(
+    s.ui.menu.open(crate::Popup::ConsoleMenu(
         crate::console::Place::Main,
         crate::console::ToolMenu::Clipboard,
-    );
+    ));
 }
 
 /// The demo window with the New VM dialog's form on the demo provider's options.

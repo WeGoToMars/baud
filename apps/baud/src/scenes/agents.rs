@@ -45,7 +45,7 @@ pub fn fill_agents_calls_allow(s: &mut State) {
         .into_iter()
         .find(|c| c.tool == "vm_delete");
     s.mcp.window.selected = blocked.map(|c| c.id);
-    s.mcp.window.call_menu = Some(Value::Allow);
+    s.mcp.window.call_menu.open(Value::Allow);
     open_agents(s, Tab::Calls);
 }
 

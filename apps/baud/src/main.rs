@@ -58,7 +58,7 @@ use baud_core::{Action, DenyReason, ObjectRef, Verdict};
 use baud_engine::{AppState, Command, Engine, Facet};
 use rows::Filter;
 use rune::{App, AppHandle, AppSpec, Chrome, CloseResponse, QuitCleanup, QuitResponse, Tx};
-pub use ui::{Confirm, Exit, Modal, Popup, Ui};
+pub use ui::{Confirm, Exit, Menus, Modal, OpenMenu, Popup, Ui};
 
 use baud_core::tuning::{
     ABOUT_STALE, GUEST_STATUS_STALE, HISTORY_STALE, MINUTE_TICK, NETWORK_STALE, PERMISSIONS_FRESH,

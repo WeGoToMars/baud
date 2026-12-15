@@ -25,7 +25,7 @@ use rune_kit::{Kit, Link, MenuEntry, SegmentedControl, context_menu};
 use crate::mcp::asks::AskState;
 use crate::mcp::permit::mode_label;
 use crate::mcp::policy::{Mode, Scope, Value};
-use crate::{Exit, Modal, State};
+use crate::{Exit, Modal, OpenMenu, State};
 
 pub use machine::section;
 pub use permissions::Shown;
@@ -50,8 +50,8 @@ pub struct Window {
     pub details: bool,
     /// The ask whose Deny is being written, and its reason.
     pub deny: Option<(String, TextEdit)>,
-    /// The ask whose Allow ▾ menu is open.
-    pub menu: Option<String>,
+    /// The Allow ▾ menu of an ask, by the ask's id.
+    pub menu: OpenMenu<String>,
     /// Asks the owner put off in the main window: they wait in the Agents window.
     pub later: HashSet<String>,
     /// Setup's port, as typed.
@@ -62,8 +62,8 @@ pub struct Window {
     pub setup: TextEdit,
     /// When Setup's copy button turns back from its check, on the window's clock.
     copied: Option<f64>,
-    /// The selected call's open menu: Allow from now on ▾ or Block ▾.
-    pub call_menu: Option<Value>,
+    /// The selected call's menus: Allow from now on ▾ and Block ▾.
+    pub call_menu: OpenMenu<Value>,
     /// Where Permissions looks.
     pub shown: Shown,
     /// Permissions lists only the rows set where it looks.

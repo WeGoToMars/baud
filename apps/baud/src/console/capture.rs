@@ -198,12 +198,14 @@ fn options(s: &State, menu: Menu, place: Place) -> Menu {
             MenuItem::new("Save to File")
                 .key("console-capture/save")
                 .checked(set.screenshot == Shot::Save)
+                .close_on_select(false)
                 .on_select(set_save),
         )
         .item(
             MenuItem::new("Copy to Clipboard")
                 .key("console-capture/copy")
                 .checked(set.screenshot == Shot::Copy)
+                .close_on_select(false)
                 .on_select(set_copy),
         )
         .separator()
@@ -214,7 +216,6 @@ fn options(s: &State, menu: Menu, place: Place) -> Menu {
                 .description(folder.clone())
                 .help(folder)
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| {
-                    super::menu::done(s);
                     choose_folder(s, tx, place, |_, _| {});
                 }),
         )
@@ -222,6 +223,7 @@ fn options(s: &State, menu: Menu, place: Place) -> Menu {
             MenuItem::new("Include Pointer")
                 .key("console-capture/pointer")
                 .checked(set.include_pointer)
+                .close_on_select(false)
                 .on_select(toggle_pointer),
         );
     record::options(s, menu, place)

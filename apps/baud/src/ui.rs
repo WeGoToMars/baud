@@ -6,14 +6,14 @@ use std::time::SystemTime;
 use baud_core::tuning::TYPE_INTERVAL;
 use baud_core::{ConnectionId, ObjectRef, PowerOp};
 use rune::AppHandle;
-use rune_kit::TableState;
 use rune_kit::shell::PaneState;
+use rune_kit::{Menu, MenuState, TableState};
 
 use crate::rows::Filter;
 use crate::{
-    about, about_baud, attention, boot, config, connect_form, connections, console, console_window,
-    guest, hardware, lease, link_handler, media, network, new_vm, power, rows, sign_in, snapshots,
-    usage, vapp, view,
+    State, about, about_baud, attention, boot, config, connect_form, connections, console,
+    console_window, guest, hardware, lease, link_handler, media, network, new_vm, power, rows,
+    sign_in, snapshots, usage, vapp, view,
 };
 
 /// The window's own state, which the engine's updates leave alone: pane sizes, the table's
@@ -44,7 +44,7 @@ pub struct Ui {
     /// Fences what dialogs and consoles ask the engine: each request takes its own attempt, so
     /// an answer for one that closed, moved or asked again changes nothing.
     pub seq: rune::machine::Seq,
-    pub popup: Popup,
+    pub menu: Menus,
     /// The console shown in the main pane, if one is open.
     pub console: Option<console::Console>,
     /// Whether the console's status bar (frame rate, resolution, traffic) is shown.
@@ -127,11 +127,10 @@ pub enum Modal {
     LinkHandler(String),
 }
 
-/// The open menu and what it was opened for. A machine's menus show only while that machine
-/// is selected, so one opened on a machine never acts on another.
+/// A menu of the main window or a console's toolbar. A machine's menus show only while that
+/// machine is selected, so one opened on a machine never acts on another.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Popup {
-    None,
     /// The inspector's "More" menu of a machine, or of a vApp.
     PowerMore(ObjectRef),
     /// The menu beside Power on.
@@ -162,10 +161,63 @@ impl Ui {
     }
 }
 
-impl Popup {
-    /// Opens `p`, or closes it if it's the one open.
-    pub fn toggle(&mut self, p: Popup) {
-        *self = if *self == p { Popup::None } else { p };
+/// The menus of the main window and the consoles' toolbars.
+pub type Menus = OpenMenu<Popup>;
+
+/// Which menu of a group is open, as a `T` names it, and Rune's state for it: one menu of the
+/// group is open at a time.
+#[derive(Clone, Debug)]
+pub struct OpenMenu<T> {
+    which: Option<T>,
+    state: MenuState,
+}
+
+impl<T> Default for OpenMenu<T> {
+    fn default() -> Self {
+        Self {
+            which: None,
+            state: MenuState::new(),
+        }
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> OpenMenu<T> {
+    /// The open menu, if one is.
+    pub fn which(&self) -> Option<&T> {
+        self.which.as_ref().filter(|_| self.state.is_open())
+    }
+
+    /// Whether menu `t` is open.
+    pub fn is(&self, t: &T) -> bool {
+        self.which() == Some(t)
+    }
+
+    pub fn open(&mut self, t: T) {
+        self.which = Some(t);
+        self.state.open();
+    }
+
+    pub fn close(&mut self) {
+        self.state.close();
+    }
+
+    /// Binds `menu` as menu `t` of the `OpenMenu` that `at` reaches. Its trigger toggles it, and
+    /// Escape, a press outside or picking an item closes it.
+    pub fn bind(&self, menu: Menu, t: T, at: fn(&mut State) -> &mut Self) -> Menu {
+        static CLOSED: MenuState = MenuState::new();
+        let state = match self.which.as_ref() == Some(&t) {
+            true => &self.state,
+            false => &CLOSED,
+        };
+        // The trigger toggles the one state all the menus share: another menu's trigger
+        // takes it over instead.
+        menu.open_state(state, move |s: &mut State| &mut at(s).state)
+            .on_toggle(move |s: &mut State| {
+                let m = at(s);
+                if m.which.as_ref() != Some(&t) {
+                    m.open(t.clone());
+                }
+            })
     }
 }
 
@@ -237,7 +289,7 @@ impl Default for Ui {
             counts: std::collections::HashMap::new(),
             modal: Modal::None,
             seq: Default::default(),
-            popup: Popup::None,
+            menu: OpenMenu::default(),
             console: None,
             console_stats: true,
             console_fit: true,

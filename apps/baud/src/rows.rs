@@ -9,7 +9,7 @@ use baud_core::{ConnectionId, ObjectRef, PowerState, VmGroup, VmSummary};
 use baud_engine::VmRow;
 use rune_kit::{SortDir, TableRowNesting};
 
-use crate::{Popup, State, row_key, view};
+use crate::{State, row_key, view};
 
 /// What the table lists: the sidebar row selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,7 +259,7 @@ impl State {
         // Keep something selected so the inspector has content. A menu left open on the
         // machine that went would open again by itself if it came back.
         if self.selected_row().is_none() {
-            self.ui.popup = Popup::None;
+            self.ui.menu.close();
             match self.heir() {
                 Some(key) => self.ui.table.select(key),
                 None => self.ui.table.clear_selection(),

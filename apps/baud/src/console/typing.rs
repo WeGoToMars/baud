@@ -8,7 +8,7 @@ use rune::{El, TextEdit, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, NumberField, NumberFieldState, TextArea};
 
 use super::{Console, Place, at, close_type_text};
-use crate::{Modal, Popup, State};
+use crate::{Modal, State};
 
 /// The open "Type text" dialog: the console it types into, and the text. The text may be a
 /// password, so it's wiped when the dialog closes and isn't kept once typing starts.
@@ -36,7 +36,7 @@ impl TypeText {
 /// Opens the "Type text" dialog for the console at `place`.
 pub fn open_type_text(s: &mut State, place: Place) {
     close_type_text(s);
-    s.ui.popup = Popup::None;
+    s.ui.menu.close();
     let delay = NumberFieldState::new(Some(f64::from(s.ui.type_delay_ms)));
     s.ui.open(Modal::TypeText(TypeText {
         place,

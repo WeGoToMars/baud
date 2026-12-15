@@ -226,10 +226,7 @@ fn keys_buttons(s: &State, c: &Console, place: Place, k: &Kit, layer: &mut Vec<E
             menu.item(
                 MenuItem::new(label)
                     .key(format!("console-keys/{label}"))
-                    .on_select(move |s: &mut State| {
-                        send_keys(s, place, names);
-                        super::menu::done(s);
-                    }),
+                    .on_select(move |s: &mut State| send_keys(s, place, names)),
             )
         })
     };
@@ -292,13 +289,11 @@ fn view_options(s: &State, c: &Console, place: Place, k: &Kit, layer: &mut Vec<E
         .checked(s.ui.console_fit)
         .disabled(!able)
         .help(help)
-        .on_select(toggle_fit)
-        .on_select(super::menu::done);
+        .on_select(toggle_fit);
     let stats = MenuItem::new("Show connection stats")
         .key("console-stats-toggle")
         .checked(s.ui.console_stats)
-        .on_select(toggle_stats)
-        .on_select(super::menu::done);
+        .on_select(toggle_stats);
     let all_keys = MenuItem::new("Send all keys to the machine")
         .key("console-all-keys-toggle")
         .checked(c.all_keys)
@@ -307,7 +302,6 @@ fn view_options(s: &State, c: &Console, place: Place, k: &Kit, layer: &mut Vec<E
             if let Some(c) = at_mut(s, place) {
                 c.all_keys = !c.all_keys;
             }
-            super::menu::done(s);
         });
     let items = |menu: rune_kit::Menu| menu.item(fit).item(stats).item(all_keys);
     more.build(s, items, k, layer)

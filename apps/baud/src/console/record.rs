@@ -144,6 +144,7 @@ pub(super) fn options(s: &State, menu: Menu, place: Place) -> Menu {
         item("Native", "native")
             .description("The guest's size when recording starts")
             .checked(size == VideoSize::Native)
+            .close_on_select(false)
             .on_select(|s: &mut State| set_size(s, VideoSize::Native)),
     );
     for (label, (w, h)) in PRESETS {
@@ -151,6 +152,7 @@ pub(super) fn options(s: &State, menu: Menu, place: Place) -> Menu {
         menu = menu.item(
             item(label, label)
                 .checked(size == fixed)
+                .close_on_select(false)
                 .on_select(move |s: &mut State| set_size(s, fixed)),
         );
     }
@@ -158,20 +160,14 @@ pub(super) fn options(s: &State, menu: Menu, place: Place) -> Menu {
         item("Custom…", "custom")
             .description(custom.map_or_else(String::new, |(w, h)| format!("{w} × {h}")))
             .checked(custom.is_some())
-            .on_select(move |s: &mut State| {
-                super::menu::done(s);
-                open_custom(s, place);
-            }),
+            .on_select(move |s: &mut State| open_custom(s, place)),
     )
     .separator()
     .item(
         item("Choose ffmpeg…", "ffmpeg")
             .description(ffmpeg.clone())
             .help(ffmpeg)
-            .on_select_tx(move |s: &mut State, tx: &mut Tx| {
-                super::menu::done(s);
-                choose_ffmpeg(s, tx, place);
-            }),
+            .on_select_tx(move |s: &mut State, tx: &mut Tx| choose_ffmpeg(s, tx, place)),
     )
 }
 
