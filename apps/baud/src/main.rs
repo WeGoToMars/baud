@@ -593,22 +593,33 @@ fn ask_before_quit(s: &mut State) -> bool {
     ask
 }
 
-/// SIGTERM or Ctrl-C quits without asking, signing out first.
+/// SIGTERM, SIGHUP (its terminal closing) or Ctrl-C quits without asking, signing out first. On
+/// Windows, Ctrl-C or closing the console window does the same; only a debug build has one.
 async fn close_on_signal(handle: AppHandle<State>) {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
-        let Ok(mut term) = signal(SignalKind::terminate()) else {
+        let (Ok(mut term), Ok(mut hup)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::hangup()),
+        ) else {
             return;
         };
         tokio::select! {
             _ = term.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
+            _ = hup.recv() => {}
+            Ok(()) = tokio::signal::ctrl_c() => {}
         }
     }
-    #[cfg(not(unix))]
-    if tokio::signal::ctrl_c().await.is_err() {
-        return;
+    #[cfg(windows)]
+    {
+        let Ok(mut close) = tokio::signal::windows::ctrl_close() else {
+            return;
+        };
+        tokio::select! {
+            _ = close.recv() => {}
+            Ok(()) = tokio::signal::ctrl_c() => {}
+        }
     }
     handle.quit();
 }

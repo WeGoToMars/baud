@@ -26,7 +26,8 @@ baud-proxmox.workspace = true
 baud-vsphere.workspace = true
 baud-console.workspace = true
 baud-net.workspace = true
-# Turns SIGTERM / Ctrl-C into a normal close, so sessions still log out.
+# Turns SIGTERM, SIGHUP, Ctrl-C and a Windows console window closing into a normal quit, so
+# sessions still log out.
 tokio = { workspace = true, features = ["signal", "net"] }
 tokio-tungstenite.workspace = true
 secrecy.workspace = true
