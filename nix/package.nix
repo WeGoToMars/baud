@@ -1,18 +1,13 @@
 {
   lib,
   rustPlatform,
-  pkg-config,
   makeWrapper,
   fontconfig,
+  icu,
+  libglvnd,
   libxkbcommon,
   libx11,
-  libxcursor,
-  libxi,
-  libxrandr,
   libxcb,
-  libxext,
-  libxfixes,
-  libxrender,
   vulkan-loader,
   wayland,
   xdg-utils,
@@ -23,13 +18,10 @@ let
   cargoLock = lib.importTOML (root + "/Cargo.lock");
 
   # Rune is pinned to one git commit, so every crate from it shares one source hash.
-  runeHash = "sha256-s6C3Hyj9fHvX0f0M1EiSVmWtn4+kt4+5re8YCX9TsXk=";
+  runeHash = "sha256-CBBLg1cH/NNqNpjvurJNSiK91sqPT0608eeRqPzVEqI=";
   runeCrates = builtins.filter (
     pkg: lib.hasPrefix "git+https://github.com/anomalyco/rune" (pkg.source or "")
   ) cargoLock.package;
-  runeCrate = lib.findFirst (
-    pkg: pkg.name == "rune"
-  ) (throw "rune missing from Cargo.lock") runeCrates;
   runeHashes = builtins.listToAttrs (
     map (pkg: {
       name = "${pkg.name}-${pkg.version}";
@@ -37,17 +29,16 @@ let
     }) runeCrates
   );
 
+  # Opened at run time. libglvnd supplies libEGL for the GLES fallback; ICU breaks Thai, Lao,
+  # Khmer, Burmese and Japanese text into words and sorts names by locale. On X11, Rune talks to
+  # the server through libxcb and uses libX11 only for input methods.
   runtimeLibs = [
     fontconfig
+    icu
+    libglvnd
     libxkbcommon
     libx11
-    libxcursor
-    libxi
-    libxrandr
     libxcb
-    libxext
-    libxfixes
-    libxrender
     vulkan-loader
     wayland
   ];
@@ -79,25 +70,13 @@ rustPlatform.buildRustPackage {
     "baud"
   ];
 
-  # rune-text embeds default fonts via a workspace-relative path (../../../rune/assets), while
-  # importCargoLock unpacks each git workspace crate as <name>-<version>.
-  postPatch = ''
-    ln -sfn "rune-${runeCrate.version}" "$cargoDepsCopy/rune"
-  '';
-
   # Workspace tests expect Vulkan lavapipe and an in-memory credential store, covered by CI.
   doCheck = false;
 
   # fontique loads fontconfig via dlopen; keeping it dynamic avoids hard-linking the build path.
   RUST_FONTCONFIG_DLOPEN = "1";
 
-  nativeBuildInputs = [
-    makeWrapper
-    pkg-config
-  ];
-
-  # x11-dl reads libdir from pkg-config at build time; the same libraries stay in RUNPATH below.
-  buildInputs = runtimeLibs;
+  nativeBuildInputs = [ makeWrapper ];
 
   postInstall = ''
     install -Dm644 assets/linux/io.github.wegotomars.baud.desktop \
