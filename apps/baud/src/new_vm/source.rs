@@ -1,6 +1,6 @@
 //! The source pickers: an ISO from the platform's catalogs, or a local file.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use baud_core::{ImageClass, ImageKind, LocalImage, size_label};
 use rune::{El, TextEdit, Tx, col, row, text};
@@ -150,7 +150,7 @@ pub(crate) fn file_field(
         .on_submit(move |s: &mut State, _| {
             let typed = edit(s).text.trim().to_owned();
             if !typed.is_empty() {
-                probe(s, PathBuf::from(expand_home(&typed)));
+                probe(s, expand_home(&typed));
             }
         })
         .build(k)
@@ -251,10 +251,25 @@ pub(crate) fn choose_file(
     });
 }
 
-/// `~/x` → `$HOME/x`, since a typed path often starts there.
-fn expand_home(path: &str) -> String {
-    match (path.strip_prefix("~/"), std::env::var("HOME")) {
-        (Some(rest), Ok(home)) => format!("{home}/{rest}"),
-        _ => path.to_owned(),
+/// `~/x` → `x` in the home folder, since a typed path often starts there.
+fn expand_home(typed: &str) -> PathBuf {
+    let path = Path::new(typed);
+    match (path.strip_prefix("~"), rune::dirs::home()) {
+        (Ok(rest), Some(home)) => home.join(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_path_from_home_opens_in_the_home_folder() {
+        let home = rune::dirs::home().expect("a home folder");
+        assert_eq!(expand_home("~/isos/x.iso"), home.join("isos").join("x.iso"));
+        assert_eq!(expand_home("~"), home);
+        assert_eq!(expand_home("~user/x.iso"), PathBuf::from("~user/x.iso"));
+        assert_eq!(expand_home("isos/~/x.iso"), PathBuf::from("isos/~/x.iso"));
     }
 }
