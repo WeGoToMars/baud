@@ -110,7 +110,7 @@ impl ConsoleView {
         let relative = s.absolute_pointer() == Some(false);
         let captured = relative && self.locked;
         if relative {
-            let motion = s.clone();
+            let (motion, element) = (s.clone(), element.clone());
             e = e.pointer_lock(move |_: &mut S, [dx, dy], tx: &mut Tx| {
                 let per_point = guest_per_point(motion.size(), element.get(), tx.scale());
                 let mut rest = motion.motion_rest();
@@ -178,13 +178,14 @@ impl ConsoleView {
         let wheel = s.clone();
         let travel = Rc::new(Cell::new((0.0f32, 0.0f32)));
         e = e.on_wheel_any(move |w: WheelEvent, tx: &mut Tx| {
-            // Wheel events carry no element size, so scroll where the pointer last was.
-            let Some((x, y)) = wheel.pointer().0 else {
-                return false;
-            };
             if relative && !captured {
                 return false;
             }
+            // Over the letterbox, where the pointer last was over the screen.
+            let at = guest_point(wheel.size(), [w.x, w.y], element.get(), tx.scale(), false);
+            let Some((x, y)) = at.or(wheel.pointer().0) else {
+                return false;
+            };
             // Vertical is the delta before Rune turns Shift+wheel horizontal: the guest has
             // Shift held already and turns it itself. A mouse wheel counts in notches.
             let (v, h) = travel.get();
@@ -197,11 +198,10 @@ impl ConsoleView {
                     buttons::WHEEL_DOWN,
                 ),
                 (
-                    h + if w.unrouted_dy.is_some() {
-                        0.0
-                    } else {
-                        w.dx / WHEEL_NOTCH
-                    },
+                    h + w.ticks_x.unwrap_or_else(|| match w.unrouted_dy {
+                        Some(_) => 0.0,
+                        None => w.dx / WHEEL_NOTCH,
+                    }),
                     buttons::WHEEL_LEFT,
                     buttons::WHEEL_RIGHT,
                 ),
@@ -369,7 +369,7 @@ fn guest_per_point(size: Option<(u16, u16)>, element: [f32; 2], scale: f32) -> f
 mod tests {
     use baud_core::tuning::WHEEL_NOTCH;
     use baud_rfb::{FrameSink, InputPolicy, RfbEvent};
-    use rune::{Cx, Env, Key, KeyEvent, Runtime};
+    use rune::{Cx, Env, Key, KeyEvent, Runtime, WheelEvent};
 
     use super::{ConsoleView, guest_per_point, guest_point};
     use crate::ConsoleSession;
@@ -408,7 +408,7 @@ mod tests {
         // A second apart, each notch is a wheel run of its own: Rune keeps a run with whoever
         // took its first notch. `Runtime::wheel` would only scroll scroll views.
         let notch = |rt: &mut Runtime<ConsoleSession>| {
-            rt.wheel_event(rune::WheelEvent::new(0.0, WHEEL_NOTCH).at(32.0, 20.0));
+            rt.wheel_event(WheelEvent::new(0.0, WHEEL_NOTCH).at(32.0, 20.0));
             rt.frame(1.0);
         };
         notch(&mut rt);
@@ -429,6 +429,23 @@ mod tests {
         assert!(!rt.pointer_locked());
         notch(&mut rt);
         assert_eq!(session.owner_input(), 1, "let go");
+    }
+
+    /// The wheel scrolls the guest where it is over the screen, and a tilt wheel's horizontal
+    /// notches count as notches, whatever distance the system scrolls them by.
+    #[test]
+    fn the_wheel_scrolls_where_it_is_by_whole_notches() {
+        // 128 × 80 in 64 × 40 pt: two guest pixels a point.
+        let (_tokio, session, _sink, mut rt) = shown((128, 80), false);
+        rt.wheel_event(WheelEvent::new(0.0, WHEEL_NOTCH).at(48.0, 30.0));
+        rt.frame(0.0);
+        assert_eq!(session.pointer().0, Some((96, 60)));
+        assert_eq!(session.owner_input(), 1);
+        let tilt = WheelEvent::new(3.0 * WHEEL_NOTCH, 0.0).at(16.0, 10.0);
+        rt.wheel_event(tilt.ticks_x(Some(1.0)));
+        rt.frame(0.0);
+        assert_eq!(session.pointer().0, Some((32, 20)));
+        assert_eq!(session.owner_input(), 2, "one notch");
     }
 
     #[test]
