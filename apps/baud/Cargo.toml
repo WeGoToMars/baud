@@ -32,8 +32,8 @@ tokio-tungstenite.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 url.workspace = true
-# Screenshots: encoded as PNG off the UI thread. Agents' screenshots are scaled with `image`,
-# which Rune already builds, and sent as base64.
+# Screenshots: encoded as PNG off the UI thread, and agents' sent as base64. The fake console
+# draws into an `image` buffer, which Rune already builds.
 png.workspace = true
 image = { version = "0.25", default-features = false }
 base64.workspace = true

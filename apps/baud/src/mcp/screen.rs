@@ -3,7 +3,6 @@
 
 use baud_console::Capture;
 use baud_core::tuning::SCREENSHOT_BOX;
-use image::imageops::{self, FilterType};
 
 /// A guest's resolution and the size of the screenshot that shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,17 +73,91 @@ pub fn parse(screen: &str) -> Option<(u16, u16)> {
 /// `shot` scaled to `image` and encoded as a PNG. It takes a while for a large screen: run it
 /// off the async threads.
 pub fn png(shot: Capture, image: (u32, u32)) -> Result<Vec<u8>, String> {
-    let shot = if (shot.width, shot.height) == image {
-        shot
-    } else {
-        let full = image::RgbaImage::from_raw(shot.width, shot.height, shot.rgba)
-            .ok_or("the frame's size doesn't match its pixels")?;
-        let small = imageops::resize(&full, image.0, image.1, FilterType::Triangle);
-        Capture {
-            width: image.0,
-            height: image.1,
-            rgba: small.into_raw(),
-        }
-    };
+    let shot = scaled(shot, image)?;
     crate::console::png(&shot).map_err(|e| format!("couldn't encode the screenshot ({e})"))
+}
+
+/// `shot` scaled down to `(width, height)`: each screenshot pixel averages the guest pixels it
+/// covers.
+fn scaled(shot: Capture, (width, height): (u32, u32)) -> Result<Capture, String> {
+    if (shot.width, shot.height) == (width, height) {
+        return Ok(shot);
+    }
+    let rgba = rune::downsample_rgba(shot.width, shot.height, &shot.rgba, width, height)
+        .map_err(|e| format!("couldn't scale the screenshot ({e})"))?;
+    Ok(Capture {
+        width,
+        height,
+        rgba,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DARK: u8 = 20;
+
+    /// A dark `guest` screen with a light 3 × 3 block centered on each of `at`.
+    fn frame((w, h): (u16, u16), at: &[(u16, u16)]) -> Capture {
+        let mut rgba = [DARK, DARK, DARK, 255].repeat(usize::from(w) * usize::from(h));
+        for &(x, y) in at {
+            for (px, py) in (x - 1..=x + 1).flat_map(|px| (y - 1..=y + 1).map(move |py| (px, py))) {
+                let i = (usize::from(py) * usize::from(w) + usize::from(px)) * 4;
+                rgba[i..i + 3].fill(240);
+            }
+        }
+        Capture {
+            width: u32::from(w),
+            height: u32::from(h),
+            rgba,
+        }
+    }
+
+    fn red(shot: &Capture, (x, y): (u32, u32)) -> u8 {
+        shot.rgba[((y * shot.width + x) * 4) as usize]
+    }
+
+    /// Wide and tall guests shrink to the screenshot's size, and a light spot in the guest is
+    /// brightest at the screenshot pixel `to_image` gives, which maps back to within a
+    /// screenshot pixel of the spot.
+    #[test]
+    fn a_scaled_screenshot_shows_each_guest_pixel_where_the_mapping_says() {
+        for guest in [(5120, 1440), (3440, 1440), (2560, 1080), (1080, 1920)] {
+            let screen = Screen::of(guest);
+            let (gw, gh) = guest;
+            let spots = [
+                (10, 10),
+                (gw / 3, gh / 2),
+                (gw / 2 + 7, gh / 4 + 3),
+                (gw - 11, gh - 11),
+            ];
+            let shot = scaled(frame(guest, &spots), screen.image).unwrap();
+            assert_eq!((shot.width, shot.height), screen.image, "{guest:?}");
+            assert_eq!(shot.rgba.len(), (shot.width * shot.height * 4) as usize);
+            let per = f64::from(gw) / f64::from(screen.image.0);
+            for spot in spots {
+                let (x, y) = screen.to_image(spot);
+                let around = (x.saturating_sub(1)..=(x + 1).min(shot.width - 1)).flat_map(|x| {
+                    (y.saturating_sub(1)..=(y + 1).min(shot.height - 1)).map(move |y| (x, y))
+                });
+                let brightest = around.map(|p| red(&shot, p)).max().unwrap();
+                assert_eq!(red(&shot, (x, y)), brightest, "{guest:?} {spot:?}");
+                assert!(brightest > DARK + 40, "{guest:?} {spot:?}: {brightest}");
+                let back = screen.to_guest((i64::from(x), i64::from(y))).unwrap();
+                let off =
+                    f64::from(back.0.abs_diff(spot.0)).max(f64::from(back.1.abs_diff(spot.1)));
+                assert!(off <= per, "{guest:?} {spot:?} came back as {back:?}");
+            }
+        }
+    }
+
+    /// A screen that fits is sent as it is.
+    #[test]
+    fn a_screen_that_fits_isnt_scaled() {
+        let shot = frame((1024, 768), &[(500, 400)]);
+        let rgba = shot.rgba.clone();
+        let same = scaled(shot, Screen::of((1024, 768)).image).unwrap();
+        assert_eq!((same.width, same.height, same.rgba), (1024, 768, rgba));
+    }
 }
