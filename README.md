@@ -34,14 +34,27 @@ cargo build --release -p baud   # build release binary
 cargo test --workspace          # run tests
 ```
 
-On Nix / NixOS (Linux):
+### Nix and NixOS
+
+The flake builds baud from source for x86_64 and aarch64 Linux. Pin a release by its tag:
 
 ```sh
-nix run github:WeGoToMars/baud  # run baud directly
-nix develop                     # dev shell with Rust and Linux dependencies
+nix run github:WeGoToMars/baud/v0.3.0          # run a release
+nix profile add github:WeGoToMars/baud/v0.3.0  # install it
 ```
 
-Or add `github:WeGoToMars/baud` as a flake input and install `inputs.baud.packages.${pkgs.stdenv.hostPlatform.system}.default` (or use `inputs.baud.overlays.default`).
+In a NixOS flake:
+
+```nix
+inputs.baud.url = "github:WeGoToMars/baud/v0.3.0";
+
+# in a module
+environment.systemPackages = [ inputs.baud.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+```
+
+The package builds with the flake's own nixpkgs. To build it with yours instead, add `inputs.baud.overlays.default` to `nixpkgs.overlays` and install `pkgs.baud`; your nixpkgs then needs the Rust version above.
+
+From a checkout, `nix build` leaves baud in `result/bin/baud`, and `nix develop` opens a shell for the cargo commands above, with Rust and, on Linux, the libraries baud loads.
 
 ## Configuration
 
