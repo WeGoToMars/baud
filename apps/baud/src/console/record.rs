@@ -325,6 +325,7 @@ pub fn custom_dialog(f: &CustomSize, k: &Kit, layer: &mut Vec<El>) {
     let field = |state, label: &str, key: &str, edit: fn(&mut State) -> &mut NumberFieldState| {
         NumberField::new(state)
             .label(label)
+            .select_all_on_focus(true)
             .integer()
             .range(f64::from(lo)..=f64::from(hi))
             .allow_empty(false)

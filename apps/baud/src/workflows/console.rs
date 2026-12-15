@@ -115,7 +115,17 @@ fn types_text_into_the_guest_and_stops_a_long_delivery() {
     );
     let long = "a".repeat(1_200);
     replace_text(&mut rt, "type-text-input", &long);
-    replace_text(&mut rt, delay, "0");
+    // Keyboard focus selects the delay, so the 0 typed replaces the 5.
+    rt.update(|_, tx| tx.focus("type-text-delay", false));
+    rt.frame(0.0);
+    rt.ime(Ime::Commit("0".into()));
+    rt.frame(0.0);
+    assert!(
+        rt.elements().iter().any(|el| {
+            !el.exiting && el.path.ends_with(delay) && el.text.as_deref() == Some("0")
+        }),
+        "typing replaced the delay"
+    );
     rt.click("type-text-ok");
     rt.wait_for("Stop typing and the first key at the guest", |ui| {
         ui.find("console-type-stop").is_some() && keys(&guest).len() > short.len()

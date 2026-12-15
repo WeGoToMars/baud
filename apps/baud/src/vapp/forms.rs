@@ -384,6 +384,7 @@ fn leases(
     let length = |state: &NumberFieldState, which: &str, key: &str, edit: Lens, max, over| {
         let input = NumberField::new(state)
             .label(which)
+            .select_all_on_focus(true)
             .decimals(2)
             .min(0.01)
             .allow_empty(true)

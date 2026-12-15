@@ -5,7 +5,7 @@ use futures::executor::block_on;
 use rune::{Ime, Key, KeyEvent, Mods};
 
 use super::{select_vm, shows};
-use crate::testing::{Rt, demo, states};
+use crate::testing::{Rt, demo, modal, states};
 
 const TALL: (f32, f32) = (1240.0, 1800.0);
 
@@ -98,6 +98,88 @@ fn edits_a_machines_boot_delay_and_cpus() {
         ui.find("hw-submit").is_none()
     });
     assert_eq!(block_on(Hardware::get(&*provider, &vm)).unwrap().cpus, 5);
+}
+
+/// Keyboard focus selects a number field's value, so typing replaces it, and Undo puts it back;
+/// a click places the caret. A new disk removed while its field has focus can't change
+/// another row.
+#[test]
+fn types_over_hardware_numbers_and_drops_a_new_disk() {
+    let (mut rt, provider) = demo(TALL);
+    let vm = select_vm(&mut rt, &*provider, "pve-test");
+    rt.wait_for("the hardware summary", |ui| {
+        ui.find("edit-hardware").is_some()
+    });
+    rt.click("edit-hardware");
+    rt.wait_for("the CPU control", |ui| ui.find("hw-cpus").is_some());
+    fn form(rt: &Rt) -> &crate::hardware::HardwareForm {
+        modal!(rt.state, Hardware).expect("the hardware editor")
+    }
+    let cmd = |c| KeyEvent {
+        key: Key::Command(c),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    };
+    let focus = |rt: &mut Rt, key: &'static str| {
+        rt.update(move |_, tx| tx.focus(key, false));
+        rt.frame(0.0);
+    };
+    let disks = |rt: &Rt| -> Vec<_> { form(rt).disks.iter().map(|d| d.value()).collect() };
+    assert_eq!(form(&rt).cpus.value(), Some(4.0));
+    let before = disks(&rt);
+
+    focus(&mut rt, "hw-cpus");
+    assert_eq!(form(&rt).cpus.edit().selected(), "4");
+    rt.key(KeyEvent::from(Key::Text("6".into())));
+    rt.frame(0.0);
+    assert_eq!(form(&rt).cpus.value(), Some(6.0), "typing replaced the 4");
+    rt.key(cmd('z'));
+    rt.frame(0.0);
+    assert_eq!(form(&rt).cpus.value(), Some(4.0), "Undo put the 4 back");
+
+    rt.click("hw-memory");
+    rt.frame(0.0);
+    assert!(form(&rt).memory_gb.is_focused());
+    assert_eq!(
+        form(&rt).memory_gb.edit().selected(),
+        "",
+        "a click places the caret"
+    );
+
+    rt.click("hw-add-disk");
+    rt.wait_for("the new disk's field", |ui| {
+        ui.find("hw-new-disk").is_some()
+    });
+    focus(&mut rt, "hw-new-disk");
+    rt.key(KeyEvent::from(Key::Text("5".into())));
+    rt.frame(0.0);
+    let new = |rt: &Rt| form(rt).new_disk.as_ref().and_then(|d| d.value());
+    assert_eq!(new(&rt), Some(5.0));
+
+    // Typing just as the new disk goes changes no field, whether the key reaches its old field
+    // or Rune has moved focus on by then.
+    let others = |rt: &Rt| (form(rt).cpus.value(), form(rt).memory_gb.value());
+    let was = others(&rt);
+    rt.update(|s, _| modal!(mut s, Hardware).unwrap().new_disk = None);
+    rt.key(KeyEvent::from(Key::Text("7".into())));
+    rt.frame(0.0);
+    assert!(form(&rt).new_disk.is_none());
+    assert!(rt.find("hw-new-disk").is_none());
+    assert_eq!(disks(&rt), before, "the disks are as they were");
+    assert_eq!(others(&rt), was, "and so are the other fields");
+
+    // Added again, the disk starts from the default size, not what was typed.
+    rt.click("hw-add-disk");
+    rt.wait_for("the new disk's field", |ui| {
+        ui.find("hw-new-disk").is_some()
+    });
+    assert_eq!(new(&rt), Some(baud_core::tuning::NEW_DISK_GIB));
+
+    rt.click("hw-cancel");
+    assert!(rt.find("hw-submit").is_none());
+    assert_eq!(block_on(Hardware::get(&*provider, &vm)).unwrap().cpus, 4);
 }
 
 /// Guest OS and nested virtualization edits require the VM to be powered off.

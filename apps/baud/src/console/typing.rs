@@ -127,6 +127,7 @@ pub fn type_text_dialog(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) {
     let every = t.delay();
     let delay = NumberField::new(&t.delay)
         .label("Delay between keys")
+        .select_all_on_focus(true)
         .integer()
         .range(0.0..=f64::from(TYPE_DELAY_MOST_MS))
         .step(5.0)
