@@ -139,6 +139,7 @@ impl State {
         power::on_snapshot(self);
         boot::on_snapshot(self);
         media::on_snapshot(self);
+        about::on_snapshot(self);
     }
 
     pub fn set_filter(&mut self, filter: Filter) {
