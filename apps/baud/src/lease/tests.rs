@@ -4,10 +4,13 @@ use std::time::{Duration, Instant, SystemTime};
 use baud_core::{ObjectKind, ObjectRef};
 use baud_engine::AppState;
 
+use rune::ClockChangeKind;
+
 use crate::poll_at;
 use crate::testing::{Rt, next_wake, rt};
 
 const DAY: Duration = Duration::from_secs(86_400);
+const HOUR: Duration = Duration::from_secs(3600);
 /// Tall enough that the inspector shows the lease rows without scrolling.
 const TALL: (f32, f32) = (1240.0, 1000.0);
 
@@ -139,4 +142,94 @@ fn a_vapps_lease_gets_one_notice_and_a_run_out_one_says_so() {
     rt.settle_all();
     rt.frame(1.0 / 60.0);
     assert!(says(&rt, "Lease ran out"));
+}
+
+/// Moves `vm`'s lease end to `at`, as a renewal does.
+fn renew(rt: &mut Rt, vm: &ObjectRef, at: SystemTime) {
+    let mut app = (*rt.state.app).clone();
+    app.revision += 1;
+    lease_ends(&mut app, vm, at);
+    rt.state.set_app(Arc::new(app));
+    rt.frame(1.0 / 60.0);
+}
+
+/// The system set the clock to `at`, as NTP or the owner would, or the computer woke then.
+fn clock_set(rt: &mut Rt, at: SystemTime) {
+    rt.set_wall_time(at);
+    rt.notify_clock_change(ClockChangeKind::SystemClockAdjusted);
+    rt.frame(1.0 / 60.0);
+}
+
+/// Checks that the next wake is `secs` away, or up to 5 s less.
+#[track_caller]
+fn wakes_in(rt: &mut Rt, secs: f64) {
+    let next = next_wake(rt);
+    assert!(
+        next.is_some_and(|w| (secs - 5.0..=secs).contains(&w)),
+        "a wake in {secs} s: {next:?}"
+    );
+}
+
+/// Lease notices on the wall clock, with the window hidden: one wake for the next notice,
+/// moved later by a clock set back and brought on at once by one set forward or a wake from
+/// sleep. A notice that comes during a dialog waits for the dialog to close and the window to
+/// show. Each lease end gets one notice, however the clock moves, and once up it doesn't keep
+/// waking the window. A renewal takes the notice down and moves the wake to the new end.
+#[test]
+fn lease_notices_follow_the_wall_clock() {
+    let base = SystemTime::now();
+    let end = base + DAY + HOUR;
+    let mut rt = shown("ubuntu-26", base, |app, vm| lease_ends(app, vm, end));
+    let vm = rt.state.selected().unwrap().vm.r#ref.clone();
+    // Hidden: no minute tick either, so the only wake is the lease's.
+    rt.set_live_visible(false);
+    clock_set(&mut rt, base);
+    assert!(notices(&rt).is_empty());
+    wakes_in(&mut rt, HOUR.as_secs_f64());
+
+    // Set back an hour: the wake moves an hour later, and the old time passes quietly.
+    clock_set(&mut rt, base - HOUR);
+    wakes_in(&mut rt, 2.0 * HOUR.as_secs_f64());
+    rt.frame(HOUR.as_secs_f64());
+    assert!(notices(&rt).is_empty(), "still over a day left");
+
+    // A dialog is up when the clock jumps two hours on: the notice comes at once, held.
+    rt.state.ui.modal = crate::Modal::LinkHandler("VMware Remote Console".into());
+    clock_set(&mut rt, base + 2 * HOUR);
+    assert_eq!(notices(&rt), std::slice::from_ref(&vm), "under a day now");
+    let next = next_wake(&mut rt);
+    assert!(next.is_none_or(|w| w >= 1.0), "no wake loop: {next:?}");
+    rt.set_live_visible(true);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert!(!says(&rt, "Lease ends soon"), "it waits for the dialog");
+    rt.state.ui.modal = crate::Modal::None;
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert!(says(&rt, "Lease ends soon"));
+
+    // Renewed for a week while its notice is up: the notice goes, and the wake waits for the
+    // new end's last day, which gets a notice of its own.
+    rt.set_live_visible(false);
+    let renewed = base + 7 * DAY;
+    renew(&mut rt, &vm, renewed);
+    assert!(notices(&rt).is_empty(), "renewed");
+    let left = (renewed - DAY).duration_since(base + 2 * HOUR).unwrap();
+    wakes_in(&mut rt, left.as_secs_f64());
+    let last_day = renewed - DAY + Duration::from_secs(1);
+    clock_set(&mut rt, last_day);
+    assert_eq!(
+        notices(&rt),
+        std::slice::from_ref(&vm),
+        "the new end's notice"
+    );
+
+    // The clock set back a day and forward again: still one notice, and none once dismissed.
+    clock_set(&mut rt, last_day - DAY);
+    clock_set(&mut rt, last_day);
+    assert_eq!(notices(&rt).len(), 1, "one notice per lease end");
+    rt.state.ui.leases.shown.clear();
+    clock_set(&mut rt, last_day - DAY);
+    clock_set(&mut rt, last_day);
+    assert!(notices(&rt).is_empty(), "dismissed stays dismissed");
 }

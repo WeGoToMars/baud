@@ -95,8 +95,8 @@ pub struct Ui {
     pub activity_collapsed: bool,
     /// The Activity task whose details show.
     pub activity_open: Option<baud_core::TaskRef>,
-    /// The time "5 min ago" and lease ends count from. Each engine update moves it on, and so
-    /// does `poll` once a minute while one shows.
+    /// The time "5 min ago" and lease ends count from. Each engine update and clock change sets
+    /// it, and so does `poll` once a minute while one shows.
     pub now: SystemTime,
 }
 
