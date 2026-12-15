@@ -534,6 +534,7 @@ fn quit_cleanup(s: &mut State, done: QuitCleanup, _: &mut Tx) {
 /// blocks, so it runs off the UI thread unless the session is ending.
 fn sign_out(s: &mut State) -> impl FnOnce() + Send + use<> {
     mcp::stop(s);
+    attention::on_quit(s);
     let recordings = console::record::stop_all(s);
     let engine = s.engine.take();
     move || {
