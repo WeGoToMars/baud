@@ -14,6 +14,7 @@ use baud_core::{
     search_isos, size_label,
 };
 use baud_engine::{AppState, Op, Seen, VmRow, no_media};
+use rune::machine::Attempt;
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
 use rune_kit::headless::{Listbox, ListboxItem};
 use rune_kit::{
@@ -51,7 +52,7 @@ pub struct IsoPicker {
     pub stores: Option<Load<Vec<ImageStore>>>,
     /// "Upload ISO…"'s form, while it shows in place of the list.
     pub upload: Option<UploadForm>,
-    /// The option of a new ISO, to scroll into view once the list shows.
+    /// The option to scroll into view once the list shows: what the drive holds, or a new ISO.
     pub reveal: Option<String>,
 }
 
@@ -222,11 +223,23 @@ pub fn open(s: &mut State, vm: ObjectRef, name: String, drive: String, current: 
     let conn = vm.conn;
     let read =
         |p: Arc<dyn Provider>| async move { p.media().ok_or_else(no_media)?.isos(&vm).await };
-    dialog::ask(s, conn, attempt, read, |s, attempt, result| {
-        if let Modal::Media(p) = &mut s.ui.modal {
-            p.isos.take(attempt, result);
-        }
-    });
+    dialog::ask(s, conn, attempt, read, listed);
+}
+
+/// Puts the ISO list just read into the picker. What the drive holds starts highlighted and
+/// scrolled into view.
+pub(crate) fn listed(s: &mut State, attempt: Attempt, result: Result<Vec<IsoImage>, String>) {
+    let Modal::Media(p) = &mut s.ui.modal else {
+        return;
+    };
+    if !p.isos.take(attempt, result) {
+        return;
+    }
+    let shown = |iso: &ObjectRef| p.matches().iter().any(|i| &i.r#ref == iso);
+    if let Some(current) = p.current.clone().filter(shown) {
+        p.reveal = Some(option_key(current.id.as_str()));
+        p.chosen = Some(current);
+    }
 }
 
 /// Inserts the highlighted image (`dialog::submit`).

@@ -1,12 +1,14 @@
 use std::path::Path;
 
 use baud_core::{
-    Media, Provider,
+    IsoImage, Media, ObjectKind, ObjectRef, Provider,
     mock::{Call, MockProvider},
 };
+use rune::a11y::Action;
 use rune::{Ime, Key, KeyEvent};
 
-use crate::testing::{Rt, SIZE, demo, iso_file, node, shown_text, states};
+use crate::dialog::Load;
+use crate::testing::{Rt, SIZE, demo, iso_file, modal, node, shown_text, states};
 
 fn open_picker(rt: &mut Rt, provider: &MockProvider) -> baud_core::ObjectRef {
     let pve = futures::executor::block_on(provider.list_vms(false))
@@ -52,6 +54,65 @@ fn select_option(rt: &mut Rt, label: &str, key_prefix: &str) {
         .unwrap()
         .path;
     rt.click(&path);
+}
+
+/// Change… opens the picker on the ISO in the drive, highlighted and, in a long list, scrolled
+/// into view. Escape closes the picker and gives focus back to Change….
+#[test]
+fn opens_the_iso_picker_on_the_iso_in_the_drive() {
+    let (mut rt, provider) = demo(SIZE);
+    let vm = super::select_vm(&mut rt, &*provider, "pfsense-edge");
+    rt.wait_for("Change…", |ui| ui.find("media-change").is_some());
+    assert!(rt.accessibility_action("media-change", Action::Focus, None));
+    assert!(rt.accessibility_action("media-change", Action::Click, None));
+    let installer = ObjectRef::new(
+        vm.conn,
+        ObjectKind::Media,
+        "media-pfSense-CE-2.7.2-RELEASE-amd64.iso",
+    );
+    let option = format!("iso-list-item-{}", installer.id);
+    rt.wait_for("the installer in the list", |ui| ui.find(&option).is_some());
+    let picker = modal!(rt.state, Media).expect("the ISO picker");
+    assert_eq!(picker.chosen.as_ref(), Some(&installer));
+    assert!(states(&rt, "iso-submit").iter().any(|s| s == "disabled"));
+
+    // Forty images ahead of it push it below the fold; the list scrolls to it.
+    rt.update(|s, _| {
+        let attempt = s.ui.seq.next();
+        let p = modal!(mut s, Media).unwrap();
+        let mut all = p.isos.ready().unwrap().clone();
+        let early = (0..40).map(|n| IsoImage {
+            r#ref: ObjectRef::new(vm.conn, ObjectKind::Media, format!("media-aa-{n:02}.iso")),
+            name: format!("aa-{n:02}.iso"),
+            catalog: Some("Lab".into()),
+            size_bytes: None,
+        });
+        all.splice(0..0, early);
+        p.isos = Load::Loading(attempt);
+        p.chosen = None;
+        crate::media::listed(s, attempt, Ok(all));
+    });
+    let shown = |ui: &rune::Runtime<crate::State>| {
+        let (Some((_, y)), Some(([_, top, _, h], _))) =
+            (ui.find(&option), ui.presented("iso-list"))
+        else {
+            return false;
+        };
+        y > top && y < top + h
+    };
+    rt.wait_for("the installer scrolled into view", |ui| {
+        shown(ui)
+            && ui
+                .scroll_offset_f64("iso-list")
+                .is_some_and(|(_, y)| y > 0.0)
+    });
+    let picker = modal!(rt.state, Media).expect("the ISO picker");
+    assert_eq!(picker.chosen.as_ref(), Some(&installer));
+
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.wait_for("focus back on Change…", |ui| {
+        ui.find("iso-search").is_none() && ui.presented_focus_key() == Some("media-change")
+    });
 }
 
 #[test]
