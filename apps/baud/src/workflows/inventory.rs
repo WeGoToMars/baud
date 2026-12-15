@@ -179,6 +179,55 @@ fn owned_by(rt: &rune::Runtime<crate::State>, who: &str) -> bool {
     dialog.contains(&format!("Owned by {who}"))
 }
 
+/// Below 1050 points the sidebar gives way first and the inspector stays; widening brings the
+/// sidebar back as it was. At the smallest window, Size shows in full beside the inspector, and
+/// Lease, which isn't frozen, starts after Size instead of over it.
+#[test]
+fn a_narrow_window_hides_the_sidebar_first_and_keeps_size_in_view() {
+    let (mut rt, provider) = demo(crate::testing::SIZE);
+    let vm = select_vm(&mut rt, &*provider, "pfsense-edge");
+    let panes = |ui: &rune::Runtime<crate::State>| {
+        (
+            ui.state.ui.sidebar.is_open(),
+            ui.state.ui.inspector.is_open(),
+        )
+    };
+    assert_eq!(panes(&rt), (true, true));
+    rt.set_viewport((1049.0, 740.0), 1.0);
+    rt.wait_for("the sidebar to give way", |ui| panes(ui) == (false, true));
+    rt.set_viewport((1050.0, 740.0), 1.0);
+    rt.wait_for("the sidebar back", |ui| panes(ui) == (true, true));
+    rt.click("sidebar-toggle");
+    rt.wait_for("the sidebar closed", |ui| panes(ui) == (false, true));
+    rt.set_viewport((1049.0, 740.0), 1.0);
+    rt.frame(0.0);
+    rt.set_viewport((1240.0, 740.0), 1.0);
+    rt.frame(0.0);
+    rt.frame(0.0);
+    assert_eq!(
+        panes(&rt),
+        (false, true),
+        "the sidebar stays as it was left"
+    );
+
+    rt.set_viewport((900.0, 520.0), 1.0);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_eq!(panes(&rt), (false, true));
+    let ([x, _, width, _], _) = rt.presented("table").expect("the table");
+    let size = format!("{}/size", crate::row_key(&vm));
+    let ([sx, _, sw, _], _) = rt.presented(&size).expect("the machine's size");
+    assert!(sx >= x && sx + sw <= x + width + 0.5, "Size shows in full");
+    let lease = rt
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.path.ends_with("/header/lease"));
+    assert!(
+        lease.is_none_or(|el| el.rect[0] >= sx + sw - 0.5),
+        "Lease starts after Size, not over it"
+    );
+}
+
 #[test]
 fn powers_off_before_deleting_and_protects_a_vm_that_reuses_the_id() {
     let (mut rt, provider) = demo(TALL);
