@@ -136,6 +136,29 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Builds the flake's package from source on both Linux architectures. It fails when the Rune
+  # source hash in nix/package.nix no longer matches the pin in Cargo.lock.
+  nix:
+    name: Nix flake (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            os: ubuntu-26.04
+          - system: aarch64-linux
+            os: ubuntu-26.04-arm
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+
+      - name: Check flake
+        run: nix flake check --print-build-logs
+
   # Alpine musl builds: linked dynamically (`-crt-static`) because Vulkan, X11, and Wayland
   # load via dlopen at runtime. Uses `docker run` because GitHub Actions cannot run inside an
   # Alpine job container on ARM64.
@@ -188,7 +211,7 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: [check, build, build-musl]
+    needs: [check, build, nix, build-musl]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-26.04
     permissions:
