@@ -1,6 +1,6 @@
 //! The sidebar's connections in edit mode: the pencil beside Add turns each row into a grip and
-//! a name field. Dragging a row (or Alt+↑/↓ on it) moves it at once; the names change when
-//! editing ends, with Done or Return.
+//! a name field. Dragging the grip (or Alt+↑/↓ on it) moves the row at once; the names change
+//! when editing ends, with Done or Return.
 
 use std::collections::HashMap;
 
@@ -180,21 +180,24 @@ pub fn list(s: &State, e: &Editing, k: &Kit) -> El {
             .build(k)
             .key(format!("conn/{}/name", id.0))
             .grow(1.0);
+        // Only the grip drags, so a press in the name field selects text instead.
         let grip = icon(&GRIP, 14.0)
             .key(format!("conn/{}/grip", id.0))
+            .label(format!("Move {}", c.name))
             .color(k.c.text_faint)
-            .cursor(Cursor::Grab)
-            .a11y_hidden();
-        let content = row()
-            .key(format!("conn/{}/edit", id.0))
-            .w_full()
-            .h(36.0)
-            .px(4.0)
-            .gap(4.0)
-            .center_y()
-            .child(grip)
-            .child(field);
-        Some(SortableItem::new(id.0.to_string(), c.name.clone(), content))
+            .cursor(Cursor::Grab);
+        let item = SortableItem::with_handle(id.0.to_string(), c.name.clone(), move |handle| {
+            row()
+                .key(format!("conn/{}/edit", id.0))
+                .w_full()
+                .h(36.0)
+                .px(4.0)
+                .gap(4.0)
+                .center_y()
+                .child(handle.bind(grip))
+                .child(field)
+        });
+        Some(item)
     });
     SortableList::new("conn-order")
         .label("Connections")

@@ -3,6 +3,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use baud_net::testing::{CERT_SHA256, Resp, tls_server};
+use rune::a11y::Action;
 use rune::credentials::Credentials;
 use rune::{Ime, Key, KeyEvent, Mods, QuitCleanupStatus, QuitReason, QuitResponse, Runtime};
 use serde_json::json;
@@ -198,8 +199,9 @@ fn enter(rt: &mut Rt, key: &str, value: &str) {
     rt.frame(0.0);
 }
 
-/// The pencil turns the connections into name fields that drag: a drag moves a connection at
-/// once, and Return ends editing with the new name.
+/// The pencil turns the connections into name fields with grips: dragging a grip, or Alt+↑ on
+/// it, moves a connection at once, a drag in a name field only selects text, and Return ends
+/// editing with the new name.
 #[test]
 fn renames_and_reorders_connections() {
     use baud_core::ConnectionId;
@@ -217,20 +219,46 @@ fn renames_and_reorders_connections() {
 
     rt.click("conn/edit");
     rt.frame(0.0);
+    let grip = |id: ConnectionId| format!("conn/{}/grip", id.0);
+    let (_, below) = rt.find(&grip(b)).expect("b's grip");
+    let drag = |rt: &mut Rt, (x, y): (f32, f32)| {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        for step in 1..=10 {
+            let at = y + (below + 20.0 - y) * step as f32 / 10.0;
+            rt.pointer_move(x, at);
+            rt.frame(1.0 / 60.0);
+        }
+        rt.pointer_up(x, below + 20.0);
+        rt.frame(0.0);
+    };
+
+    // Selecting the first name by dragging down past the second row leaves the order alone.
+    let name = rt.find(&format!("conn/{}/name", a.0)).expect("a's name");
+    drag(&mut rt, name);
+    let (_, a_at) = rt.find(&grip(a)).expect("a's grip");
+    assert!(a_at < below, "a selection doesn't move the row");
+    assert_eq!(order(&rt.state), [a, b]);
+
     // Drag the first connection by its grip to below the second.
-    let (x, y) = rt.find(&format!("conn/{}/grip", a.0)).expect("a's grip");
-    let (_, below) = rt.find(&format!("conn/{}/grip", b.0)).expect("b's grip");
-    rt.pointer_move(x, y);
-    rt.pointer_down(x, y);
-    for step in 1..=10 {
-        let at = y + (below + 20.0 - y) * step as f32 / 10.0;
-        rt.pointer_move(x, at);
-        rt.frame(1.0 / 60.0);
-    }
-    rt.pointer_up(x, below + 20.0);
+    let handle = rt.find(&grip(a)).expect("a's grip");
+    drag(&mut rt, handle);
     rt.pump_until("the new order", |s| order(s) == [b, a]);
 
-    // Rename the first connection and end with Return.
+    // Alt+↑ on a focused grip moves its row up.
+    assert!(rt.accessibility_action(&grip(a), Action::Focus, None));
+    rt.frame(0.0);
+    assert_eq!(rt.presented_focus_key(), Some(grip(a).as_str()));
+    rt.key(KeyEvent {
+        key: Key::Up,
+        mods: Mods {
+            alt: true,
+            ..Mods::default()
+        },
+    });
+    rt.pump_until("a back on top", |s| order(s) == [a, b]);
+
+    // Rename the second connection and end with Return.
     let field = format!("conn/{}/name", b.0);
     rt.click(&field);
     let all = Mods {
@@ -251,5 +279,5 @@ fn renames_and_reorders_connections() {
     assert!(rt.state.ui.conn_edit.is_none(), "editing ended");
     rt.frame(0.0);
     assert!(rt.find(&field).is_none(), "the rows are back");
-    assert_eq!(order(&rt.state), [b, a]);
+    assert_eq!(order(&rt.state), [a, b]);
 }
