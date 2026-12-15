@@ -311,9 +311,12 @@ fn pip_spec(
         .nonactivating_panel(true)
         .shadow(true)
         .corner_radius(10.0);
-    // No taskbar button of its own on Windows, as a Mac panel has no Dock tile; Alt+Tab still
-    // lists it. Rune has no such option on Linux.
-    let options = options.macos(|_| mac).windows(|w| w.skip_taskbar(true));
+    // No taskbar button of its own on Windows and X11, as a Mac panel has no Dock tile; Alt+Tab
+    // still lists it. Wayland has no way to ask. Windows gives it the shadow macOS does.
+    let options = options
+        .macos(|_| mac)
+        .windows(|w| w.skip_taskbar(true).undecorated_shadow(true))
+        .linux(|l| l.skip_taskbar(true));
     let spec = SharedWindowSpec::new(format!("console-pip-{i}"), name, size, pip_view)
         .options(options)
         .on_focus(pip_focus)
