@@ -779,7 +779,7 @@ fn console_close_closes_only_what_an_agent_opened() {
     // Brought into the main window, an agent's console is the owner's.
     lab.new_guest((1024, 768));
     acted(&lab.act("1024x768", json!([{"action": "cursor_position"}])));
-    lab.s.rt.update(|s, _| console_window::to_main(s, 0));
+    lab.s.rt.update(|s, tx| console_window::to_main(s, tx, 0));
     let why = refused(&lab.call("console_close", close));
     assert!(why.starts_with(owners), "{why}");
     assert!(lab.s.rt.state.ui.console.is_some());

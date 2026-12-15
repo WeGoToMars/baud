@@ -7,6 +7,8 @@
 //! `Console`, never its connection.
 
 mod hosts;
+#[cfg(test)]
+pub(crate) mod tests;
 
 use baud_console::{ConsoleStatus, MonitorView};
 use baud_core::ObjectRef;
@@ -25,14 +27,22 @@ const BAR: f32 = 40.0;
 /// The status bar's height (`console::screen::status_bar`).
 const STATS_BAR: f32 = 28.0;
 
-use hosts::unhost;
-pub use hosts::{ConsoleWindows, Mode, console, console_mut, consoles, find, free_slot, shown};
+pub use hosts::{
+    ConsoleWindows, Mode, console, console_mut, consoles, find, free_slot, select, shown,
+};
+use hosts::{Origin, adopt, unhost};
 
 /// Brings a console's window to the front.
 pub fn focus(w: &ConsoleWindows, i: usize) {
     if let Some(w) = w.host_of(i).and_then(|h| h.window.as_ref()) {
         w.focus();
     }
+}
+
+/// Shows slot `i`'s console: its tab, in its window brought to the front.
+pub fn show(s: &mut State, i: usize) {
+    select(s, i);
+    focus(&s.ui.console_windows, i);
 }
 
 /// Opens `vm`'s console in a pop-out window in a free slot, for an agent: an agent never opens
@@ -61,7 +71,7 @@ pub fn place(s: &mut State, tx: &mut Tx, console: Console) -> Result<usize, Stri
         return Err(names.join(", "));
     };
     s.ui.console_windows.slots[i] = Some(console);
-    new_window(s, tx, Mode::PopOut, i);
+    new_window(s, tx, Mode::PopOut, i, None);
     Ok(i)
 }
 
@@ -77,36 +87,86 @@ pub fn pip(s: &mut State, tx: &mut Tx, from: Place) {
 }
 
 fn move_to(s: &mut State, tx: &mut Tx, from: Place, mode: Mode) {
-    let i = match from {
+    let (i, from) = match from {
         Place::Main => {
             let Some(i) = free_slot(s) else { return };
-            let Some(console) = s.ui.console.take() else {
-                return;
-            };
-            console::leaving(s, Place::Main);
+            let Some(console) = take_main(s) else { return };
             s.ui.console_windows.slots[i] = Some(console);
-            i
+            (i, Origin::Main)
         }
         Place::Slot(i) => {
             let w = &s.ui.console_windows;
             if w.host_of(i).is_none_or(|h| h.mode == mode) {
                 return;
             }
-            unhost(s, i);
-            i
+            let Some(from) = unhost(s, i) else { return };
+            (i, from)
         }
     };
-    new_window(s, tx, mode, i);
+    new_window(s, tx, mode, i, Some(from));
+}
+
+/// Moves slot `i` out of its pop-out, which keeps its other tabs, into a new pop-out of its own.
+pub fn detach(s: &mut State, tx: &mut Tx, i: usize) {
+    let w = &s.ui.console_windows;
+    if w.host_of(i)
+        .is_none_or(|h| h.mode != Mode::PopOut || h.tabs.len() < 2)
+    {
+        return;
+    }
+    let from = unhost(s, i);
+    new_window(s, tx, Mode::PopOut, i, from);
+}
+
+/// Moves the main pane's console into a tab of pop-out `to`, beside what it shows, or of the
+/// last pop-out to open for `None`: with none, into a new one. It needs a free slot.
+pub fn to_tab(s: &mut State, tx: &mut Tx, to: Option<&str>) {
+    let w = &s.ui.console_windows;
+    let key = match to {
+        Some(key) => key.to_owned(),
+        None => match w.popouts().last() {
+            Some((key, _)) => key.to_owned(),
+            None => return pop_out(s, tx, Place::Main),
+        },
+    };
+    let Some(i) = free_slot(s).filter(|_| w.host(&key).is_some()) else {
+        return;
+    };
+    let Some(console) = take_main(s) else { return };
+    s.ui.console_windows.slots[i] = Some(console);
+    adopt(s, &key, i, None);
+    focus(&s.ui.console_windows, i);
+}
+
+/// The main pane's console, leaving it: its menu and dialog close, and it lets go of what it
+/// holds in its guest.
+fn take_main(s: &mut State) -> Option<Console> {
+    let c = s.ui.console.take()?;
+    console::leaving(s, Place::Main);
+    console::let_go(&c);
+    Some(c)
 }
 
 /// Moves a window's console back into the main pane, selects its machine and raises the main
-/// window. A console already in the main pane (another machine's) is closed.
-pub fn to_main(s: &mut State, i: usize) {
-    unhost(s, i);
+/// window. A console already in the main pane (another machine's) is closed, unless it records:
+/// then it takes this one's place in the window. A link's console has no machine row, and
+/// stays where it is.
+pub fn to_main(s: &mut State, tx: &mut Tx, i: usize) {
+    if console(s, i).is_none_or(|c| c.rowless) {
+        return;
+    }
+    let from = unhost(s, i);
     let Some(c) = s.ui.console_windows.slots[i].take() else {
         return;
     };
-    console::close(s);
+    match take_main(s) {
+        Some(recording) if recording.recording.is_some() => {
+            s.ui.console_windows.slots[i] = Some(recording);
+            rehost(s, tx, i, from, "");
+        }
+        Some(other) => other.end(),
+        None => {}
+    }
     s.select_vm(&c.vm);
     s.ui.console = Some(c);
     if let Some(app) = &s.ui.console_windows.app {
@@ -122,9 +182,63 @@ pub fn close(s: &mut State, i: usize) {
     }
 }
 
-/// A new window of `mode` for slot `i`'s console.
-fn new_window(s: &mut State, tx: &mut Tx, mode: Mode, i: usize) {
-    let h = s.ui.console_windows.add(mode, i);
+/// Puts the consoles of windows that couldn't open back where they came from, so none is lost
+/// or shown twice. Called from `on_open_failed`, and from the main window's `poll` for a window
+/// Rune refused before making it; Rune leaves the reason on the window's handle.
+pub fn reap(s: &mut State, tx: &mut Tx) {
+    let hosts = s.ui.console_windows.hosts().iter();
+    let failed: Vec<(String, String)> = hosts
+        .filter_map(|h| Some((h.key.clone(), h.window.as_ref()?.failure()?)))
+        .collect();
+    for (key, why) in failed {
+        tracing::warn!("a console window didn't open ({why})");
+        let Some(host) = s.ui.console_windows.remove(&key) else {
+            continue;
+        };
+        for i in host.tabs {
+            rehost(s, tx, i, host.from.clone(), &why);
+        }
+    }
+}
+
+/// Puts slot `i`'s console, which is in no window, back where it was (`from`): its old tab, with
+/// that window showing what it showed then, or the main pane if that's free. Otherwise it gets a
+/// new window of the mode it had (a pop-out if it was in the main pane) and nowhere to go back
+/// to, so if that window fails too, the console ends with a notice saying `why`.
+fn rehost(s: &mut State, tx: &mut Tx, i: usize, from: Option<Origin>, why: &str) {
+    let rowless = console(s, i).is_some_and(|c| c.rowless);
+    match from {
+        Some(Origin::Window {
+            key, at, active, ..
+        }) if adopt(s, &key, i, Some(at)) => {
+            let w = &s.ui.console_windows;
+            if w.host(&key).is_some_and(|h| h.tabs.contains(&active)) {
+                select(s, active);
+            }
+        }
+        Some(Origin::Main) if s.ui.console.is_none() && !rowless => {
+            s.ui.console = s.ui.console_windows.slots[i].take();
+        }
+        Some(Origin::Window { mode, .. }) => new_window(s, tx, mode, i, None),
+        Some(Origin::Main) => new_window(s, tx, Mode::PopOut, i, None),
+        None => {
+            let Some(c) = s.ui.console_windows.slots[i].take() else {
+                return;
+            };
+            let text = format!("Couldn't open a window for {}'s console\n{why}", c.name);
+            s.dispatch(baud_engine::Command::Notify(
+                baud_engine::NoticeKind::Error,
+                text,
+            ));
+            c.end();
+        }
+    }
+}
+
+/// Opens a new window of `mode` for slot `i`'s console. `from` is where the console goes back
+/// to if the window can't open.
+fn new_window(s: &mut State, tx: &mut Tx, mode: Mode, i: usize, from: Option<Origin>) {
+    let h = s.ui.console_windows.add(mode, i, from);
     open_window(s, tx, h);
 }
 
@@ -208,6 +322,7 @@ pub fn popout_spec(key: String, name: String, size: (f32, f32)) -> SharedWindowS
         })
         .on_focus(popout_focus)
         .poll(popout_poll)
+        .on_open_failed(|s, _, tx| reap(s, tx))
         .on_close(on_close)
 }
 
@@ -242,6 +357,7 @@ fn pip_spec(
             crate::attention::on_poll(s, tx);
             false
         })
+        .on_open_failed(|s, _, tx| reap(s, tx))
         .on_close(on_close)
         // Where a PiP window last went, for the next one, however this one closes.
         .on_placement(|s: &mut State, p, _| {
@@ -380,7 +496,7 @@ fn pip_view(s: &State, cx: &mut Cx<State>) -> El {
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
             .label("Control in main window")
-            .on_press(move |s: &mut State| to_main(s, i))
+            .on_press(move |s: &mut State, tx: &mut Tx| to_main(s, tx, i))
             .build(&k)
             .key("pip-to-main")
     });

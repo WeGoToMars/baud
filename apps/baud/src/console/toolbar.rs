@@ -117,7 +117,9 @@ pub fn toolbar(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) -> Tools {
                 IconButton::new(&TO_MAIN)
                     .variant(IconButtonVariant::GhostMuted)
                     .label("Return to main window")
-                    .on_press(move |s: &mut State| console_window::to_main(s, i))
+                    .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                        console_window::to_main(s, tx, i)
+                    })
                     .build(k)
                     .key("console-to-main")
             }));

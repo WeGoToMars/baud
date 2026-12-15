@@ -243,6 +243,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
 /// [`poll`] at `now`, with the wall clock at `wall`.
 fn poll_at(s: &mut State, now: Instant, wall: SystemTime, tx: &mut Tx) -> bool {
     attention::on_poll(s, tx);
+    console_window::reap(s, tx);
     if !view::dialog_open(s) {
         s.ui.notices_seen = s.app.notices.last().map_or(0, |n| n.id);
     }

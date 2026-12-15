@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use baud_console::{ConsoleSession, ConsoleStats, ConsoleStatus, InputPolicy};
+use baud_console::{ConsoleSession, ConsoleStats, ConsoleStatus, InputEvent, InputPolicy};
 use baud_core::tuning::{CONSOLE_READOUT_EVERY, WINDOW_SLOTS};
 use baud_core::{ConnectionId, Error, ObjectRef, Provider};
 use baud_engine::Seen;
@@ -240,11 +240,11 @@ pub fn all(s: &State) -> impl Iterator<Item = (Place, &Console)> {
     main.chain(console_window::consoles(s).map(|(i, c)| (Place::Slot(i), c)))
 }
 
-/// Shows the console for `vm`: brings its window to the front if it's in one, else opens it in
-/// the main pane (closing another machine's console there).
+/// Shows the console for `vm`: selects its tab and brings its window to the front if it's in
+/// one, else opens it in the main pane (closing another machine's console there).
 pub fn open(s: &mut State, vm: ObjectRef, name: String) {
     match find(s, &vm) {
-        Some(Place::Slot(i)) => console_window::focus(&s.ui.console_windows, i),
+        Some(Place::Slot(i)) => console_window::show(s, i),
         Some(Place::Main)
             if s.ui
                 .console
@@ -333,6 +333,18 @@ pub fn leaving(s: &mut State, place: Place) {
     }
     if matches!(&s.ui.modal, Modal::TypeText(t) if t.place == place) {
         s.ui.modal = Modal::None;
+    }
+}
+
+/// Lets go of every key and button the console holds in its guest: it's no longer shown where
+/// they were pressed, so their releases would never reach it.
+pub fn let_go(c: &Console) {
+    let Some(session) = c.session() else { return };
+    session.input(InputEvent::ReleaseKeys);
+    // Wheel notches go up and down at once, so only buttons can be held.
+    if let (at, 1..) = session.pointer() {
+        let (x, y) = at.unwrap_or_default();
+        session.input(InputEvent::Pointer { x, y, buttons: 0 });
     }
 }
 

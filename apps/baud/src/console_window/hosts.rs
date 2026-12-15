@@ -31,6 +31,21 @@ pub struct Host {
     pub active: usize,
     /// The tab strip's drags.
     pub drag: TabDragState,
+    /// Where the console it opened for came from, to go back to if it can't open.
+    pub(super) from: Option<Origin>,
+}
+
+/// Where a console moving into a new window was.
+#[derive(Clone, Debug)]
+pub(super) enum Origin {
+    Main,
+    /// Tab `at` of window `key`, which showed slot `active` then.
+    Window {
+        key: String,
+        mode: Mode,
+        at: usize,
+        active: usize,
+    },
 }
 
 /// The console windows and the shared bits they need.
@@ -49,6 +64,12 @@ pub struct ConsoleWindows {
 }
 
 impl ConsoleWindows {
+    /// How many windows have been added, which numbers the next one's key.
+    #[cfg(test)]
+    pub(super) fn opened(&self) -> u64 {
+        self.opened
+    }
+
     pub fn hosts(&self) -> &[Host] {
         &self.hosts
     }
@@ -63,9 +84,9 @@ impl ConsoleWindows {
         self.hosts.iter().find(|h| h.tabs.contains(&i))
     }
 
-    /// Adds a window of `mode` for slot `i`, and returns its index; [`super::open_window`]
-    /// opens it.
-    pub(super) fn add(&mut self, mode: Mode, i: usize) -> usize {
+    /// Adds a window of `mode` for slot `i`, whose console goes back `from` where it was if the
+    /// window can't open, and returns its index; [`super::open_window`] opens it.
+    pub(super) fn add(&mut self, mode: Mode, i: usize, from: Option<Origin>) -> usize {
         let name = match mode {
             Mode::PopOut => "popout",
             Mode::Pip => "pip",
@@ -79,18 +100,41 @@ impl ConsoleWindows {
             tabs: vec![i],
             active: i,
             drag: TabDragState::new(),
+            from,
         });
         self.hosts.len() - 1
+    }
+
+    pub(super) fn host_mut(&mut self, key: &str) -> Option<&mut Host> {
+        self.hosts.iter_mut().find(|h| h.key == key)
     }
 
     pub(super) fn host_at(&mut self, h: usize) -> &mut Host {
         &mut self.hosts[h]
     }
 
-    /// Takes window `key` out of the model without closing it: it closed.
+    /// Takes window `key` out of the model without closing it: it closed, or failed to open.
     pub(super) fn remove(&mut self, key: &str) -> Option<Host> {
         let h = self.hosts.iter().position(|h| h.key == key)?;
         Some(self.hosts.remove(h))
+    }
+
+    /// The pop-out windows, as their title bars name them: by the console each shows.
+    pub fn popouts(&self) -> impl Iterator<Item = (&str, &str)> {
+        let popouts = self.hosts.iter().filter(|h| h.mode == Mode::PopOut);
+        popouts.filter_map(|h| Some((h.key.as_str(), self.slots[h.active].as_ref()?.name.as_str())))
+    }
+
+    /// The slot in window `key` whose console's connection is `id` (a tab's id), if it's
+    /// still there.
+    pub fn tab(&self, key: &str, id: &str) -> Option<usize> {
+        let host = self.host(key)?;
+        let is = |&i: &usize| {
+            self.slots[i]
+                .as_ref()
+                .is_some_and(|c| c.id.to_string() == id)
+        };
+        host.tabs.iter().copied().find(is)
     }
 }
 
@@ -126,16 +170,20 @@ pub fn shown<'s>(s: &'s State, key: Option<&str>) -> Option<(&'s Host, usize, &'
     Some((host, host.active, console(s, host.active)?))
 }
 
-/// Takes slot `i` out of its window. A window that showed it shows its neighbor instead, and
-/// one it was the last of closes.
-pub(super) fn unhost(s: &mut State, i: usize) {
-    console::leaving(s, Place::Slot(i));
+/// Takes slot `i` out of its window and returns where it was. A window that showed it shows its
+/// neighbor instead, and one it was the last of closes.
+pub(super) fn unhost(s: &mut State, i: usize) -> Option<Origin> {
+    hide(s, i);
     let w = &mut s.ui.console_windows;
-    let Some(h) = w.hosts.iter().position(|h| h.tabs.contains(&i)) else {
-        return;
-    };
+    let h = w.hosts.iter().position(|h| h.tabs.contains(&i))?;
     let host = &mut w.hosts[h];
     let at = host.tabs.iter().position(|&t| t == i).expect("hosted");
+    let from = Origin::Window {
+        key: host.key.clone(),
+        mode: host.mode,
+        at,
+        active: host.active,
+    };
     host.tabs.remove(at);
     if host.tabs.is_empty() {
         // Out of the model first, so its close handler finds nothing to do.
@@ -145,5 +193,83 @@ pub(super) fn unhost(s: &mut State, i: usize) {
         }
     } else if host.active == i {
         host.active = host.tabs[at.min(host.tabs.len() - 1)];
+    }
+    Some(from)
+}
+
+/// Adds slot `i`, hosted nowhere, to pop-out `key` at tab `at` (or last) and shows it there.
+/// False if there's no such window.
+pub(super) fn adopt(s: &mut State, key: &str, i: usize, at: Option<usize>) -> bool {
+    let Some(host) = s.ui.console_windows.host_mut(key) else {
+        return false;
+    };
+    let at = at.map_or(host.tabs.len(), |at| at.min(host.tabs.len()));
+    host.tabs.insert(at, i);
+    select(s, i);
+    true
+}
+
+/// Shows slot `i` in its window. The console it replaces there stops being shown: it lets go
+/// of what it holds in its guest, and its menu and Type text dialog close.
+pub fn select(s: &mut State, i: usize) {
+    let w = &mut s.ui.console_windows;
+    let Some(host) = w.hosts.iter_mut().find(|h| h.tabs.contains(&i)) else {
+        return;
+    };
+    let was = std::mem::replace(&mut host.active, i);
+    if was != i {
+        hide(s, was);
+    }
+}
+
+/// Shows the tab after (`by` 1) or before (-1) the one window `key` shows, wrapping around.
+pub fn step(s: &mut State, key: &str, by: isize) {
+    let Some(host) = s.ui.console_windows.host(key) else {
+        return;
+    };
+    let n = host.tabs.len() as isize;
+    let at = host
+        .tabs
+        .iter()
+        .position(|&t| t == host.active)
+        .unwrap_or(0) as isize;
+    let next = host.tabs[(at + by).rem_euclid(n) as usize];
+    select(s, next);
+}
+
+/// Moves the tab of window `key` whose console's connection is `id` from position `from` to `to`.
+/// A drop for a tab that has gone since changes nothing.
+pub fn reorder(s: &mut State, key: &str, id: &str, from: usize, to: usize) {
+    let w = &mut s.ui.console_windows;
+    let Some(i) = w.tab(key, id) else { return };
+    let Some(host) = w.host_mut(key) else { return };
+    if host.tabs.get(from) != Some(&i) || to >= host.tabs.len() {
+        return;
+    }
+    host.tabs.remove(from);
+    host.tabs.insert(to, i);
+}
+
+/// Moves slot `i` into pop-out `to` as its last tab, and shows it there: no new ticket, and a
+/// recording carries on.
+pub fn move_to_window(s: &mut State, i: usize, to: &str) {
+    let w = &s.ui.console_windows;
+    let ok = w
+        .host(to)
+        .is_some_and(|h| h.mode == Mode::PopOut && !h.tabs.contains(&i));
+    if !ok || w.host_of(i).is_none() {
+        return;
+    }
+    unhost(s, i);
+    adopt(s, to, i, None);
+    super::focus(&s.ui.console_windows, i);
+}
+
+/// Slot `i`'s console stops being shown in its window: it lets go of every key and button it
+/// holds in its guest, and its menu and Type text dialog close.
+fn hide(s: &mut State, i: usize) {
+    console::leaving(s, Place::Slot(i));
+    if let Some(c) = console(s, i) {
+        console::let_go(c);
     }
 }
