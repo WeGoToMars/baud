@@ -73,9 +73,6 @@ rustPlatform.buildRustPackage {
   # Workspace tests expect Vulkan lavapipe and an in-memory credential store, covered by CI.
   doCheck = false;
 
-  # fontique loads fontconfig via dlopen; keeping it dynamic avoids hard-linking the build path.
-  RUST_FONTCONFIG_DLOPEN = "1";
-
   nativeBuildInputs = [ makeWrapper ];
 
   postInstall = ''

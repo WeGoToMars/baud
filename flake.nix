@@ -53,8 +53,6 @@
               ]
               ++ lib.optionals isLinux [ xdg-utils ];
 
-            RUST_FONTCONFIG_DLOPEN = "1";
-
             LD_LIBRARY_PATH = lib.optionalString isLinux (
               lib.makeLibraryPath self.packages.${system}.baud.buildInputs
             );

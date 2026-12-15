@@ -19,7 +19,6 @@ jobs:
     name: Test, lint & audit
     runs-on: ubuntu-26.04
     env:
-      RUST_FONTCONFIG_DLOPEN: "1"
       RUNE_CREDENTIALS: memory
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,7 +83,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       TARGET: ${{ matrix.target }}
-      RUST_FONTCONFIG_DLOPEN: "1"
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -195,7 +193,7 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src \
             -v "$PWD/.cargo-home/registry:/usr/local/cargo/registry" \
             -v "$PWD/.cargo-home/git:/usr/local/cargo/git" \
-            -e RUST_FONTCONFIG_DLOPEN=1 -e RUSTFLAGS="-C target-feature=-crt-static" \
+            -e RUSTFLAGS="-C target-feature=-crt-static" \
             rust:alpine3.24 cargo build --release --locked -p baud --target "$TARGET"
 
       - name: Package archive
