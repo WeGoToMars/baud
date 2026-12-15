@@ -660,22 +660,29 @@ impl Leases for MockProvider {
 #[async_trait::async_trait]
 impl Consoles for MockProvider {
     async fn open(&self, vm: &ObjectRef) -> Result<ConsoleEndpoint> {
-        let summary = self.find(vm)?;
-        if summary.power != PowerState::On {
-            return Err(Error::InvalidState {
-                message: "The VM must be powered on".into(),
-                ctx: Self::ctx("console"),
-            });
-        }
-        if let Some(endpoint) = lock(&self.console_endpoints).remove(vm) {
-            return Ok(endpoint);
-        }
-        Ok(ConsoleEndpoint::Vnc {
-            url: format!("wss://demo.invalid/console/{}", vm.id).into(),
-            password: None,
-            headers: Vec::new(),
-            tls: crate::console::Trust::WebPki,
-        })
+        self.reply(
+            Call::ConsoleTicket,
+            Some(vm),
+            || -> Result<ConsoleEndpoint> {
+                let summary = self.find(vm)?;
+                if summary.power != PowerState::On {
+                    return Err(Error::InvalidState {
+                        message: "The VM must be powered on".into(),
+                        ctx: Self::ctx("console"),
+                    });
+                }
+                if let Some(endpoint) = lock(&self.console_endpoints).remove(vm) {
+                    return Ok(endpoint);
+                }
+                Ok(ConsoleEndpoint::Vnc {
+                    url: format!("wss://demo.invalid/console/{}", vm.id).into(),
+                    password: None,
+                    headers: Vec::new(),
+                    tls: crate::console::Trust::WebPki,
+                })
+            },
+        )
+        .await
     }
 }
 

@@ -66,6 +66,8 @@ pub enum Call {
     GroupUsers,
     /// A control on a whole group, once it has changed the group.
     GroupApply,
+    /// A console's ticket, worked out when asked for.
+    ConsoleTicket,
 }
 
 struct Hold {
