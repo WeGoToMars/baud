@@ -1,6 +1,6 @@
 //! Headless scenes (`--list-scenes`, `--scene NAME`): the window in a known state, filled
 //! synchronously from the demo provider so `--snap` shows it without waiting on the engine.
-//! Only debug builds and `--features tooling` have them.
+//! Only tests and `--features tooling` builds have them.
 
 mod agents;
 

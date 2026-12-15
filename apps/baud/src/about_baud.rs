@@ -103,7 +103,7 @@ fn spec() -> SharedWindowSpec<State> {
 
 /// The `about` scene (`--window about-baud`): a newer release is out, and VMware Remote
 /// Console opens vmrc:// links.
-#[cfg(any(test, debug_assertions, feature = "tooling"))]
+#[cfg(any(test, feature = "tooling"))]
 pub fn scene(s: &mut State) {
     s.ui.about.logo = logo();
     s.ui.about.update = Update::Available("0.2.0".into(), String::new());

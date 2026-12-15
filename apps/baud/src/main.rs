@@ -1,8 +1,8 @@
 //! baud: one native window for all your virtual machines.
 //!
 //! The window only draws [`AppState`] snapshots and sends [`Command`]s; everything else lives
-//! in `baud-engine`. `cargo run -p baud` opens the window; `-- --snap out.png --scene demo`
-//! renders it headless.
+//! in `baud-engine`. `cargo run -p baud` opens the window; with `--features tooling`,
+//! `-- --snap out.png --scene demo` renders it headless.
 
 // Release builds on Windows are GUI apps: no console window opens beside baud.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -19,7 +19,7 @@ mod connections;
 mod console;
 mod console_window;
 mod dialog;
-#[cfg(any(test, debug_assertions, feature = "tooling"))]
+#[cfg(any(test, feature = "tooling"))]
 mod fake_console;
 mod favorites;
 mod ffmpeg;
@@ -38,7 +38,7 @@ mod new_vm;
 mod power;
 mod progress;
 mod rows;
-#[cfg(any(test, debug_assertions, feature = "tooling"))]
+#[cfg(any(test, feature = "tooling"))]
 mod scenes;
 mod sign_in;
 mod snapshots;
@@ -408,7 +408,7 @@ fn app(
         min_size: Some((900.0, 520.0)),
         on_key: Some(view::on_key),
         poll: Some(poll),
-        #[cfg(any(test, debug_assertions, feature = "tooling"))]
+        #[cfg(any(test, feature = "tooling"))]
         scenes: scenes::ALL,
         ..AppSpec::new(
             "baud",

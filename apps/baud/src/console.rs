@@ -142,7 +142,7 @@ impl Console {
     }
 
     /// A console already connected, for headless scenes and tests.
-    #[cfg(any(test, debug_assertions, feature = "tooling"))]
+    #[cfg(any(test, feature = "tooling"))]
     pub fn preview(vm: ObjectRef, name: String, session: ConsoleSession) -> Console {
         let mut c = Console {
             link: Link::Open(session),

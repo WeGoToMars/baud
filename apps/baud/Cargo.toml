@@ -8,8 +8,9 @@ version.workspace = true
 publish.workspace = true
 
 [features]
-# Scenes (`--scene`, `--list-scenes`), `-- demo` and the fake console in a release build, with
-# Rune's agent tooling (`--snap`, `--tree`, ...). Debug builds always have them.
+# Scenes (`--scene`, `--list-scenes`), the fake console behind them and Rune's agent tooling
+# (`--snap`, `--tree`, ...), plus `-- demo` in a release build. Without this feature Rune reads
+# none of its flags, and only a debug build takes `-- demo`.
 tooling = ["rune/tooling"]
 
 [dependencies]
@@ -68,6 +69,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 windows-registry = "0.6"
 
 [dev-dependencies]
+# The scene tests capture with `--tree`.
+rune = { workspace = true, features = ["tooling"] }
 baud-image.workspace = true
 baud-net = { workspace = true, features = ["testing"] }
 # A `vmrc://` link's console is `wss://`: the fake console's TLS front (already built for
