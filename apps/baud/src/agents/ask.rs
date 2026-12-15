@@ -9,7 +9,7 @@
 use std::time::Instant;
 
 use baud_engine::{Command, NoticeKind};
-use rune::{El, TextEdit, col, row, text};
+use rune::{El, TextEdit, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Callout, Dialog, Kit, Menu, MenuItem, TextInput};
 
 use crate::State;
@@ -160,7 +160,10 @@ fn answers(s: &State, ask: &Ask, k: &Kit, layer: &mut Vec<El>) -> El {
 /// Allow ▾: Allow rules for the keys that asked, on this VM, this connection or everywhere.
 /// Each item names what it allows.
 fn allow_menu(s: &State, ask: &Ask, k: &Kit, layer: &mut Vec<El>) -> El {
-    let trigger = Button::new("Allow ▾").build(k);
+    let (chevron, size) = (k.glyph.chevron_down, k.text_size(16.0));
+    let trigger = Button::new("Allow")
+        .trailing_with(move |c| icon(chevron, size).color(c))
+        .build(k);
     let keys: Vec<_> = (ask.keys.iter())
         .map(|&key| format!("\"{}\"", key_label(key)))
         .collect();

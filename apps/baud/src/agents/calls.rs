@@ -7,10 +7,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rune::{Align, Cursor, El, Pixels, ScrollSpec, SurfaceFit, col, el, row, text};
+use rune::{Align, Cursor, El, Pixels, ScrollSpec, SurfaceFit, col, el, icon, row, text};
 use rune_kit::shell::{RowStatus, SidebarRow};
 use rune_kit::{
-    Button, ButtonVariant, Collapsible, ImageZoom, Kit, Link, Menu, MenuItem, Preview, TextInput,
+    Button, ButtonVariant, Collapsible, ControlSize, DescriptionList, ImageZoom, Kit, Link, Menu,
+    MenuItem, Preview, TextInput,
 };
 
 use crate::State;
@@ -180,12 +181,12 @@ fn details(s: &State, c: &Call, k: &Kit, layer: &mut Vec<El>) -> El {
         ),
         ("Took", c.took.map_or("still running".into(), |_| took(c))),
     ];
-    let fact = |(name, value): (&str, String)| {
-        row()
-            .gap(8.0)
-            .child(text(name).font(k.ty.small).color(k.c.text_muted).w(80.0))
-            .child(text(value).font(k.ty.small).wrap().selectable(true))
-    };
+    let facts = DescriptionList::new()
+        .control_size(ControlSize::Mini)
+        .label_width(80.0)
+        .column_gap(8.0)
+        .row_gap(12.0)
+        .items(facts);
     let block = |title: &str, body: &str| {
         col()
             .gap(4.0)
@@ -204,7 +205,7 @@ fn details(s: &State, c: &Call, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(12.0)
         .scroll(ScrollSpec::default())
         .child(text(c.action.clone()).font(k.ty.body_medium))
-        .children(facts.into_iter().map(fact));
+        .child(facts.build(k));
     if c.took.is_none() {
         let stop = Button::new("Stop")
             .variant(ButtonVariant::Danger)
@@ -375,15 +376,17 @@ fn rule_menu(
         _ => vec![call.key],
     };
     let (name, label, verb) = match value {
-        Value::Allow => ("call-allow", "Allow from now on ▾", "Allows"),
-        _ => ("call-block", "Block ▾", "Blocks"),
+        Value::Allow => ("call-allow", "Allow from now on", "Allows"),
+        _ => ("call-block", "Block", "Blocks"),
     };
     let named: Vec<String> = keys
         .iter()
         .map(|&k| format!("\"{}\"", key_label(k)))
         .collect();
     let does = format!("{verb} {} from now on", named.join(" and "));
+    let (chevron, size) = (k.glyph.chevron_down, k.text_size(16.0));
     let trigger = Button::new(label)
+        .trailing_with(move |c| icon(chevron, size).color(c))
         .variant(match value {
             Value::Allow => ButtonVariant::Neutral,
             _ => ButtonVariant::Ghost,
@@ -402,9 +405,7 @@ fn rule_menu(
         Scope::Connection(call.conn),
     ));
     reaches.push(("Everywhere", "Everywhere".into(), Scope::All));
-    let menu = Menu::new(name)
-        .label(label.trim_end_matches(" ▾"))
-        .trigger(trigger);
+    let menu = Menu::new(name).label(label).trigger(trigger);
     let open = &s.mcp.window.call_menu;
     let mut menu = open.bind(menu, value, |s| &mut s.mcp.window.call_menu);
     for (reach, label, scope) in reaches {
