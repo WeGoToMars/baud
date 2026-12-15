@@ -33,6 +33,8 @@ pub struct Host {
     pub drag: TabDragState,
     /// The tab whose menu is open, and where it opened.
     pub menu: Option<(SessionId, PointerPress)>,
+    /// Asking whether to close the window and its consoles (`console_window::close_request`).
+    pub closing: bool,
     /// Where the console it opened for came from, to go back to if it can't open.
     pub(super) from: Option<Origin>,
 }
@@ -105,6 +107,7 @@ impl ConsoleWindows {
             active: i,
             drag: TabDragState::new(),
             menu: None,
+            closing: false,
             from,
         });
         self.hosts.len() - 1

@@ -15,10 +15,13 @@ use baud_console::{ConsoleStatus, MonitorView};
 use baud_core::ObjectRef;
 use baud_engine::Seen;
 use rune::{
-    Align, Chrome, Color, Cx, DisplayTarget, El, MacWindowOptions, OverlayPlacement, ResizeEdge,
-    ScreenEdge, SharedWindowSpec, Tx, WindowOptions, WindowPlacement, col, el, row, text,
+    Align, Chrome, CloseResponse, Color, Cx, DisplayTarget, El, MacWindowOptions, OverlayPlacement,
+    ResizeEdge, ScreenEdge, SharedWindowSpec, Tx, WindowOptions, WindowPlacement, col, el, row,
+    text,
 };
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Spinner};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Spinner,
+};
 
 use crate::State;
 use crate::console::{self, Console, Link, POP_OUT, Place, TO_MAIN};
@@ -31,7 +34,7 @@ const STATS_BAR: f32 = 28.0;
 pub use hosts::{
     ConsoleWindows, Mode, console, console_mut, consoles, find, free_slot, select, shown,
 };
-use hosts::{Origin, adopt, unhost};
+use hosts::{Host, Origin, adopt, unhost};
 pub use tabs::title;
 
 /// Brings a console's window to the front.
@@ -327,6 +330,7 @@ pub fn popout_spec(key: String, name: String, size: (f32, f32)) -> SharedWindowS
         })
         .on_focus(popout_focus)
         .on_key(tabs::on_key)
+        .on_close_request(close_request)
         .poll(popout_poll)
         .on_open_failed(|s, _, tx| reap(s, tx))
         .on_close(on_close)
@@ -377,8 +381,107 @@ fn pip_spec(
     }
 }
 
-/// A console window closed by the user (a pop-out's close button or ⌘W) closes its consoles.
-/// One closed because its last console left is out of the model already, and does nothing.
+/// A pop-out's close button or ⌘W asks first when the window would end more than one live
+/// connection, or a recording; [`close_dialog`] asks.
+fn close_request(s: &mut State, tx: &mut Tx) -> CloseResponse {
+    let w = &s.ui.console_windows;
+    let Some(host) = tx.window_key().and_then(|key| w.host(key)) else {
+        return CloseResponse::Close;
+    };
+    if question(s, host).is_none() {
+        return CloseResponse::Close;
+    }
+    let key = host.key.clone();
+    if let Some(host) = s.ui.console_windows.host_mut(&key) {
+        host.closing = true;
+    }
+    CloseResponse::Defer
+}
+
+/// What closing window `host` would ask, if it asks: its title and what closing ends.
+fn question(s: &State, host: &Host) -> Option<(String, String)> {
+    let shown: Vec<&Console> = host.tabs.iter().filter_map(|&i| console(s, i)).collect();
+    let live = shown.iter().filter(|c| c.live()).count();
+    let recording: Vec<String> = shown
+        .iter()
+        .filter(|c| c.recording.is_some())
+        .map(|c| title(s, c))
+        .collect();
+    if live < 2 && recording.is_empty() {
+        return None;
+    }
+    Some(match (shown.as_slice(), recording.as_slice()) {
+        ([one], _) => (
+            format!("Close {}'s console?", title(s, one)),
+            "Ends its connection and its recording.".into(),
+        ),
+        (all, []) => (
+            format!("Close {} consoles?", all.len()),
+            "Ends their connections.".into(),
+        ),
+        (all, [name]) => (
+            format!("Close {} consoles?", all.len()),
+            format!("Ends their connections and the recording of {name}."),
+        ),
+        (all, _) => (
+            format!("Close {} consoles?", all.len()),
+            "Ends their connections and their recordings.".into(),
+        ),
+    })
+}
+
+/// Asks whether to close pop-out `host` and the consoles in it. Cancel leaves them all
+/// running.
+fn close_dialog(s: &State, host: &Host, k: &Kit, layer: &mut Vec<El>) {
+    // Consoles can drop while it asks, leaving nothing to warn about: it still offers to close.
+    let (title, what) =
+        question(s, host).unwrap_or_else(|| ("Close this window?".into(), String::new()));
+    fn cancel(s: &mut State, tx: &mut Tx) {
+        let key = tx.window_key().map(str::to_owned);
+        if let Some(host) = key.and_then(|key| s.ui.console_windows.host_mut(&key)) {
+            host.closing = false;
+        }
+    }
+    let buttons = row()
+        .key("window-close-buttons")
+        .gap(8.0)
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(cancel)
+                .build(k)
+                .key("window-close-cancel"),
+        )
+        .child(
+            Button::new("Close")
+                .variant(ButtonVariant::Danger)
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    let w = &s.ui.console_windows;
+                    let host = tx.window_key().and_then(|key| w.host(key));
+                    // The last one leaving closes the window.
+                    for i in host.map(|h| h.tabs.clone()).unwrap_or_default() {
+                        close(s, i);
+                    }
+                })
+                .build(k)
+                .key("window-close-ok"),
+        );
+    let mut dialog = Dialog::new("window-close", title);
+    if !what.is_empty() {
+        dialog = dialog.description(what);
+    }
+    dialog
+        .open(true)
+        .fit()
+        .width(400.0)
+        .on_close_tx(cancel)
+        .footer(buttons)
+        .build(k, layer);
+}
+
+/// A console window closed by the user (a pop-out's close button or ⌘W) closes the consoles
+/// still in it. One closed because its last console left is out of the model already, and does
+/// nothing.
 fn on_close(s: &mut State, tx: &mut Tx) {
     let Some(key) = tx.window_key() else { return };
     crate::attention::on_close(s, key);
@@ -490,6 +593,9 @@ fn popout_view(s: &State, cx: &mut Cx<State>) -> El {
             &k,
         )));
     console::type_text_dialog(s, place, &k, &mut layer);
+    if host.closing {
+        close_dialog(s, host, &k, &mut layer);
+    }
     if let Some(note) = console::note_toast(c, place, &k) {
         layer.push(rune_kit::ToastRegion::new().toast(note).build(&k));
     }
