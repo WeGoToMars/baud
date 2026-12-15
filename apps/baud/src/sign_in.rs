@@ -170,8 +170,7 @@ pub fn dialog(s: &State, f: &SignIn, k: &Kit, layer: &mut Vec<El>) {
     let Some(p) = s.profiles.iter().find(|p| p.id == f.conn) else {
         return;
     };
-    let pad = crate::view::dialog_padding(k);
-    let mut form = col().key("sign-in-form").w_full().px(pad).pb(pad).gap(14.0);
+    let mut form = col().key("sign-in-form").w_full().gap(14.0);
     form = form.child(
         text(p.user.clone())
             .key("sign-in-user")
@@ -243,6 +242,8 @@ pub fn dialog(s: &State, f: &SignIn, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(400.0)
         .on_close(close)
+        .body_padded(true)
+        .body_scrollable(true)
         .child(form)
         .footer(buttons)
         .build(k, layer);

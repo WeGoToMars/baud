@@ -94,7 +94,6 @@ pub fn type_text_dialog(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) {
     let Some(c) = at(s, place) else { return };
     let ready = c.connected();
     let bad = untypable(&t.text.text);
-    let pad = crate::view::dialog_padding(k);
     let note = if !bad.is_empty() {
         let list: Vec<String> = bad
             .iter()
@@ -188,8 +187,6 @@ pub fn type_text_dialog(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) {
     let body = col()
         .key("type-text-form")
         .w_full()
-        .px(pad)
-        .pb(pad)
         .gap(10.0)
         .child(area)
         .child(note.font(k.ty.small).wrap().w_full())
@@ -199,6 +196,8 @@ pub fn type_text_dialog(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(460.0)
         .on_close(close_type_text)
+        .body_padded(true)
+        .body_scrollable(true)
         .child(body)
         .footer(buttons)
         .build(k, layer);

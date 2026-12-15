@@ -467,7 +467,6 @@ fn form_mut(s: &mut State) -> &mut TakeForm {
 }
 
 pub fn take_dialog(f: &TakeForm, k: &Kit, layer: &mut Vec<El>) {
-    let pad = crate::view::dialog_padding(k);
     let problem = name_problem(f.identifiers, &f.name.text).filter(|_| !f.name.is_pristine());
     let input = TextInput::new(&f.name)
         .label("Name")
@@ -477,19 +476,13 @@ pub fn take_dialog(f: &TakeForm, k: &Kit, layer: &mut Vec<El>) {
         .on_submit(|s: &mut State, _| take(s))
         .build(k)
         .key("snapshot-name");
-    let mut form = col()
-        .key("snapshot-form")
-        .w_full()
-        .px(pad)
-        .pb(pad)
-        .gap(14.0)
-        .child(
-            Field::new()
-                .label("Name")
-                .control(input)
-                .error_opt(problem)
-                .build(k),
-        );
+    let mut form = col().key("snapshot-form").w_full().gap(14.0).child(
+        Field::new()
+            .label("Name")
+            .control(input)
+            .error_opt(problem)
+            .build(k),
+    );
     if f.offer_memory {
         form = form.child(
             Switch::new(f.memory)
@@ -542,6 +535,8 @@ pub fn take_dialog(f: &TakeForm, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(400.0)
         .on_close(close)
+        .body_padded(true)
+        .body_scrollable(true)
         .child(form)
         .footer(buttons)
         .build(k, layer);
@@ -601,7 +596,7 @@ pub fn confirm_dialog(c: &SnapConfirm, k: &Kit, layer: &mut Vec<El>) {
         d = d.description(what);
     }
     if let Some(owner) = &c.target.owner {
-        d = d.child(owner.callout(k));
+        d = d.body_padded(true).child(owner.callout(k));
     }
     d.footer(buttons).build(k, layer);
 }

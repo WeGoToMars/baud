@@ -145,9 +145,7 @@ impl Owner {
         } else {
             Callout::danger()
         };
-        let callout = tone.description(format!("Owned by {}", self.name)).build(k);
-        let pad = crate::view::dialog_padding(k);
-        col().w_full().px(pad).pb(pad).child(callout)
+        tone.description(format!("Owned by {}", self.name)).build(k)
     }
 }
 

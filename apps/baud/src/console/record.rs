@@ -296,14 +296,15 @@ pub fn custom_dialog(f: &CustomSize, k: &Kit, layer: &mut Vec<El>) {
                 .build(k)
                 .key("video-size-ok"),
         );
-    let pad = crate::view::dialog_padding(k);
-    let body = col().w_full().px(pad).pb(pad).gap(10.0).child(sides);
+    let body = col().w_full().gap(10.0).child(sides);
     Dialog::new("video-size", "Custom video size")
         .description(format!("{lo}–{hi} px a side"))
         .open(true)
         .fit()
         .width(360.0)
         .on_close(crate::dialog::close)
+        .body_padded(true)
+        .body_scrollable(true)
         .child(body)
         .footer(buttons)
         .build(k, layer);

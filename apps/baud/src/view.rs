@@ -436,7 +436,7 @@ fn confirm_dialog(c: &Confirm, app: &AppState, k: &Kit, layer: &mut Vec<El>) {
         _ => None,
     };
     if let Some(owner) = owner {
-        dialog = dialog.child(owner.callout(k));
+        dialog = dialog.body_padded(true).child(owner.callout(k));
     }
     dialog
         .open(true)
@@ -459,8 +459,8 @@ fn tools_text(replaces: Option<&str>) -> String {
     }
 }
 
-/// The padding the kit's `Dialog` gives its header (it leaves the body to us), so a dialog's
-/// content lines up with its title under any theme's metrics.
+/// The padding the kit's `Dialog` gives its header, for a body that lines up with its title
+/// but isn't padded all around as `Dialog::body_padded` pads it.
 pub fn dialog_padding(k: &Kit) -> f32 {
     k.metrics
         .dialog

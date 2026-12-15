@@ -498,7 +498,6 @@ pub fn where_to_compare(kind: PlatformKind) -> &'static str {
 /// fingerprint to compare with what the server's own tools show, and a button that pins it
 /// and connects.
 fn trust_dialog(prompt: &TrustPrompt, k: &Kit, layer: &mut Vec<El>) {
-    let pad = crate::view::dialog_padding(k);
     let shown = baud_net::display_fingerprint(&prompt.fingerprint);
     // 32 pairs in two rows of 16, so it reads like `pvenode` or openssl output and never wraps
     // mid-pair.
@@ -514,8 +513,6 @@ fn trust_dialog(prompt: &TrustPrompt, k: &Kit, layer: &mut Vec<El>) {
         .key("connect-trust")
         .w_full()
         .gap(12.0)
-        .px(pad)
-        .pb(pad)
         .child(para(match prompt.renewing() {
             true => format!(
                 "The certificate of {} has changed since you trusted it. The new one's SHA-256 fingerprint is:",
@@ -561,6 +558,8 @@ fn trust_dialog(prompt: &TrustPrompt, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(460.0)
         .on_close(close)
+        .body_padded(true)
+        .body_scrollable(true)
         .child(body)
         .footer(buttons)
         .build(k, layer);
