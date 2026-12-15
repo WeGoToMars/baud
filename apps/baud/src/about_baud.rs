@@ -114,13 +114,9 @@ pub fn scene(s: &mut State) {
 
 /// The app icon's pixels.
 fn logo() -> Option<Pixels> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(ICON))
-        .read_info()
-        .ok()?;
-    let mut rgba = vec![0; reader.output_buffer_size()?];
-    let frame = reader.next_frame(&mut rgba).ok()?;
-    let rgba8 = (frame.color_type, frame.bit_depth) == (png::ColorType::Rgba, png::BitDepth::Eight);
-    rgba8.then(|| Pixels::from_rgba(frame.width, frame.height, rgba))
+    let icon = rune::image::png_rgba8(ICON).ok()?;
+    let (w, h) = icon.dimensions();
+    Some(Pixels::from_rgba(w, h, icon.into_raw()))
 }
 
 /// What GitHub says of a release.

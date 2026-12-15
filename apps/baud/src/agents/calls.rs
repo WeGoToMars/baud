@@ -256,7 +256,10 @@ impl Picture {
         self.pixels = match &png {
             // An image that doesn't decode shows as an empty frame, once.
             Some(png) => {
-                let (w, h, rgba) = rgba(png).unwrap_or((1, 1, vec![0; 4]));
+                let (w, h, rgba) = match rune::image::png_rgba8(png) {
+                    Ok(shot) => (shot.width(), shot.height(), shot.into_raw()),
+                    Err(_) => (1, 1, vec![0; 4]),
+                };
                 Pixels::from_rgba(w, h, rgba)
             }
             None => Pixels::default(),
@@ -264,17 +267,6 @@ impl Picture {
         self.png = png;
         true
     }
-}
-
-/// A screenshot as `console::png` writes it, 8-bit RGBA, decoded.
-fn rgba(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
-        .read_info()
-        .ok()?;
-    let mut rgba = vec![0; reader.output_buffer_size()?];
-    let frame = reader.next_frame(&mut rgba).ok()?;
-    rgba.truncate(frame.buffer_size());
-    (frame.color_type == png::ColorType::Rgba).then_some((frame.width, frame.height, rgba))
 }
 
 /// The window's poll: holds the screenshots of the call whose details show, and steps the
