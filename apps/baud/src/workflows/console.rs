@@ -347,6 +347,60 @@ fn toolbar_menus_close_on_a_pick_or_escape() {
     });
 }
 
+/// The console's name sits in the middle of the toolbar where the controls leave it room, and
+/// follows the keys where they don't. A long name truncates and never runs under a control.
+#[test]
+fn the_console_title_sits_in_the_middle_only_with_room() {
+    let mut rt = rt(None, (1800.0, 900.0));
+    crate::scenes::fill_console(&mut rt.state);
+    rt.state.ui.inspector.set_open(true);
+    let settle = |rt: &mut Rt| {
+        for _ in 0..3 {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    settle(&mut rt);
+    let rect = |rt: &Rt, key: &str| rt.presented(key).expect(key).0;
+    let title = |rt: &Rt| {
+        let all = rt.elements().into_iter();
+        all.filter(|e| !e.exiting)
+            .find(|e| e.key.as_deref() == Some("console-title"))
+            .expect("the title")
+    };
+    // Clear of the keys on its left and the view's controls on its right.
+    let clear = |rt: &Rt| {
+        let [x, _, w, _] = title(rt).rect;
+        let [kx, _, kw, _] = rect(rt, "console-keys-more");
+        let [cx, ..] = rect(rt, "console-capture-controls");
+        let [bx, _, bw, _] = rect(rt, "toolbar");
+        let [ix, _, iw, _] = rect(rt, "inspector-toggle");
+        assert!(x >= kx + kw && x + w <= cx, "between the controls");
+        assert!(ix + iw <= bx + bw + 0.5, "every control in the band");
+        (x + w / 2.0, bx + bw / 2.0, kx + kw)
+    };
+
+    let (middle, band, _) = clear(&rt);
+    assert!(
+        (middle - band).abs() <= 1.0,
+        "in the middle: {middle} of {band}"
+    );
+    assert!(!title(&rt).text_cut);
+
+    rt.state.ui.console.as_mut().unwrap().name =
+        format!("{}07", "nightly-windows-build-agent-".repeat(5));
+    settle(&mut rt);
+    clear(&rt);
+    assert!(title(&rt).text_cut, "a long name truncates");
+
+    rt.set_viewport((900.0, 520.0), 1.0);
+    settle(&mut rt);
+    let (middle, band, keys) = clear(&rt);
+    assert!(middle < band, "short of the middle");
+    assert!(title(&rt).rect[0] <= keys + 16.0, "after the keys");
+    assert!(title(&rt).text_cut);
+}
+
 fn physical(key: PhysicalKeyCode, mods: Mods, pressed: bool) -> PhysicalInput {
     PhysicalInput::Key {
         key,
