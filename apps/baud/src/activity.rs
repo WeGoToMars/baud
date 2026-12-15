@@ -248,7 +248,7 @@ fn details(app: &AppState, t: &TaskInfo, k: &Kit) -> El {
         let show = Button::new(what)
             .variant(ButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
-            .on_press_tx(move |s: &mut State, tx| show(s, &obj, tx));
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| show(s, &obj, tx));
         actions = actions.child(show.build(k).key("task-show-vm"));
     }
     if t.cancellable && !t.state.is_terminal() {

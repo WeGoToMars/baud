@@ -124,7 +124,7 @@ fn answers(s: &State, ask: &Ask, k: &Kit, layer: &mut Vec<El>) -> El {
             .on_press(|s: &mut State| s.mcp.window.deny = None);
         let deny = Button::new("Deny")
             .variant(ButtonVariant::Danger)
-            .on_press_tx(deny_with_reason);
+            .on_press(deny_with_reason);
         return buttons
             .child(input)
             .child(cancel.build(k).key("ask-cancel"))

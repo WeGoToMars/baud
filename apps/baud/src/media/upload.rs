@@ -332,7 +332,7 @@ pub(super) fn lead(p: &IsoPicker, k: &Kit) -> Option<El> {
     let button = Button::new("Upload ISO…")
         .variant(ButtonVariant::Neutral)
         .disabled(p.apply.running())
-        .on_press_tx(open_form)
+        .on_press(open_form)
         .build(k)
         .key("iso-upload");
     let mut lead = row()

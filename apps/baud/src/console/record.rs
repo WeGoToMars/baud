@@ -22,7 +22,6 @@ use rune_kit::{
 };
 
 use super::capture::{Note, choose_folder, file_stem, save_setting, tell};
-use super::menu;
 use super::{Console, Place, at, at_mut, find};
 use crate::config::capture::{VIDEO_SIDE, VideoSize, even};
 use crate::ffmpeg::{self, Ffmpeg, Job, Recorder};
@@ -118,7 +117,7 @@ pub(super) fn button(s: &State, c: &Console, place: Place, k: &Kit) -> El {
                 .label("Start recording")
                 .help(off.unwrap_or("Start recording"))
                 .disabled(off.is_some())
-                .on_press_tx(move |s: &mut State, tx| start(s, tx, place))
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| start(s, tx, place))
         }
     };
     button
@@ -159,8 +158,8 @@ pub(super) fn options(s: &State, menu: Menu, place: Place) -> Menu {
         item("Custom…", "custom")
             .description(custom.map_or_else(String::new, |(w, h)| format!("{w} × {h}")))
             .checked(custom.is_some())
-            .on_select_tx(move |s: &mut State, tx: &mut Tx| {
-                menu::done(s, tx);
+            .on_select(move |s: &mut State| {
+                super::menu::done(s);
                 open_custom(s, place);
             }),
     )
@@ -170,7 +169,7 @@ pub(super) fn options(s: &State, menu: Menu, place: Place) -> Menu {
             .description(ffmpeg.clone())
             .help(ffmpeg)
             .on_select_tx(move |s: &mut State, tx: &mut Tx| {
-                menu::done(s, tx);
+                super::menu::done(s);
                 choose_ffmpeg(s, tx, place);
             }),
     )

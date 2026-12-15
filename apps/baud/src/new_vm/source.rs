@@ -160,7 +160,7 @@ pub(crate) fn file_field(
         .min_w(0.0);
     let choose = Button::new("Choose…")
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(choose)
+        .on_press(choose)
         .build(k)
         .key(format!("{key}-choose"));
     let input = row()

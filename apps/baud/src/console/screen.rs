@@ -126,7 +126,7 @@ pub(super) fn fit_hint(
     let hide = Button::new("Hide")
         .variant(ButtonVariant::GhostMuted)
         .control_size(rune_kit::ControlSize::Small)
-        .on_press_tx(move |s: &mut State, tx| {
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             if let Some(c) = at_mut(s, place) {
                 c.fit_hint_hidden = Some(short.asked);
             }
@@ -191,7 +191,7 @@ pub(super) fn mouse_hint(c: &Console, place: Place, k: &Kit) -> El {
     let hide = Button::new("Hide")
         .variant(ButtonVariant::GhostMuted)
         .control_size(rune_kit::ControlSize::Small)
-        .on_press_tx(move |s: &mut State, tx| {
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             if let Some(c) = at_mut(s, place) {
                 c.mouse_hint_hidden = true;
             }

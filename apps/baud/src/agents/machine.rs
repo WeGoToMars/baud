@@ -42,9 +42,9 @@ pub fn section(r: &VmRow, s: &State, k: &Kit) -> Option<El> {
         let edit = Button::new("Edit in Agents…")
             .variant(ButtonVariant::Neutral)
             .control_size(ControlSize::Small)
-            .on_press_tx({
+            .on_press({
                 let vm = vm.clone();
-                move |s: &mut State, tx| super::open_on(s, tx, vm.clone())
+                move |s: &mut State, tx: &mut rune::Tx| super::open_on(s, tx, vm.clone())
             });
         let calls = s.mcp.calls.last_on(&vm, 3);
         let line = |c: &crate::mcp::calls::Call| {

@@ -73,7 +73,7 @@ pub fn entry(k: &Kit) -> El {
     let link = Link::new("About baud")
         .variant(LinkVariant::Muted)
         .font(k.ty.small)
-        .on_press_tx(open);
+        .on_press(open);
     row().px(8.0).child(link.build(k).key("about-baud"))
 }
 
@@ -93,10 +93,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
 /// The window, for [`open`] and the scenes.
 fn spec() -> SharedWindowSpec<State> {
     SharedWindowSpec::new(KEY, "About baud", (300.0, 350.0), view)
-        .options(WindowOptions {
-            resizable: false,
-            ..WindowOptions::default()
-        })
+        .options(WindowOptions::default().resizable(false))
         .on_close(|s: &mut State, _| {
             let w = &mut s.ui.about;
             w.handle = None;
@@ -221,7 +218,7 @@ fn update(update: &Update, k: &Kit) -> El {
             let page = page.clone();
             let button = Button::new("Open release page")
                 .variant(ButtonVariant::Submit)
-                .on_press_tx(move |_: &mut State, tx| _ = tx.open_url(&page));
+                .on_press(move |_: &mut State, tx: &mut rune::Tx| _ = tx.open_url(&page));
             line(format!("baud {version} is available!"))
                 .gap(8.0)
                 .child(button.build(k).key("about-release"))

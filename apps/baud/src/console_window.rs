@@ -299,14 +299,12 @@ fn pip_spec(
     size: (f32, f32),
     frame: Option<WindowPlacement>,
 ) -> SharedWindowSpec<State> {
-    let options = WindowOptions {
-        borderless: true,
-        transparent: true,
-        always_on_top: true,
-        resizable: true,
-        min_size: Some((192.0, 108.0)),
-        ..Default::default()
-    };
+    let options = WindowOptions::default()
+        .borderless(true)
+        .transparent(true)
+        .always_on_top(true)
+        .resizable(true)
+        .min_size((192.0, 108.0));
     // On macOS a non-activating panel: clicking it doesn't bring baud's other windows forward,
     // and it joins every Space, full-screen apps included.
     let mac = MacWindowOptions::default()
@@ -315,9 +313,9 @@ fn pip_spec(
         .corner_radius(10.0);
     // No taskbar button of its own on Windows, as a Mac panel has no Dock tile; Alt+Tab still
     // lists it. Rune has no such option on Linux.
-    let options = options.macos(mac).windows(|w| w.skip_taskbar(true));
+    let options = options.macos(|_| mac).windows(|w| w.skip_taskbar(true));
     let spec = SharedWindowSpec::new(format!("console-pip-{i}"), name, size, pip_view)
-        .configured_options(options)
+        .options(options)
         .on_focus(pip_focus)
         .poll(|s: &mut State, _, tx: &mut Tx| {
             crate::attention::on_poll(s, tx);
@@ -467,7 +465,7 @@ fn pip_view(s: &State, cx: &mut Cx<State>) -> El {
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label("Pop out")
-        .on_press_tx(move |s: &mut State, tx| pop_out(s, tx, Place::Slot(i)))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| pop_out(s, tx, Place::Slot(i)))
         .build(&k)
         .key("pip-pop-out");
     let shut = IconButton::new(&rune_kit::glyphs::CLOSE)

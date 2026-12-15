@@ -19,7 +19,7 @@ use rune::{
 };
 use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, Toast};
 
-use super::menu::{self, MenuButton};
+use super::menu::MenuButton;
 use super::{Console, Place, ToolMenu, at, at_mut, record};
 use crate::config::capture::{self as settings, Settings, Shot};
 use crate::{Popup, State};
@@ -179,7 +179,7 @@ fn screenshot_button(s: &State, c: &Console, place: Place, k: &Kit) -> El {
             "The console has no picture yet"
         })
         .disabled(!ready)
-        .on_press_tx(move |s: &mut State, tx| take(s, tx, place))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| take(s, tx, place))
         .build(k)
         .key("console-shot")
         .keyboard_focus_only()
@@ -214,7 +214,7 @@ fn options(s: &State, menu: Menu, place: Place) -> Menu {
                 .description(folder.clone())
                 .help(folder)
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| {
-                    menu::done(s, tx);
+                    super::menu::done(s);
                     choose_folder(s, tx, place, |_, _| {});
                 }),
         )

@@ -691,7 +691,7 @@ fn save_at(path: &Path, p: &Profile, password: &SecretString) -> Result<(), Stri
         if let Err(e) = replace(file, path) {
             let restored = match previous {
                 Some(old) => store.write(&service, old.account(), old.secret()),
-                None => store.delete(&service),
+                None => store.delete(&service).map(|_| ()),
             };
             return match restored {
                 Ok(()) => Err(e),

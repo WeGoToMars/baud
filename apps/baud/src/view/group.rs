@@ -83,7 +83,7 @@ fn machine(r: &VmRow, app: &AppState, k: &Kit) -> El {
     let vm = r.vm.r#ref.clone();
     let name = Link::new(r.vm.name.clone())
         .truncate()
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| show(s, &vm, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| show(s, &vm, tx))
         .build(k)
         .key(format!("group-machine/{}", r.vm.name));
     let state = text(r.vm.power.label())
@@ -134,7 +134,7 @@ pub(super) fn vapp(
         Link::new(g.name.clone())
             .truncate()
             .help("Show the vApp and its machines")
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| show(s, &group, tx))
+            .on_press(move |s: &mut State, tx: &mut Tx| show(s, &group, tx))
             .build(k)
     } else {
         text(g.name.clone())

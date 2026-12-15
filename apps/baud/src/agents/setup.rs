@@ -67,7 +67,7 @@ pub fn tab(s: &State, k: &Kit) -> El {
     let have = from_file.is_some() || s.mcp.token().is_some();
     let copy = Button::new("Copy token")
         .disabled(!have)
-        .on_press_tx(|s: &mut State, tx| _ = copy_snippet(s, tx, Snippet::Token));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| _ = copy_snippet(s, tx, Snippet::Token));
     let reset = Button::new("Reset token")
         .variant(ButtonVariant::Danger)
         .disabled(from_file.is_some())
@@ -160,7 +160,7 @@ fn agent(s: &State, have: bool, k: &Kit) -> El {
     })
     .label(label)
     .disabled(!have)
-    .on_press_tx(|s: &mut State, tx| copy_agent(s, tx))
+    .on_press(|s: &mut State, tx: &mut rune::Tx| copy_agent(s, tx))
     .build(k)
     .key(format!("copy/{:?}", w.agent));
     let hint = AGENTS[picked].2;

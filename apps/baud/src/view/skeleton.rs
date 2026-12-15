@@ -17,7 +17,7 @@ const LABEL: f32 = 56.0;
 /// `body` as the placeholder keyed `key`, a progress bar named "Loading" (a dialog names it
 /// with what it reads, by giving its own `.label`).
 pub fn loading(key: impl Into<String>, body: El) -> El {
-    body.key(key)
+    body.key(key.into())
         .role("progressbar")
         .label(rune::labels::label(rune::Label::Loading))
 }

@@ -79,30 +79,27 @@ zune-jpeg = "0.5"
 # Rune is pre-release: pin one `dev` rev everywhere. Every line below must share the same URL
 # and rev (Cargo does not inherit a dependency's [patch.crates-io]). When bumping, copy the
 # patch list from Rune's root Cargo.toml at the new rev.
-# Rune's defaults minus audio, web video and spell checking (`ogg-audio`, `web-video`, `hunspell`),
-# plus `native-file-dialog`: the "Choose…" file picker (rfd on macOS, IFileDialog on Windows, the
-# XDG portal on Linux).
-rune = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4", default-features = false, features = [
+# Keep desktop graphics fallbacks and file dialogs. Devtools are opt-in via baud/tooling.
+rune = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff", default-features = false, features = [
     "accessibility",
+    "cpu-boot",
     "dbus",
     "embedded-fonts",
+    "gles",
     "metal-backend",
+    "wgpu-metal-fallback",
     "native-file-dialog",
     "png",
     "svg",
     "wayland-csd-title",
     "x11",
 ] }
-# rune-kit's Markdown draws VM notes. Code blocks stay plain: no `syntax` feature (rune-highlights, ~1.5 MB).
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4", default-features = false, features = ["markdown"] }
+# VM notes, connection reordering and usage charts. Leave the other studio widgets off.
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff", default-features = false, features = ["markdown", "sortable", "chart"] }
 
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "96326c69f2c2e9440ad6a8782fd38085949396e4" }
+wgpu = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff" }
