@@ -126,6 +126,11 @@ impl ConsoleView {
             });
         }
 
+        // The guest's own pointer shape, where it follows ours.
+        if let Some(cursor) = s.cursor().filter(|_| !relative) {
+            e = e.cursor(cursor);
+        }
+
         let hover = s.clone();
         e = e.on_pointer_move_any(move |p, tx| {
             let point = guest_point(hover.size(), [p.x, p.y], [p.w, p.h], tx.scale(), false);
@@ -366,8 +371,10 @@ fn guest_per_point(size: Option<(u16, u16)>, element: [f32; 2], scale: f32) -> f
 #[cfg(test)]
 mod tests {
     use baud_core::tuning::WHEEL_NOTCH;
-    use baud_rfb::{FrameSink, InputPolicy, RfbEvent};
-    use rune::{Cx, Env, Key, KeyEvent, Runtime, WheelEvent};
+    use std::sync::Arc;
+
+    use baud_rfb::{CursorShape, FrameSink, InputPolicy, RfbEvent};
+    use rune::{Cursor, Cx, Env, Key, KeyEvent, Runtime, WheelEvent};
 
     use super::{ConsoleView, guest_per_point, guest_point};
     use crate::ConsoleSession;
@@ -444,6 +451,31 @@ mod tests {
         rt.frame(0.0);
         assert_eq!(session.pointer().0, Some((32, 20)));
         assert_eq!(session.owner_input(), 2, "one notch");
+    }
+
+    /// Over the screen the host's pointer takes the guest's pointer shape once the guest sends
+    /// one, and goes back to the arrow while the guest hides it.
+    #[test]
+    fn the_pointer_takes_the_guest_pointer_shape() {
+        let (_tokio, session, mut sink, mut rt) = shown((64, 40), false);
+        let shape = CursorShape {
+            width: 1,
+            height: 1,
+            hotspot: (0, 0),
+            rgba: vec![255; 4],
+        };
+        // `invalidate` stands in for the app's rebuild on `ConsoleSession::on_change`.
+        sink.event(RfbEvent::Cursor(Some(Arc::new(shape))));
+        let guest = session.cursor().expect("the guest's shape");
+        rt.invalidate();
+        rt.pointer_move(32.0, 20.0);
+        rt.frame(0.0);
+        assert_eq!(rt.cursor(), guest);
+        sink.event(RfbEvent::Cursor(None));
+        rt.invalidate();
+        rt.pointer_move(33.0, 20.0);
+        rt.frame(0.0);
+        assert_eq!(rt.cursor(), Cursor::Default);
     }
 
     #[test]

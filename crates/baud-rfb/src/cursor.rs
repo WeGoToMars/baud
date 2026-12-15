@@ -1,6 +1,6 @@
 //! The guest's pointer shape as the server sends it (RFB `Cursor`, VMware `WMVd`), kept so a
-//! capture can draw the pointer into its copy of the screen. The live view shows the host's
-//! pointer instead.
+//! capture can draw the pointer into its copy of the screen, and the live view can show it as
+//! the host's pointer.
 
 use std::sync::Arc;
 
