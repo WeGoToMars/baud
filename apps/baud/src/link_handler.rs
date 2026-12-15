@@ -12,8 +12,6 @@
 
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(windows)]
-mod windows;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -156,16 +154,8 @@ pub struct Links {
 
 impl Default for Links {
     fn default() -> Self {
-        // Rune keeps headless runs and tests off the system; baud's registry code doesn't.
-        #[cfg(windows)]
-        let system: Arc<dyn System> = match cfg!(test) || rune::is_headless() {
-            true => Arc::new(Desktop),
-            false => Arc::new(windows::Windows),
-        };
-        #[cfg(not(windows))]
-        let system = Arc::new(Desktop);
         Self {
-            system,
+            system: Arc::new(Desktop),
             settings: Settings::default(),
             holder: None,
             available: true,
