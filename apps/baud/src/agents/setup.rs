@@ -137,12 +137,9 @@ fn agent(s: &State, have: bool, k: &Kit) -> El {
         .read_only(true)
         .spellcheck(false)
         .on_edit(field)
+        // The field shows the mask, so copy the real setup as the button does. Rune copies
+        // nothing more once the hook has written to the clipboard.
         .on_input_copy(|s: &mut State, _, tx| {
-            // What the hook returns is copied as is, not as a secret the clipboard drops, and
-            // with nothing returned Rune copies the selection: the mask. So copy as the button
-            // does, and leave nothing selected for Rune to copy after it.
-            let edit = field(s);
-            edit.set_caret(edit.focus);
             copy_agent(s, tx);
             None
         })

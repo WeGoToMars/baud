@@ -59,7 +59,7 @@ pub struct Window {
     /// The agent Setup shows the setup for: Claude Code at each launch.
     agent: setup::Snippet,
     /// Setup's field: that agent's setup, its token masked.
-    setup: TextEdit,
+    pub setup: TextEdit,
     /// When Setup's copy button turns back from its check, on the window's clock.
     copied: Option<f64>,
     /// The selected call's open menu: Allow from now on ▾ or Block ▾.
