@@ -21,7 +21,27 @@ pub fn pane(c: &Console, show_stats: bool, fit: bool, locked: bool, k: &Kit) -> 
 /// A console's screen with its status bar, or why there's no screen. With `fit`, the guest's
 /// resolution follows the screen's size. `locked` is whether the window holds the pointer
 /// locked (`Cx::pointer_locked`). `keys` are the window's own, if it has any.
+///
+/// Keyed by its connection: a console that takes another's place, or reconnects, is a new
+/// element, so a press, drag or pointer capture on the one before ends with it and never
+/// reaches this one. The screen inside keeps the key `console`, which focus goes back to.
 pub fn pane_at(
+    c: &Console,
+    place: Place,
+    show_stats: bool,
+    fit: bool,
+    locked: bool,
+    keys: Option<WindowKeys>,
+    k: &Kit,
+) -> El {
+    el().key(format!("session-{}", c.id))
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(contents(c, place, show_stats, fit, locked, keys, k))
+}
+
+fn contents(
     c: &Console,
     place: Place,
     show_stats: bool,

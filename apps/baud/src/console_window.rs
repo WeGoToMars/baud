@@ -395,11 +395,12 @@ fn on_close(s: &mut State, tx: &mut Tx) {
 }
 
 /// Keeps a pop-out's title up to date: the name of the machine it shows, then "● REC 02:13"
-/// while that console records. Also samples its console's status bar numbers, and puts a
-/// finished screenshot on the clipboard, which the main window doesn't do while it's hidden.
+/// while that console records. Also samples the status bar numbers of that console, reports
+/// every tab's clipboard sends, shown or not, and puts a finished screenshot on the clipboard,
+/// which the main window doesn't do while it's hidden.
 fn popout_poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     crate::attention::on_poll(s, tx);
-    let Some((_, i, c)) = shown(s, tx.window_key()) else {
+    let Some((host, i, c)) = shown(s, tx.window_key()) else {
         return false;
     };
     let name = title(s, c);
@@ -411,9 +412,15 @@ fn popout_poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     tx.set_title(title);
     let stats = s.ui.console_stats;
     let now = std::time::Instant::now();
-    console::poll(console_mut(s, i), stats, tx)
+    // The shown tab's last: only its menu can be open, and its clock wakes the window.
+    let hidden: Vec<usize> = host.tabs.iter().copied().filter(|&t| t != i).collect();
+    let hidden = hidden.into_iter().fold(false, |changed, t| {
+        console::poll_transfers(s, Place::Slot(t), now, tx) | changed
+    });
+    hidden
+        | console::poll(console_mut(s, i), stats, tx)
         | console::poll_clipboard(s, tx)
-        | console::poll_transfers(s, console::Place::Slot(i), now, tx)
+        | console::poll_transfers(s, Place::Slot(i), now, tx)
 }
 
 /// Keys typed in a pop-out go to the guest: focus its screen whenever the window comes forward.

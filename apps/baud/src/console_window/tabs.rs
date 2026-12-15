@@ -90,8 +90,11 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return false;
     }
+    // The screen it shows is new, and takes the keyboard as it mounts.
     step(s, &key, by);
-    tx.focus_when_shown("console", false);
+    // The window's pointer lock was the old screen's. A screen that asks for one too sits in
+    // the same place and would keep it: let it go, so the next guest is captured by its own click.
+    tx.cancel_pointer();
     true
 }
 
@@ -176,6 +179,7 @@ pub fn strip(
         .on_select(move |s: &mut State, id: &str, tx: &mut Tx| {
             if let Some(i) = s.ui.console_windows.tab(&k2, id) {
                 select(s, i);
+                // Keys go back to the guest, from the tab the click focused.
                 tx.focus_when_shown("console", false);
             }
         })
