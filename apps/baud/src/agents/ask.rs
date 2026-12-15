@@ -115,6 +115,7 @@ fn answers(s: &State, ask: &Ask, k: &Kit, layer: &mut Vec<El>) -> El {
         let input = TextInput::new(reason)
             .label("Why")
             .placeholder("Optional, the agent sees it")
+            .width(Some(280.0))
             .on_edit(|s: &mut State| &mut s.mcp.window.deny.get_or_insert_default().1)
             .on_submit(deny_with_reason)
             .build(k)

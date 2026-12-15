@@ -30,6 +30,7 @@ pub fn tab(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let search = TextInput::new(&s.mcp.window.search)
         .label("Search calls")
         .placeholder("Action, machine, client or status")
+        .width(Some(280.0))
         .on_edit(|s: &mut State| &mut s.mcp.window.search)
         .build(k)
         .key("calls-search");

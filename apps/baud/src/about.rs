@@ -213,7 +213,6 @@ fn editor(ed: &NotesEdit, theirs: Option<String>, k: &Kit) -> El {
             .label("Notes")
             .description("Markdown")
             .placeholder("Notes, in Markdown")
-            .width(None)
             .auto_grow(6, 20)
             .return_inserts_newline(true)
             .read_only(running)

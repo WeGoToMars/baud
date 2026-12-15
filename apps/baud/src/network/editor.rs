@@ -140,7 +140,6 @@ fn form(f: &NicForm, on: bool, k: &Kit, popups: &mut Vec<El>) -> El {
     }
     let mut picker = Select::options("nic-network", options)
         .appearance(SelectAppearance::Field)
-        .fill()
         .match_trigger_width()
         .label("Network")
         .current(Some(f.network.as_deref().unwrap_or_default()))
@@ -233,7 +232,6 @@ fn form(f: &NicForm, on: bool, k: &Kit, popups: &mut Vec<El>) -> El {
         let input = TextInput::new(&f.ip)
             .label("IP address")
             .placeholder("10.0.0.10")
-            .width(None)
             .invalid(ip_problem.is_some())
             .disabled(busy)
             .on_edit(|s: &mut State| &mut form_mut(s).ip)
@@ -269,7 +267,6 @@ fn form(f: &NicForm, on: bool, k: &Kit, popups: &mut Vec<El>) -> El {
         let locked = why.is_some();
         let picker = Select::new("nic-adapter", &f.config.rules.adapters)
             .appearance(SelectAppearance::Field)
-            .fill()
             .match_trigger_width()
             .label("Adapter type")
             .current(current.as_deref())

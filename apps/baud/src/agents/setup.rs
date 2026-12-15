@@ -132,7 +132,6 @@ fn agent(s: &State, have: bool, k: &Kit) -> El {
     });
     let field = TextArea::new(&edit)
         .label("Setup to copy")
-        .width(None)
         .auto_grow(1, 12)
         .read_only(true)
         .spellcheck(false)

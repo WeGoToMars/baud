@@ -186,7 +186,6 @@ pub fn dialog(s: &State, f: &SignIn, k: &Kit, layer: &mut Vec<El>) {
             .control(
                 TextInput::new(&f.password)
                     .label(label)
-                    .width(None)
                     .secure()
                     .on_edit(|s: &mut State| &mut form_mut(s).password)
                     .on_change(|s: &mut State, _| form_mut(s).apply.edited())

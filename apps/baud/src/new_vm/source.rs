@@ -145,7 +145,6 @@ pub(crate) fn file_field(
     let input = TextInput::new(path)
         .label("File")
         .placeholder("Drop a file here, or type its path")
-        .width(None)
         .on_edit(edit)
         .on_submit(move |s: &mut State, _| {
             let typed = edit(s).text.trim().to_owned();

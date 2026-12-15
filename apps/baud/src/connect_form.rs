@@ -277,7 +277,6 @@ pub fn dialog(f: &ConnectForm, k: &Kit, layer: &mut Vec<El>) {
         TextInput::new(edit)
             .label(label)
             .placeholder(placeholder)
-            .width(None)
             .invalid(id.is_some_and(|id| f.error(id).is_some()))
     };
     let field = |label: &str, help: Option<&str>, id: Option<FieldId>, control: El| {

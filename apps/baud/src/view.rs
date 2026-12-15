@@ -42,8 +42,9 @@ pub(crate) static MORE: Icon = Icon {
 
 /// The kit a window draws with, `dark` or light, with stronger muted text, icons and borders
 /// while the system asks for more contrast (macOS Increase Contrast, a Windows contrast theme).
+/// Text fields and pickers fill their column unless they're given a width.
 pub fn kit(cx: &Cx<State>, dark: bool) -> Kit {
-    let k = Kit::neutral(dark);
+    let k = Kit::neutral(dark).with_fill_fields(true);
     if cx.system_increased_contrast() {
         k.increased_contrast()
     } else {

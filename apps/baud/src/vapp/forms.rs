@@ -319,7 +319,6 @@ fn rename(name: &TextEdit, description: &TextEdit, k: &Kit) -> El {
     let edited = |s: &mut State, _: &mut rune::Tx| form_mut(s).apply.edited();
     let name = TextInput::new(name)
         .label("Name")
-        .width(None)
         .invalid(name.text.trim().is_empty())
         .on_edit_opt(|s: &mut State| match kind_mut(s)? {
             Kind::Rename { name, .. } => Some(name),
@@ -334,7 +333,6 @@ fn rename(name: &TextEdit, description: &TextEdit, k: &Kit) -> El {
         (count > DESCRIPTION_MAX).then(|| format!("{count} of {DESCRIPTION_MAX} characters"));
     let description = TextArea::new(description)
         .label("Description")
-        .width(None)
         .auto_grow(3, 8)
         .return_inserts_newline(true)
         .invalid(over.is_some())
@@ -478,7 +476,6 @@ fn owner(f: &Form, users: &[OrgUser], picker: &ComboboxState, k: &Kit, popups: &
         .current(current)
         .search_placeholder("Search users…")
         .empty_message("No user matches")
-        .fill()
         .match_trigger_width()
         .on_choose(|s: &mut State, id: &str, _| {
             let f = form_mut(s);

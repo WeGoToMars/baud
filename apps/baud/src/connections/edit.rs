@@ -169,7 +169,6 @@ pub fn list(s: &State, e: &Editing, k: &Kit) -> El {
         };
         let field = TextInput::new(edit)
             .label(format!("Name of {}", c.name))
-            .width(None)
             .on_edit(move |s: &mut State| {
                 let name = s.app.connection(id).map(|c| c.name.clone());
                 let names = &mut editing(s).names;

@@ -470,7 +470,6 @@ fn guest_os(
     let problem = f.problem(problems, &HardwarePart::GuestOs);
     let picker = Select::options("hw-os", options)
         .appearance(SelectAppearance::Field)
-        .fill()
         .match_trigger_width()
         .label("Guest OS")
         .current(current)
@@ -511,7 +510,6 @@ fn video_memory(
     let problem = f.problem(problems, &HardwarePart::VideoMemory);
     let picker = Select::options("hw-video", options)
         .appearance(SelectAppearance::Field)
-        .fill()
         .match_trigger_width()
         .label("Video memory")
         .placeholder("Default")

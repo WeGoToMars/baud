@@ -470,7 +470,6 @@ pub fn take_dialog(f: &TakeForm, k: &Kit, layer: &mut Vec<El>) {
     let problem = name_problem(f.identifiers, &f.name.text).filter(|_| !f.name.is_pristine());
     let input = TextInput::new(&f.name)
         .label("Name")
-        .width(None)
         .invalid(problem.is_some())
         .on_edit(|s: &mut State| &mut form_mut(s).name)
         .on_submit(|s: &mut State, _| take(s))

@@ -62,7 +62,6 @@ pub(super) fn picker(
     let list = f.lists.get(key).copied().unwrap_or_default();
     let mut select = Select::options(key, options)
         .appearance(SelectAppearance::Field)
-        .fill()
         .match_trigger_width()
         .placement(rune_kit::Placement::BottomStart)
         .label(label)
@@ -155,7 +154,6 @@ fn head(s: &State, f: &NewVmForm, k: &Kit, popups: &mut Vec<El>) -> El {
     let name = TextInput::new(&f.name)
         .label("Name")
         .placeholder("my-vm")
-        .width(None)
         .invalid(matches!(note, Some(Err(_))))
         .on_edit(|s: &mut State| &mut form_mut(s).name)
         .on_change(|s: &mut State, _| form_mut(s).apply.edited())

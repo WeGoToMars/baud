@@ -113,7 +113,6 @@ pub fn type_text_dialog(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) {
     };
     let area = TextArea::new(&t.text)
         .label("Text to type")
-        .width(None)
         .rows(6)
         .max_height(240.0)
         .scroll_bar(true)
