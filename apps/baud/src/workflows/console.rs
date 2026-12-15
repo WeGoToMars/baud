@@ -651,6 +651,17 @@ fn opens_the_running_vms_console_and_retries_with_a_fresh_connection() {
         let (x, y) = window.find("pip-screen").expect("the picture");
         window.pointer_move(x, y);
         window.pointer_down(x, y);
+        // Pressing the picture moves the window: at once, or on Linux once the pointer moves.
+        let mut drag = window.take_titlebar_action();
+        if drag.is_none() {
+            window.pointer_move(x + 10.0, y);
+            drag = window.take_titlebar_action();
+        }
+        assert_eq!(
+            drag,
+            Some(rune::TitlebarAction::Drag),
+            "the picture moves the PiP"
+        );
         window.pointer_up(x, y);
         window.key(KeyEvent::from(Key::Enter));
         window.frame(0.0);

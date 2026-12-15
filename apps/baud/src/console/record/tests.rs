@@ -152,6 +152,59 @@ fn a_recording_carries_on_as_its_console_moves() {
     assert!(rt.shared_window_keys().is_empty());
 }
 
+/// With two consoles recording, one in the main window and one in a pop-out, each window shows
+/// its own console's recording: the Record button, the main window's clock and the pop-out's
+/// title. Stopping one leaves the other window's as it was.
+#[cfg(unix)]
+#[test]
+fn each_window_shows_its_own_consoles_recording() {
+    use crate::testing::node;
+    let (mut rt, _dir, _out) = ready_to_record();
+    rt.click("console-rec");
+    rt.update(|s, tx| crate::console_window::pop_out(s, tx, Place::Main));
+    rt.frame(1.0 / 60.0);
+    let key = rt.state.ui.console_windows.hosts()[0].key.clone();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    second_console(&mut rt, &tokio);
+    let popout = |rt: &mut Rt| {
+        let shown = rt.with_window(&key, |w| {
+            w.frame(0.0);
+            w.frame(0.0);
+            let title = w.window_title().unwrap_or_default().to_owned();
+            (node(w, "console-rec")["name"].clone(), title)
+        });
+        shown.expect("the pop-out")
+    };
+    let main = |rt: &mut Rt| {
+        rt.frame(1.0 / 60.0);
+        let clock = rt.find("console-rec-time").is_some();
+        (node(rt, "console-rec")["name"].clone(), clock)
+    };
+
+    let (button, title) = popout(&mut rt);
+    assert_eq!(button, "Stop recording");
+    assert!(title.starts_with("pfsense-edge ● REC"), "{title}");
+    assert_eq!(main(&mut rt), ("Start recording".into(), false));
+
+    rt.click("console-rec");
+    assert_eq!(rt.state.ui.record.running, 2);
+    assert_eq!(main(&mut rt), ("Stop recording".into(), true));
+    assert_eq!(popout(&mut rt).0, "Stop recording");
+
+    rt.with_window(&key, |w| w.click("console-rec"))
+        .expect("the pop-out");
+    running(&mut rt, 1);
+    assert_eq!(
+        popout(&mut rt),
+        ("Start recording".into(), "pfsense-edge".into())
+    );
+    assert_eq!(main(&mut rt), ("Stop recording".into(), true));
+
+    rt.click("console-rec");
+    running(&mut rt, 0);
+    assert_eq!(main(&mut rt), ("Start recording".into(), false));
+}
+
 /// What a fake keep-awake hold saw: how many were taken, and how many are held now.
 #[derive(Default)]
 struct Holds {
