@@ -54,7 +54,7 @@
               ++ lib.optionals isLinux [ xdg-utils ];
 
             LD_LIBRARY_PATH = lib.optionalString isLinux (
-              lib.makeLibraryPath self.packages.${system}.baud.buildInputs
+              lib.makeLibraryPath self.packages.${system}.baud.runtimeLibs
             );
           };
         }

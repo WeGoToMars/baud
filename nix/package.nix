@@ -92,6 +92,9 @@ rustPlatform.buildRustPackage {
       --suffix PATH : "${lib.makeBinPath [ xdg-utils ]}"
   '';
 
+  # The dev shell puts the same libraries on LD_LIBRARY_PATH.
+  passthru = { inherit runtimeLibs; };
+
   meta = {
     description = "Native desktop manager for virtual machines on Cloud Director, Proxmox VE and vSphere";
     homepage = "https://github.com/WeGoToMars/baud";
