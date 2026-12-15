@@ -470,6 +470,7 @@ fn app(
     .menu_item(agents::menu_item())
     .menu_item(logging::open_folder_item())
     .on_open_url(links::on_open_url)
+    .on_reopen(reopened)
     .on_close_request(close_requested)
     .on_quit_request(quit_requested)
     .on_quit(on_quit)
@@ -517,8 +518,8 @@ fn main() {
     // Wayland's app_id and X11's WM_CLASS: names the desktop file, so docks match the window.
     rune::set_app_id("io.github.wegotomars.baud");
     if !rune::is_headless() {
-        // One baud per user: launching it again brings the running one's window forward
-        // (Rune's default reopen). A run on another connections file (labs) runs beside it.
+        // One baud per user: launching it again opens the running one's main window
+        // (`reopened`). A run on another connections file (labs) runs beside it.
         let own_file = std::env::var_os("BAUD_CONFIG_FILE").is_some_and(|p| !p.is_empty());
         if !own_file && !rune::single_instance("baud") {
             eprintln!("baud: already running; this launch went to it");
@@ -562,6 +563,16 @@ fn launch_app() -> App<State> {
             tx.instant();
         });
     })
+}
+
+/// A Dock click or a second launch brings the main window forward, also when a console window
+/// or the picture in picture is in front of it.
+fn reopened(s: &mut State, _: bool, _: &mut Tx) -> bool {
+    let Some(app) = &s.ui.console_windows.app else {
+        return false;
+    };
+    app.open();
+    true
 }
 
 /// The close button, ⌘W, Alt+F4.
