@@ -4,7 +4,6 @@
 //! console (its pop-out, the Agent mark, taking over) is a workflow (`workflows/console.rs`),
 //! on this same lab.
 
-use std::io::Cursor;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -145,9 +144,8 @@ pub(crate) fn acted(result: &CallToolResult) -> (Value, Option<(u32, u32)>) {
         let image = image.as_image().expect("a PNG second");
         assert_eq!(image.mime_type, "image/png");
         let bytes = base64::engine::general_purpose::STANDARD.decode(&image.data);
-        let reader = png::Decoder::new(Cursor::new(bytes.unwrap())).read_info();
-        let info = reader.unwrap().info().clone();
-        (info.width, info.height)
+        let (width, height, _) = rune::image::png_rgba_bytes(&bytes.unwrap()).expect("a PNG");
+        (width, height)
     });
     (json, png)
 }

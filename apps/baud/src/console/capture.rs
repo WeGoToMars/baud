@@ -372,15 +372,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 /// `shot` as a PNG file.
-pub fn png(shot: &Capture) -> Result<Vec<u8>, png::EncodingError> {
-    let mut out = Vec::new();
-    let mut encoder = png::Encoder::new(&mut out, shot.width, shot.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header()?;
-    writer.write_image_data(&shot.rgba)?;
-    writer.finish()?;
-    Ok(out)
+pub fn png(shot: &Capture) -> Result<Vec<u8>, rune::image::ImageError> {
+    rune::encode_png_rgba8(shot.width, shot.height, &shot.rgba)
 }
 
 /// Writes `bytes` to a new file named for `stem` in `folder` ([`create_file`]).
@@ -452,5 +445,23 @@ mod tests {
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, ["x.png", "x (2).png", "x (3).png"]);
+    }
+
+    /// A screenshot is an 8-bit RGBA PNG of its size, with its pixels as they were.
+    #[test]
+    fn a_screenshot_png_decodes_to_the_same_pixels() {
+        let rgba: Vec<u8> = (0..5 * 3 * 4).map(|i| (i * 7) as u8).collect();
+        let shot = Capture {
+            width: 5,
+            height: 3,
+            rgba: rgba.clone(),
+        };
+        let png = png(&shot).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        // IHDR: width and height, then bit depth 8 and color type 6, RGBA.
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(png[16..24], [0, 0, 0, 5, 0, 0, 0, 3]);
+        assert_eq!((png[24], png[25]), (8, 6));
+        assert_eq!(rune::image::png_rgba_bytes(&png), Some((5, 3, rgba)));
     }
 }

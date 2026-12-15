@@ -81,15 +81,8 @@ fn read_config(config: &Path) -> toml_edit::DocumentMut {
 }
 
 fn assert_guest_png(bytes: &[u8], pointer: bool) {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
-        .read_info()
-        .unwrap();
-    let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
-    let info = reader.next_frame(&mut rgba).unwrap();
-    assert_eq!(
-        (info.width, info.height, info.color_type),
-        (640, 480, png::ColorType::Rgba)
-    );
+    let (width, height, rgba) = rune::image::png_rgba_bytes(bytes).expect("a PNG");
+    assert_eq!((width, height), (640, 480));
     // The guest's moving square can cover at most one of these three points.
     let gradient = [
         (0, 0, [16, 22, 40, 255]),
@@ -97,7 +90,7 @@ fn assert_guest_png(bytes: &[u8], pointer: bool) {
         (639, 479, [31, 33, 63, 255]),
     ];
     let matches = gradient.iter().filter(|&&(x, y, expected)| {
-        let offset = ((y * info.width + x) * 4) as usize;
+        let offset = ((y * width + x) * 4) as usize;
         rgba[offset..offset + 4] == expected
     });
     assert!(
