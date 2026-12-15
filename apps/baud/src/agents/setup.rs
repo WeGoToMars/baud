@@ -4,16 +4,13 @@
 use std::borrow::Cow;
 
 use baud_core::tuning::TOKEN_ON_CLIPBOARD;
-use rune::{El, ScrollSpec, TextEdit, Transition, Tx, col, el, icon, row, text};
+use rune::{El, LiveRegion, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Callout, IconButton, IconButtonMetrics, Kit, SegmentedControl, Switch,
-    TextArea, TextAreaMetrics, TextInput, glyphs,
+    Button, ButtonVariant, Callout, CopyButton, IconButtonVariant, Kit, SegmentedControl, Switch,
+    TextArea, TextAreaMetrics, TextInput,
 };
 
 use crate::State;
-
-/// How long the copy button shows its check, in seconds.
-const COPIED: f64 = 1.5;
 
 /// The token as Setup shows it. The view runs every frame, `token_file`'s token is read only
 /// to copy, and a shared screen shows the field.
@@ -117,7 +114,7 @@ fn agent(s: &State, have: bool, k: &Kit) -> El {
         .fit()
         .on_pick(|s: &mut State, i, _| {
             s.mcp.window.agent = AGENTS[i].0;
-            s.mcp.window.copied = None;
+            s.mcp.window.copied.reset();
         });
     let shown = shown(s);
     let edit = match w.setup.text == shown {
@@ -144,21 +141,12 @@ fn agent(s: &State, have: bool, k: &Kit) -> El {
         })
         .build(&mono)
         .key("setup-command");
-    let (glyph, name, label, ink) = match w.copied {
-        Some(_) => (&glyphs::CHECK, "copied", "Copied", Some(k.c.success.fg)),
-        None => (&glyphs::COPY, "copy", "Copy", None),
-    };
-    let size = IconButtonMetrics::kit(k).regular.icon;
-    let swap = Transition::scale(0.6).allow_small_scale();
-    let copy = IconButton::from_el_with(move |rest| {
-        let ink = ink.unwrap_or(rest);
-        icon(glyph, size).key(name).color(ink).transition(swap)
-    })
-    .label(label)
-    .disabled(!have)
-    .on_press(|s: &mut State, tx: &mut rune::Tx| copy_agent(s, tx))
-    .build(k)
-    .key(format!("copy/{:?}", w.agent));
+    let copy = CopyButton::on_press_tx(copy_agent)
+        .icon_variant(IconButtonVariant::Neutral)
+        .bind(&w.copied, |s: &mut State| &mut s.mcp.window.copied)
+        .disabled(!have)
+        .build(k)
+        .key(format!("copy/{:?}", w.agent));
     let hint = AGENTS[picked].2;
     col()
         .key("setup-agent-setup")
@@ -288,23 +276,19 @@ fn copy_snippet(s: &mut State, tx: &mut Tx, which: Snippet) -> bool {
     true
 }
 
-/// Copies the picked agent's setup, and its button shows a check for a while.
+/// Copies the picked agent's setup, and its button shows a check for a while. Rune doesn't
+/// report how a secret copy went, so the check shows once the copy is asked for.
 fn copy_agent(s: &mut State, tx: &mut Tx) {
     if copy_snippet(s, tx, s.mcp.window.agent) {
-        let due = tx.clock() + COPIED;
-        s.mcp.window.copied = Some(due);
-        tx.wake_at(due);
+        s.mcp
+            .window
+            .copied
+            .trigger_tx(CopyButton::DEFAULT_DURATION, tx);
+        tx.announce("Copied", LiveRegion::Polite);
     }
 }
 
-/// The window's poll: the copy button's check turns back once its time is up, and moves as it
-/// does, as a poll's changes otherwise land at once. True when it did.
-pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let w = &mut s.mcp.window;
-    if w.copied.is_none_or(|due| now < due) {
-        return false;
-    }
-    w.copied = None;
-    tx.animated();
-    true
+/// The window's poll: the copy button's check turns back once its time is up. True when it did.
+pub fn poll(s: &mut State, now: f64) -> bool {
+    s.mcp.window.copied.poll(now)
 }
