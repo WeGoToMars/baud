@@ -269,9 +269,6 @@ fn chart(
     let plot = LineChart::new(key.clone())
         .label(format!("{name} usage, {}", range.label()))
         .labels(times)
-        // Five fit at every inspector width, also unfitted: after a window rest Rune lays the
-        // axis out without the plot's width until the pane is resized.
-        .max_x_labels(5)
         .series_colored(name, values, c.icon_accent)
         .range(0.0, 100.0)
         .height(PLOT_HEIGHT)
