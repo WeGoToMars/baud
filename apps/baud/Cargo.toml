@@ -11,7 +11,7 @@ publish.workspace = true
 # Scenes (`--scene`, `--list-scenes`), the fake console behind them and Rune's agent tooling
 # (`--snap`, `--tree`, ...), plus `-- demo` in a release build. Without this feature Rune reads
 # none of its flags, and only a debug build takes `-- demo`.
-tooling = ["rune/tooling"]
+tooling = ["rune/tooling", "dep:image"]
 
 [dependencies]
 # `mock` backs the scenes and `-- demo`. A plain release build compiles none of the code that
@@ -33,10 +33,10 @@ tokio-tungstenite.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 url.workspace = true
-# Screenshots: encoded as PNG off the UI thread, and agents' sent as base64. The fake console
-# draws into an `image` buffer, which Rune already builds.
+# Screenshots: encoded as PNG off the UI thread, and agents' sent as base64.
 png.workspace = true
-image = { version = "0.25", default-features = false }
+# The fake console (tests and tooling) draws into an `image` buffer, which Rune already builds.
+image = { version = "0.25", default-features = false, optional = true }
 base64.workspace = true
 tempfile = "3"
 # About baud's update check: which release is newer.
@@ -72,6 +72,7 @@ windows-registry = "0.6"
 [dev-dependencies]
 # The scene tests capture with `--tree`.
 rune = { workspace = true, features = ["tooling"] }
+image = { version = "0.25", default-features = false }
 baud-image.workspace = true
 baud-net = { workspace = true, features = ["testing"] }
 # A `vmrc://` link's console is `wss://`: the fake console's TLS front (already built for
