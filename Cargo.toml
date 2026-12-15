@@ -80,7 +80,7 @@ zune-jpeg = "0.5"
 # and rev (Cargo does not inherit a dependency's [patch.crates-io]). When bumping, copy the
 # patch list from Rune's root Cargo.toml at the new rev.
 # Keep desktop graphics fallbacks and file dialogs. Devtools are opt-in via baud/tooling.
-rune = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "4e62763f9731decf3f09a1fcb73ad3b3d2b53f70", default-features = false, features = [
     "accessibility",
     "cpu-boot",
     "dbus",
@@ -95,11 +95,9 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f0
     "x11",
 ] }
 # VM notes, connection reordering and usage charts. Leave the other studio widgets off.
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff", default-features = false, features = ["markdown", "sortable", "chart"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "4e62763f9731decf3f09a1fcb73ad3b3d2b53f70", default-features = false, features = ["markdown", "sortable", "chart"] }
 
 [patch.crates-io]
-wgpu = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "1b6c28fd999e8031903f087994f7610c3622b4ff" }
+wgpu = { git = "https://github.com/anomalyco/rune", rev = "4e62763f9731decf3f09a1fcb73ad3b3d2b53f70" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "4e62763f9731decf3f09a1fcb73ad3b3d2b53f70" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "4e62763f9731decf3f09a1fcb73ad3b3d2b53f70" }

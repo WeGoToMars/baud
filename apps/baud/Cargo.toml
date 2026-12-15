@@ -94,7 +94,7 @@ license-file = "../../LICENSE"
 section = "admin"
 # `$auto` sees only the linked libraries (libc); baud opens its windowing and Vulkan libraries at
 # run time. libvulkan1 recommends a Vulkan driver. xdg-utils' xdg-mime runs the vmrc:// switch.
-depends = "$auto, libvulkan1, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, xdg-utils"
+depends = "$auto, libvulkan1, libwayland-client0, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, xdg-utils"
 assets = [
     ["target/release/baud", "usr/bin/", "755"],
     ["../../assets/linux/io.github.wegotomars.baud.desktop", "usr/share/applications/", "644"],
@@ -115,9 +115,7 @@ assets = [
 "libvulkan.so.1()(64bit)" = "*"
 "libwayland-client.so.0()(64bit)" = "*"
 "libX11.so.6()(64bit)" = "*"
-"libX11-xcb.so.1()(64bit)" = "*"
-"libXcursor.so.1()(64bit)" = "*"
-"libXi.so.6()(64bit)" = "*"
+"libxcb.so.1()(64bit)" = "*"
 "libxkbcommon.so.0()(64bit)" = "*"
 "libxkbcommon-x11.so.0()(64bit)" = "*"
 xdg-utils = "*"
