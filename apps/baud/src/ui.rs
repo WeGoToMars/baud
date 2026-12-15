@@ -12,8 +12,8 @@ use rune_kit::{Menu, MenuState, TableState};
 use crate::rows::Filter;
 use crate::{
     State, about, about_baud, attention, boot, config, connect_form, connections, console,
-    console_window, guest, hardware, lease, link_handler, media, network, new_vm, power, rows,
-    sign_in, snapshots, usage, vapp, view,
+    console_window, guest, hardware, lease, link_handler, media, network, new_vm, online, power,
+    rows, sign_in, snapshots, usage, vapp, view,
 };
 
 /// The window's own state, which the engine's updates leave alone: pane sizes, the table's
@@ -88,6 +88,8 @@ pub struct Ui {
     pub about: about_baud::Window,
     /// Whether vmrc:// links open in baud.
     pub links: link_handler::Links,
+    /// The "Back online" notice (`online.rs`).
+    pub online: online::Online,
     /// Whether the sidebar's Activity list is collapsed. It starts so on every launch and
     /// isn't saved.
     pub activity_collapsed: bool,
@@ -311,6 +313,7 @@ impl Default for Ui {
             notes: None,
             about: Default::default(),
             links: Default::default(),
+            online: Default::default(),
             activity_collapsed: true,
             activity_open: None,
             now: SystemTime::now(),

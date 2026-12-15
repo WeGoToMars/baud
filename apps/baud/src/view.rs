@@ -122,6 +122,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .min_w(0.0)
                 .pl(8.0),
         );
+        if let Some(offline) = crate::online::badge(cx, &k) {
+            toolbar = toolbar.trailing(offline);
+        }
         toolbar = toolbar.trailing(
             Button::new("Refresh")
                 .variant(ButtonVariant::GhostMuted)
@@ -215,12 +218,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         confirm_dialog(&Confirm::Quit { running }, &s.app, &k, &mut layer);
     }
     crate::agents::ask_dialog(s, &k, &mut layer);
-    // The main pane's console's capture message and the lease notices go with the notices.
+    // The main pane's console's capture message, the lease notices and "Back online" go with
+    // the notices.
     let note = s.ui.console.as_ref();
     let note = note.and_then(|c| crate::console::note_toast(c, Place::Main, &k));
     let all: Vec<El> = notices(s, &k)
         .chain(note)
         .chain(crate::lease::toasts(s, &k))
+        .chain(crate::online::toast(s, &k))
         .collect();
     if !all.is_empty() {
         let region = all.into_iter().fold(ToastRegion::new(), ToastRegion::toast);

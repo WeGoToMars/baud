@@ -35,6 +35,7 @@ mod mcp;
 mod media;
 mod network;
 mod new_vm;
+mod online;
 mod power;
 mod progress;
 mod rows;
@@ -466,6 +467,7 @@ fn app(
         attention::on_focus(s, attention::MAIN, focused, tx);
     })
     .on_window(attention::on_window(windows))
+    .on_network_change(online::on_change)
     // In the app menu on macOS; Windows has no menu bar here and Linux no native menu.
     .menu_item(about_baud::menu_item())
     .menu_item(agents::menu_item())
