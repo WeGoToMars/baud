@@ -6,7 +6,9 @@ use std::sync::Arc;
 use baud_core::mock::{Call, MockProvider};
 use baud_core::{ConnectionId, PowerState, Provider, VmSummary};
 use baud_engine::Engine;
-use rune::{Ime, Key, KeyEvent, KeyFallback, Mods, PhysicalKeyCode, Runtime};
+use rune::{
+    Ime, Key, KeyEvent, KeyFallback, Mods, PhysicalKeyCode, Runtime, ShortcutsInhibitStatus,
+};
 use serde_json::json;
 
 use super::{CTRL_ALT_DEL, open_guest, physical, shortcut};
@@ -667,5 +669,52 @@ fn four_consoles_in_two_windows_fill_the_slots() {
     for guest in [&a, &b, &c, &d, &e] {
         assert_eq!((guest.connections(), guest.disconnects()), (1, 0));
     }
+    console_window::tests::check(&mut rt);
+}
+
+/// With "Send all keys" on, the window that shows its console asks for the system's shortcuts
+/// (⌘Tab, Alt+Tab), and no other: not the main window once it moves to a tab, not its pop-out
+/// while another tab shows, and not once it's off. The menu says when the system keeps them.
+#[test]
+fn send_all_keys_takes_the_systems_shortcuts_where_its_console_shows() {
+    let (mut rt, provider, network) = tabs_lab();
+    open_guest(&mut rt, &provider, &network, "agentbox");
+    assert!(!rt.inhibits_shortcuts());
+    rt.click("console-view-more");
+    rt.click("console-all-keys-toggle");
+    rt.frame(0.0);
+    assert!(rt.inhibits_shortcuts(), "the main window asks");
+
+    let help = |rt: &mut Rt| {
+        rt.frame(0.0);
+        rt.click("console-view-more");
+        let help = node(rt, "console-all-keys-toggle")["description"].clone();
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(0.0);
+        help.as_str().unwrap_or_default().to_owned()
+    };
+    assert!(help(&mut rt).contains("go to the machine instead of"));
+    rt.set_shortcuts_inhibit_status(ShortcutsInhibitStatus::PermissionRequired);
+    assert!(help(&mut rt).contains("Privacy & Security › Accessibility"));
+    rt.set_shortcuts_inhibit_status(ShortcutsInhibitStatus::Unsupported);
+    assert!(help(&mut rt).contains("keeps its own shortcuts"));
+    rt.set_shortcuts_inhibit_status(ShortcutsInhibitStatus::Inactive);
+
+    rt.click("console-tab");
+    rt.frame(0.0);
+    assert!(!rt.inhibits_shortcuts(), "the main window shows the list");
+    in_window(&mut rt, WINDOW, |w| assert!(w.inhibits_shortcuts()));
+    open_in_tab(&mut rt, &provider, &network, "ubuntu-26");
+    let tab_a = tab(&rt, "agentbox");
+    in_window(&mut rt, WINDOW, |w| {
+        assert!(!w.inhibits_shortcuts(), "ubuntu-26 shows, with its keys");
+        w.click(&tab_a);
+        w.frame(0.0);
+        assert!(w.inhibits_shortcuts(), "agentbox shows again");
+        w.click("console-view-more");
+        w.click("console-all-keys-toggle");
+        w.frame(0.0);
+        assert!(!w.inhibits_shortcuts(), "turned off");
+    });
     console_window::tests::check(&mut rt);
 }

@@ -498,9 +498,10 @@ fn on_close(s: &mut State, tx: &mut Tx) {
 }
 
 /// Keeps a pop-out's title up to date: the name of the machine it shows, then "● REC 02:13"
-/// while that console records. Also samples the status bar numbers of that console, reports
-/// every tab's clipboard sends, shown or not, and puts a finished screenshot on the clipboard,
-/// which the main window doesn't do while it's hidden.
+/// while that console records. Also polls that console ([`console::poll`]: the system's
+/// shortcuts and the status bar numbers), reports every tab's clipboard sends, shown or not, and
+/// puts a finished screenshot on the clipboard, which the main window doesn't do while it's
+/// hidden.
 fn popout_poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     crate::attention::on_poll(s, tx);
     let Some((host, i, c)) = shown(s, tx.window_key()) else {
@@ -562,7 +563,7 @@ fn popout_view(s: &State, cx: &mut Cx<State>) -> El {
     });
     // Its tab keys stay with the window, unless "Send all keys" sends them on.
     let keys = (host.tabs.len() > 1).then_some(tabs::window_keys as baud_console::WindowKeys);
-    let tools = console::toolbar(s, place, &k, &mut layer);
+    let tools = console::toolbar(s, place, cx.shortcuts_inhibit_status(), &k, &mut layer);
     // Keys on the left, where the console goes on the right.
     let bar = row()
         .key("console-toolbar")

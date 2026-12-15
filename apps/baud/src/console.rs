@@ -52,8 +52,9 @@ pub struct Console {
     clipboard: clipboard::Transfers,
     /// The recording on its way, if it records. Dropping it stops it.
     pub recording: Option<crate::ffmpeg::Recorder>,
-    /// The view options' "Send all keys to the machine": even keys this window acts on go to the
-    /// guest. Off for a new console and never saved; it moves with the console between windows.
+    /// The view options' "Send all keys to the machine": the system's shortcuts and the keys this
+    /// window acts on go to the guest too. Off for a new console and never saved; it moves with
+    /// the console between windows.
     pub all_keys: bool,
     /// Whether an agent opened it, and its agent's batch while one runs (`mcp::console`).
     pub agent: crate::mcp::console::Agent,
@@ -422,11 +423,15 @@ pub fn forget_typing(s: &mut State, gone: impl Fn(&State, &ObjectRef) -> bool) {
     }
 }
 
-/// From a window's `poll`: samples the status bar numbers of `c`, the console that window
-/// shows. It samples once a second while the console is live, `stats` is on and the window can
-/// be seen. The view draws only the samples, so it doesn't change in between. Returns true when
-/// the numbers changed.
+/// Called from a window's `poll` with `c`, the console that window shows. While "Send all keys"
+/// is on and the guest is connected, asks the system to let the window have its own shortcuts
+/// (⌘Tab, Alt+Tab) while it has the keyboard; Rune gives them back when the window loses it.
+///
+/// Also samples the status bar numbers, once a second while the console is live, `stats` is on
+/// and the window can be seen. The view draws only the samples, so it doesn't change in between.
+/// Returns true when the numbers changed.
 pub fn poll(c: Option<&mut Console>, stats: bool, tx: &mut Tx) -> bool {
+    tx.set_inhibit_shortcuts(c.as_deref().is_some_and(|c| c.all_keys && c.connected()));
     let c = c.filter(|c| stats && tx.window_visible() && c.live());
     let (took, next) = c.map(Console::sample).unzip();
     // When the next sample is due, not a second after this frame: after a burst of frames

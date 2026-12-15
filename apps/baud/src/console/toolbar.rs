@@ -1,7 +1,7 @@
 //! A console's toolbar controls: keys for the guest, and the view's own.
 
 use baud_console::{ConsoleSession, KeyCode, key_for_code};
-use rune::{El, Icon, row, text};
+use rune::{El, Icon, ShortcutsInhibitStatus, row, text};
 use rune_kit::{
     Badge, BadgeVariant, Button, ButtonVariant, IconButton, IconButtonVariant, Kit, MenuItem,
     glyphs,
@@ -90,14 +90,21 @@ pub struct Tools {
     pub view: Vec<El>,
 }
 
-/// The console's toolbar controls for `place`. An open menu goes into `layer`.
-pub fn toolbar(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) -> Tools {
+/// The console's toolbar controls for `place`. An open menu goes into `layer`. `shortcuts` is
+/// the window's [`rune::Cx::shortcuts_inhibit_status`].
+pub fn toolbar(
+    s: &State,
+    place: Place,
+    shortcuts: ShortcutsInhibitStatus,
+    k: &Kit,
+    layer: &mut Vec<El>,
+) -> Tools {
     let Some(c) = at(s, place) else {
         return Tools::default();
     };
     let keys = keys_buttons(s, c, place, k, layer);
     let capture = capture::controls(s, c, place, k, layer);
-    let mut out = vec![capture, view_options(s, c, place, k, layer)];
+    let mut out = vec![capture, view_options(s, c, place, shortcuts, k, layer)];
     let free = console_window::free_slot(s).is_some();
     let full = "Close a console in another window first";
     match place {
@@ -311,20 +318,40 @@ pub fn send_keys(s: &mut State, place: Place, names: &[&str]) {
     }
 }
 
-/// What "Send all keys" sends the guest that the window would otherwise act on, a pop-out's
-/// tab keys included. Most Linux desktops take Alt+Space before baud sees it, so there it names
-/// only the tab keys.
+/// What "Send all keys" sends the guest that the system or the window would otherwise act on,
+/// a pop-out's tab keys included. The system's are those Rune takes with
+/// `Tx::set_inhibit_shortcuts`.
 const ALL_KEYS_HELP: &str = if cfg!(target_os = "macos") {
-    "⌘W, ⌘M and the tab keys ⌘⇧[ and ⌘⇧] go to the machine instead of this window"
+    "⌘Tab, ⌘Space, ⌘Q, ⌘W, ⌘M and the tab keys ⌘⇧[ and ⌘⇧] go to the machine instead of the Mac or this window"
 } else if cfg!(windows) {
-    "Alt+F4, Alt+Space and the tab keys Ctrl+Page Up and Ctrl+Page Down go to the machine instead of this window"
+    "Alt+Tab, the Windows key, Alt+F4, Alt+Space and the tab keys Ctrl+Page Up and Ctrl+Page Down go to the machine instead of Windows or this window"
 } else {
-    "The tab keys Ctrl+Page Up and Ctrl+Page Down, and other keys this window would act on, go to the machine, unless the desktop takes them first"
+    "Alt+Tab, Super and the tab keys Ctrl+Page Up and Ctrl+Page Down go to the machine instead of the desktop or this window. Some desktops ask first"
 };
+
+/// The help for "Send all keys", saying when the system keeps its shortcuts.
+fn all_keys_help(shortcuts: ShortcutsInhibitStatus) -> &'static str {
+    match shortcuts {
+        ShortcutsInhibitStatus::PermissionRequired => {
+            "⌘Tab, ⌘Space and the Mac's other shortcuts stay with the Mac until baud is allowed in System Settings › Privacy & Security › Accessibility"
+        }
+        ShortcutsInhibitStatus::Unsupported => {
+            "This desktop keeps its own shortcuts, such as Alt+Tab. The tab keys and this window's other keys go to the machine"
+        }
+        _ => ALL_KEYS_HELP,
+    }
+}
 
 /// View toggles for the guest's resolution, the connection stats bar and where the window's own
 /// keys go.
-fn view_options(s: &State, c: &Console, place: Place, k: &Kit, layer: &mut Vec<El>) -> El {
+fn view_options(
+    s: &State,
+    c: &Console,
+    place: Place,
+    shortcuts: ShortcutsInhibitStatus,
+    k: &Kit,
+    layer: &mut Vec<El>,
+) -> El {
     let more = MenuButton {
         key: "console-view",
         icon: &view::MORE,
@@ -352,7 +379,7 @@ fn view_options(s: &State, c: &Console, place: Place, k: &Kit, layer: &mut Vec<E
     let all_keys = MenuItem::new("Send all keys to the machine")
         .key("console-all-keys-toggle")
         .checked(c.all_keys)
-        .help(ALL_KEYS_HELP)
+        .help(all_keys_help(shortcuts))
         .on_select(move |s| {
             if let Some(c) = at_mut(s, place) {
                 c.all_keys = !c.all_keys;
