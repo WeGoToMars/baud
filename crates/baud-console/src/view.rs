@@ -356,11 +356,9 @@ fn guest_point(
 /// first layout.
 fn guest_per_point(size: Option<(u16, u16)>, element: [f32; 2], scale: f32) -> f32 {
     let Some((w, h)) = size else { return 1.0 };
-    let (fit, place, image) = (SurfaceFit::Fit, SurfacePlace::CENTRED, (w.into(), h.into()));
-    let [cx, cy] = [element[0] / 2.0, element[1] / 2.0];
-    let at = |x: f32| fit.source_point_scaled(place, element, image, [x, cy], scale);
-    match (at(cx), at(cx + 10.0)) {
-        (Some([a, _]), Some([b, _])) if b > a => (b - a) / 10.0,
+    let image = (w.into(), h.into());
+    match SurfaceFit::Fit.placement_scaled(SurfacePlace::CENTRED, element, image, scale) {
+        Some(([_, _, drawn, _], _)) if drawn > 0.0 => f32::from(w) / drawn,
         _ => 1.0,
     }
 }
@@ -470,5 +468,22 @@ mod tests {
             let per = guest_per_point(Some((1280, 800)), [640.0, 600.0], scale);
             assert!((per - 2.0).abs() < 1e-3, "{per}");
         }
+    }
+
+    /// At 125%, a 480 × 322 pt view of 1920 × 1080 paints rows from y = 26.4 to 296.8 pt: the
+    /// centers of its first and last device rows and columns map inside the image, and points
+    /// just past them don't.
+    #[test]
+    fn fractional_scale_mapping_matches_the_painted_image() {
+        let at = |x, y| guest_point(Some((1920, 1080)), [x, y], [480.0, 322.0], 1.25, false);
+        assert!(at(240.0, 26.8).is_some_and(|(_, y)| y <= 1), "first row");
+        assert!(at(240.0, 296.4).is_some_and(|(_, y)| y >= 1078), "last row");
+        assert_eq!(at(240.0, 26.0), None);
+        assert_eq!(at(240.0, 297.0), None);
+        assert!(at(0.4, 160.0).is_some_and(|(x, _)| x <= 1), "first column");
+        let last = at(479.6, 160.0);
+        assert!(last.is_some_and(|(x, _)| x >= 1918), "last column");
+        let per = guest_per_point(Some((1920, 1080)), [480.0, 322.0], 1.25);
+        assert!((per - 4.0).abs() < 1e-3, "{per}");
     }
 }
