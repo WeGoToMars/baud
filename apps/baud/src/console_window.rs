@@ -354,7 +354,8 @@ fn on_close(s: &mut State, tx: &mut Tx) {
 }
 
 /// Keeps a pop-out's title up to date: the machine's name, then "● REC 02:13" while its
-/// console records. Also samples its console's status bar numbers.
+/// console records. Also samples its console's status bar numbers, and puts a finished
+/// screenshot on the clipboard, which the main window doesn't do while it's hidden.
 fn popout_poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     crate::attention::on_poll(s, tx);
     let Some((i, f)) = shown(s, tx.window_key()) else {
@@ -370,6 +371,7 @@ fn popout_poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let stats = s.ui.console_stats;
     let now = std::time::Instant::now();
     console::poll(console_mut(s, i), stats, tx)
+        | console::poll_clipboard(s, tx)
         | console::poll_transfers(s, console::Place::Slot(i), now, tx)
 }
 
