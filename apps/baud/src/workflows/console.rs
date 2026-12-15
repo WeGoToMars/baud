@@ -1,3 +1,5 @@
+mod tabs;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -606,7 +608,7 @@ fn opens_the_running_vms_console_and_retries_with_a_fresh_connection() {
     );
     assert_eq!(peer.connections(), 1, "moving preserves the connection");
     rt.click("console-pop-out");
-    assert!(rt.request_close_window("console-popout-0"));
+    assert!(rt.request_close_window("console-popout-2"));
     assert!(rt.find("machines").is_some());
 }
 

@@ -93,7 +93,9 @@ fn open_in_app(tokio: &tokio::runtime::Runtime, p: &dyn Provider, vm: &ObjectRef
     let link = link.unwrap_or_else(|e| panic!("a console ticket: {}", e.user_message()));
     let mut rt = rt_with(Some(Engine::new()), SIZE, Default::default);
     rt.state.ui.console_windows.app = Some(rt.handle());
+    // Window keys aren't used again: the second link's window is another.
     const KEY: &str = "console-popout-0";
+    const AGAIN: &str = "console-popout-1";
 
     open_link(&mut rt, link.expose_secret().to_owned());
     // The size comes with the server's greeting; a frame is the guest's picture.
@@ -106,14 +108,14 @@ fn open_in_app(tokio: &tokio::runtime::Runtime, p: &dyn Provider, vm: &ObjectRef
     rt.frame(1.0 / 60.0);
 
     open_link(&mut rt, link.expose_secret().to_owned());
-    wait_in_window(&mut rt, KEY, "the used ticket's answer", |w| {
+    wait_in_window(&mut rt, AGAIN, "the used ticket's answer", |w| {
         w.find("console-problem").is_some()
     });
     // The proxy closes the connection on a used ticket, which a network failure doesn't.
     let closed = |s: ConsoleStatus| matches!(s, Disconnected(DisconnectReason::Server { .. }));
     let refused = sessions(&rt.state).any(|x| closed(x.status()));
     assert!(refused, "the proxy didn't refuse the used ticket");
-    let said = rt.with_window(KEY, |w| shown_text(w, "console-problem-detail"));
+    let said = rt.with_window(AGAIN, |w| shown_text(w, "console-problem-detail"));
     let once = said
         .flatten()
         .is_some_and(|s| s.ends_with(baud_core::vmrc::ONCE));

@@ -773,7 +773,7 @@ fn console_close_closes_only_what_an_agent_opened() {
     let why = refused(&lab.call("console_close", close.clone()));
     let owners = "agentbox's console stays open: the owner opened it";
     assert!(why.starts_with(owners), "{why}");
-    assert_eq!(lab.s.rt.shared_window_keys(), ["console-popout-0"]);
+    assert_eq!(lab.s.rt.shared_window_keys(), ["console-popout-1"]);
     lab.s.rt.update(|s, _| console_window::close(s, 0));
 
     // Brought into the main window, an agent's console is the owner's.
