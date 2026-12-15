@@ -134,6 +134,8 @@ pub enum ToolMenu {
     Clipboard,
     Capture,
     View,
+    /// "Open in a tab"'s menu of the pop-outs it can go to.
+    Tabs,
 }
 
 /// Where a console is shown.

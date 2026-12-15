@@ -36,6 +36,13 @@ pub static POP_OUT: Icon = Icon {
     body: r#"<path d="M7 2.5H3.5C2.95 2.5 2.5 2.95 2.5 3.5V12.5C2.5 13.05 2.95 13.5 3.5 13.5H12.5C13.05 13.5 13.5 13.05 13.5 12.5V9" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><path d="M9.5 2.5H13.5V6.5M13.5 2.5L7.5 8.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
+/// Open in a tab: a window with a tab on top.
+static TO_TAB: Icon = Icon {
+    name: "baud-console-to-tab",
+    view: 16.0,
+    body: r#"<path d="M1.5 6.5V12.3C1.5 12.95 2.05 13.5 2.7 13.5H13.3C13.95 13.5 14.5 12.95 14.5 12.3V7.7C14.5 7.05 13.95 6.5 13.3 6.5H1.5ZM1.5 6.5V3.7C1.5 3.05 2.05 2.5 2.7 2.5H6.3C6.95 2.5 7.5 3.05 7.5 3.7V6.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>"#,
+};
+
 /// Picture in picture: a screen with a small screen in its corner.
 pub static PIP: Icon = Icon {
     name: "baud-console-pip",
@@ -92,10 +99,11 @@ pub fn toolbar(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) -> Tools {
     let capture = capture::controls(s, c, place, k, layer);
     let mut out = vec![capture, view_options(s, c, place, k, layer)];
     let free = console_window::free_slot(s).is_some();
-    let full = "Close a console window first";
+    let full = "Close a console in another window first";
     match place {
         Place::Main => {
             out.push(pip_button(place, free, k));
+            out.push(tab_button(s, free, k, layer));
             out.push(
                 IconButton::new(&POP_OUT)
                     .variant(IconButtonVariant::GhostMuted)
@@ -153,12 +161,56 @@ fn pip_button(place: Place, enabled: bool, k: &Kit) -> El {
         .help(if enabled {
             "Picture in picture"
         } else {
-            "Close a console window first"
+            "Close a console in another window first"
         })
         .disabled(!enabled)
         .on_press(move |s: &mut State, tx: &mut rune::Tx| console_window::pip(s, tx, place))
         .build(k)
         .key("console-pip")
+}
+
+/// Moves the main pane's console into a tab of the one pop-out there is, or of one picked from
+/// a menu by its title; with none, into a new window.
+fn tab_button(s: &State, free: bool, k: &Kit, layer: &mut Vec<El>) -> El {
+    let off = (!free).then_some("Close a console in another window first");
+    let windows = console_window::popouts(s);
+    if let [_, _, ..] = windows.as_slice() {
+        let more = MenuButton {
+            key: "console-tab",
+            icon: &TO_TAB,
+            label: "Open in a tab",
+            popup: Popup::ConsoleMenu(Place::Main, ToolMenu::Tabs),
+            off,
+        };
+        let items = |menu: rune_kit::Menu| {
+            windows.into_iter().fold(menu, |menu, (key, title)| {
+                menu.item(
+                    MenuItem::new(title)
+                        .key(format!("console-tab/{key}"))
+                        .on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
+                            console_window::to_tab(s, tx, Some(&key));
+                        }),
+                )
+            })
+        };
+        return more.build(s, items, k, layer);
+    }
+    let to = windows.into_iter().next();
+    let help = match &to {
+        _ if !free => "Close a console in another window first".to_owned(),
+        Some((_, title)) => format!("Open in a tab beside {title}"),
+        None => "Open in a tab in a new window".to_owned(),
+    };
+    IconButton::new(&TO_TAB)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Open in a tab")
+        .help(help)
+        .disabled(!free)
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+            console_window::to_tab(s, tx, to.as_ref().map(|(key, _)| key.as_str()))
+        })
+        .build(k)
+        .key("console-tab")
 }
 
 /// Type text, Ctrl+Alt+Del, and a menu of other chords.
@@ -259,14 +311,15 @@ pub fn send_keys(s: &mut State, place: Place, names: &[&str]) {
     }
 }
 
-/// What "Send all keys" sends the guest that the window would otherwise act on. Most Linux
-/// desktops take Alt+Space before baud sees it, so there it names no key.
+/// What "Send all keys" sends the guest that the window would otherwise act on, a pop-out's
+/// tab keys included. Most Linux desktops take Alt+Space before baud sees it, so there it names
+/// only the tab keys.
 const ALL_KEYS_HELP: &str = if cfg!(target_os = "macos") {
-    "⌘W and ⌘M go to the machine instead of this window"
+    "⌘W, ⌘M and the tab keys ⌘⇧[ and ⌘⇧] go to the machine instead of this window"
 } else if cfg!(windows) {
-    "Alt+F4 and Alt+Space go to the machine instead of this window"
+    "Alt+F4, Alt+Space and the tab keys Ctrl+Page Up and Ctrl+Page Down go to the machine instead of this window"
 } else {
-    "Keys this window would act on go to the machine, unless the desktop takes them first"
+    "The tab keys Ctrl+Page Up and Ctrl+Page Down, and other keys this window would act on, go to the machine, unless the desktop takes them first"
 };
 
 /// View toggles for the guest's resolution, the connection stats bar and where the window's own

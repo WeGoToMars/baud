@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use baud_console::{ConsoleSession, ConsoleStatus, ConsoleView, FitShortfall, Protocol};
+use baud_console::{
+    ConsoleSession, ConsoleStatus, ConsoleView, FitShortfall, Protocol, WindowKeys,
+};
 use baud_core::video_memory_for;
 use rune::{El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Spinner};
@@ -13,18 +15,19 @@ use crate::State;
 
 /// The main pane while a console is open.
 pub fn pane(c: &Console, show_stats: bool, fit: bool, locked: bool, k: &Kit) -> El {
-    pane_at(c, Place::Main, show_stats, fit, locked, k)
+    pane_at(c, Place::Main, show_stats, fit, locked, None, k)
 }
 
 /// A console's screen with its status bar, or why there's no screen. With `fit`, the guest's
 /// resolution follows the screen's size. `locked` is whether the window holds the pointer
-/// locked (`Cx::pointer_locked`).
+/// locked (`Cx::pointer_locked`). `keys` are the window's own, if it has any.
 pub fn pane_at(
     c: &Console,
     place: Place,
     show_stats: bool,
     fit: bool,
     locked: bool,
+    keys: Option<WindowKeys>,
     k: &Kit,
 ) -> El {
     // A link's console has no fresh ticket to reconnect with.
@@ -51,8 +54,11 @@ pub fn pane_at(
         .key("console")
         .fit_guest(fit)
         .all_keys(c.all_keys)
-        .pointer_locked(locked)
-        .build::<State>();
+        .pointer_locked(locked);
+    if let Some(keys) = keys {
+        screen = screen.window_keys(keys);
+    }
+    let mut screen = screen.build::<State>();
     let short = session
         .fit_shortfall()
         .filter(|sh| connected.is_some() && c.fit_hint_hidden != Some(sh.asked));

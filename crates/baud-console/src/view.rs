@@ -9,8 +9,8 @@ use std::rc::Rc;
 use baud_core::tuning::WHEEL_NOTCH;
 use baud_rfb::{InputEvent, InputPolicy, buttons, key_for_code};
 use rune::{
-    Color, Drag, El, Phase, PhysicalInput, PointerButton, SurfaceFit, SurfacePlace, Tx, WheelEvent,
-    col, el, text,
+    Color, Drag, El, Mods, Phase, PhysicalInput, PhysicalKeyCode, PointerButton, SurfaceFit,
+    SurfacePlace, Tx, WheelEvent, col, el, text,
 };
 
 use crate::session::{ConsoleMonitor, ConsoleSession, ConsoleStatus};
@@ -32,7 +32,11 @@ pub struct ConsoleView {
     fit_guest: bool,
     all_keys: bool,
     locked: bool,
+    window_keys: Option<WindowKeys>,
 }
+
+/// Whether the window acts on a key, held with these modifiers.
+pub type WindowKeys = fn(PhysicalKeyCode, Mods) -> bool;
 
 impl ConsoleView {
     pub fn new(session: &ConsoleSession) -> ConsoleView {
@@ -42,6 +46,7 @@ impl ConsoleView {
             fit_guest: false,
             all_keys: false,
             locked: false,
+            window_keys: None,
         }
     }
 
@@ -71,6 +76,13 @@ impl ConsoleView {
     /// takes only relative motion gets buttons and the wheel only while it does.
     pub fn pointer_locked(mut self, on: bool) -> ConsoleView {
         self.locked = on;
+        self
+    }
+
+    /// The app's keys, such as switching tabs, that stay with the window as its own shortcuts
+    /// do, unless [`Self::all_keys`] is on.
+    pub fn window_keys(mut self, keys: WindowKeys) -> ConsoleView {
+        self.window_keys = Some(keys);
         self
     }
 
@@ -235,7 +247,10 @@ impl ConsoleView {
         });
 
         let (keys, all) = (s.clone(), self.all_keys);
-        e.on_physical_input(move |_: &mut S, ev: &PhysicalInput, tx| physical(&keys, all, ev, tx))
+        let window = self.window_keys.filter(|_| !all);
+        e.on_physical_input(move |_: &mut S, ev: &PhysicalInput, tx| {
+            physical(&keys, all, window, ev, tx)
+        })
     }
 }
 
@@ -305,7 +320,13 @@ fn screen(key: String, status: &ConsoleStatus, frames: u64, pixels: &rune::Pixel
 /// Unless `all`, a key the window or a menu would act on if nobody took it stays with them, as
 /// everywhere on the desktop: ⌘W and ⌘M on a Mac (or what System Settings maps Close and
 /// Minimize to), Alt+F4 on Windows, and Alt+Space's window menu on Windows and Linux.
-fn physical(s: &ConsoleSession, all: bool, ev: &PhysicalInput, tx: &Tx) -> bool {
+fn physical(
+    s: &ConsoleSession,
+    all: bool,
+    window: Option<WindowKeys>,
+    ev: &PhysicalInput,
+    tx: &Tx,
+) -> bool {
     match ev {
         // The window's menu, or the window going away, takes the keyboard, so the releases of
         // keys held with this one (Alt of Alt+Space) may never come back here: the guest lets
@@ -314,6 +335,7 @@ fn physical(s: &ConsoleSession, all: bool, ev: &PhysicalInput, tx: &Tx) -> bool 
             s.input(InputEvent::ReleaseKeys);
             false
         }
+        PhysicalInput::Key { key, mods, .. } if window.is_some_and(|w| w(*key, *mods)) => false,
         PhysicalInput::Key { key, pressed, .. } => {
             match rune::dom_code(*key).and_then(key_for_code) {
                 Some(k) => {

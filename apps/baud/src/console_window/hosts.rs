@@ -3,11 +3,11 @@
 //! least one, and the last one leaving closes it.
 
 use baud_core::tuning::WINDOW_SLOTS as SLOTS;
-use rune::{AppHandle, WindowHandle, WindowPlacement};
+use rune::{AppHandle, PointerPress, WindowHandle, WindowPlacement};
 use rune_kit::shell::TabDragState;
 
 use crate::State;
-use crate::console::{self, Console, Place};
+use crate::console::{self, Console, Place, SessionId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -31,6 +31,8 @@ pub struct Host {
     pub active: usize,
     /// The tab strip's drags.
     pub drag: TabDragState,
+    /// The tab whose menu is open, and where it opened.
+    pub menu: Option<(SessionId, PointerPress)>,
     /// Where the console it opened for came from, to go back to if it can't open.
     pub(super) from: Option<Origin>,
 }
@@ -61,6 +63,8 @@ pub struct ConsoleWindows {
     pub app: Option<AppHandle<State>>,
     /// Where a PiP window last was, with its display's scale, for the next one.
     pub(super) pip_frame: Option<WindowPlacement>,
+    /// For a tab strip's late drag event, after its window closed.
+    spare_drag: TabDragState,
 }
 
 impl ConsoleWindows {
@@ -100,6 +104,7 @@ impl ConsoleWindows {
             tabs: vec![i],
             active: i,
             drag: TabDragState::new(),
+            menu: None,
             from,
         });
         self.hosts.len() - 1
@@ -119,10 +124,18 @@ impl ConsoleWindows {
         Some(self.hosts.remove(h))
     }
 
-    /// The pop-out windows, as their title bars name them: by the console each shows.
-    pub fn popouts(&self) -> impl Iterator<Item = (&str, &str)> {
+    /// The pop-out windows' keys, and the slot each shows.
+    pub fn popouts(&self) -> impl Iterator<Item = (&str, usize)> {
         let popouts = self.hosts.iter().filter(|h| h.mode == Mode::PopOut);
-        popouts.filter_map(|h| Some((h.key.as_str(), self.slots[h.active].as_ref()?.name.as_str())))
+        popouts.map(|h| (h.key.as_str(), h.active))
+    }
+
+    /// Window `key`'s tab drags.
+    pub(super) fn drag(&mut self, key: &str) -> &mut TabDragState {
+        match self.hosts.iter_mut().find(|h| h.key == key) {
+            Some(h) => &mut h.drag,
+            None => &mut self.spare_drag,
+        }
     }
 
     /// The slot in window `key` whose console's connection is `id` (a tab's id), if it's

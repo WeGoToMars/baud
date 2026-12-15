@@ -218,8 +218,8 @@ fn show(
     }
     console_window::open(s, tx, vm, name, seen).map_err(|full| {
         ToolError(format!(
-            "Every console window is in use ({full}); ask the owner to close one, or use \
-             console_close on one an agent opened."
+            "No more consoles can open outside the main window ({full} are open); ask the owner \
+             to close one, or use console_close on one an agent opened."
         ))
     })?;
     Ok(false)

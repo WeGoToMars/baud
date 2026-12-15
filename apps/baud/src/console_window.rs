@@ -7,6 +7,7 @@
 //! `Console`, never its connection.
 
 mod hosts;
+mod tabs;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -31,6 +32,7 @@ pub use hosts::{
     ConsoleWindows, Mode, console, console_mut, consoles, find, free_slot, select, shown,
 };
 use hosts::{Origin, adopt, unhost};
+pub use tabs::title;
 
 /// Brings a console's window to the front.
 pub fn focus(w: &ConsoleWindows, i: usize) {
@@ -118,24 +120,28 @@ pub fn detach(s: &mut State, tx: &mut Tx, i: usize) {
     new_window(s, tx, Mode::PopOut, i, from);
 }
 
-/// Moves the main pane's console into a tab of pop-out `to`, beside what it shows, or of the
-/// last pop-out to open for `None`: with none, into a new one. It needs a free slot.
+/// Moves the main pane's console into pop-out `to` as its last tab; with no window to go to,
+/// into a new one. It needs a free slot.
 pub fn to_tab(s: &mut State, tx: &mut Tx, to: Option<&str>) {
-    let w = &s.ui.console_windows;
-    let key = match to {
-        Some(key) => key.to_owned(),
-        None => match w.popouts().last() {
-            Some((key, _)) => key.to_owned(),
-            None => return pop_out(s, tx, Place::Main),
-        },
+    let Some(key) = to else {
+        return pop_out(s, tx, Place::Main);
     };
-    let Some(i) = free_slot(s).filter(|_| w.host(&key).is_some()) else {
+    let w = &s.ui.console_windows;
+    let to_popout = w.host(key).is_some_and(|h| h.mode == Mode::PopOut);
+    let Some(i) = free_slot(s).filter(|_| to_popout) else {
         return;
     };
     let Some(console) = take_main(s) else { return };
     s.ui.console_windows.slots[i] = Some(console);
-    adopt(s, &key, i, None);
+    adopt(s, key, i, None);
     focus(&s.ui.console_windows, i);
+}
+
+/// The pop-out windows' keys and titles, for a menu of where a console can go.
+pub fn popouts(s: &State) -> Vec<(String, String)> {
+    let w = &s.ui.console_windows;
+    let shown = |(key, i): (&str, usize)| Some((key.to_owned(), title(s, console(s, i)?)));
+    w.popouts().filter_map(shown).collect()
 }
 
 /// The main pane's console, leaving it: its menu and dialog close, and it lets go of what it
@@ -246,11 +252,10 @@ fn new_window(s: &mut State, tx: &mut Tx, mode: Mode, i: usize, from: Option<Ori
 fn open_window(s: &mut State, tx: &mut Tx, h: usize) {
     let frame = s.ui.console_windows.pip_frame;
     let stats = s.ui.console_stats;
-    let w = &mut s.ui.console_windows;
-    let host = w.host_at(h);
+    let host = s.ui.console_windows.host_at(h);
     let (key, mode, i) = (host.key.clone(), host.mode, host.active);
-    let Some(c) = w.slots[i].as_ref() else { return };
-    let name = c.name.clone();
+    let Some(c) = console(s, i) else { return };
+    let name = title(s, c);
     let screen = c.session().and_then(|s| s.size());
     let window = match mode {
         Mode::PopOut => tx.open_shared_window(popout_spec(key, name, popout_size(screen, stats))),
@@ -321,6 +326,7 @@ pub fn popout_spec(key: String, name: String, size: (f32, f32)) -> SharedWindowS
             drag_regions: false,
         })
         .on_focus(popout_focus)
+        .on_key(tabs::on_key)
         .poll(popout_poll)
         .on_open_failed(|s, _, tx| reap(s, tx))
         .on_close(on_close)
@@ -388,17 +394,18 @@ fn on_close(s: &mut State, tx: &mut Tx) {
     }
 }
 
-/// Keeps a pop-out's title up to date: the machine's name, then "● REC 02:13" while its
-/// console records. Also samples its console's status bar numbers, and puts a finished
-/// screenshot on the clipboard, which the main window doesn't do while it's hidden.
+/// Keeps a pop-out's title up to date: the name of the machine it shows, then "● REC 02:13"
+/// while that console records. Also samples its console's status bar numbers, and puts a
+/// finished screenshot on the clipboard, which the main window doesn't do while it's hidden.
 fn popout_poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     crate::attention::on_poll(s, tx);
     let Some((_, i, c)) = shown(s, tx.window_key()) else {
         return false;
     };
+    let name = title(s, c);
     let title = match console::record::badge(c) {
-        Some(badge) => format!("{} {badge}", c.name),
-        None => c.name.clone(),
+        Some(badge) => format!("{name} {badge}"),
+        None => name,
     };
     crate::wake(tx, crate::Wake::Recording, console::record::next_tick(c));
     tx.set_title(title);
@@ -424,14 +431,27 @@ fn pip_focus(s: &mut State, focused: bool, tx: &mut Tx) {
     }
 }
 
-/// A pop-out window: the console's toolbar over its screen.
+/// A pop-out window: its tabs, if it has more than one, over the toolbar and screen of the
+/// console it shows.
 fn popout_view(s: &State, cx: &mut Cx<State>) -> El {
     let k = crate::view::kit(cx, cx.system_dark());
-    let Some((_, i, c)) = shown(s, cx.window_key()) else {
+    let Some((host, i, c)) = shown(s, cx.window_key()) else {
         return el().key("console-gone").w_full().h_full().fill(k.c.bg_base);
     };
     let place = Place::Slot(i);
     let mut layer = Vec::new();
+    let strip = tabs::strip(s, host, cx, &k, &mut layer).map(|strip| {
+        row()
+            .key("console-tab-bar")
+            .w_full()
+            .px(6.0)
+            .py(4.0)
+            .fill(k.c.bg_deep)
+            .border_sides([0.0, 0.0, 0.5, 0.0], k.c.border_muted)
+            .child(strip)
+    });
+    // Its tab keys stay with the window, unless "Send all keys" sends them on.
+    let keys = (host.tabs.len() > 1).then_some(tabs::window_keys as baud_console::WindowKeys);
     let tools = console::toolbar(s, place, &k, &mut layer);
     // Keys on the left, where the console goes on the right.
     let bar = row()
@@ -451,6 +471,7 @@ fn popout_view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
+        .children(strip)
         .child(bar)
         .child(el().w_full().grow(1.0).min_h(0.0).child(console::pane_at(
             c,
@@ -458,6 +479,7 @@ fn popout_view(s: &State, cx: &mut Cx<State>) -> El {
             s.ui.console_stats,
             s.ui.console_fit,
             cx.pointer_locked(),
+            keys,
             &k,
         )));
     console::type_text_dialog(s, place, &k, &mut layer);

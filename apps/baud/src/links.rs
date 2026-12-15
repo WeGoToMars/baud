@@ -195,8 +195,8 @@ fn ticket(s: &mut State, tx: &mut Tx, link: Link) {
 }
 
 /// A console with no VM row, named `name` for now, waiting for its connection in a new pop-out
-/// window. `None` when every console window is taken, which a notice says: the link's ticket is
-/// left unused.
+/// window. `None` when no more consoles can open outside the main window, which a notice says:
+/// the link's ticket is left unused.
 fn place(s: &mut State, tx: &mut Tx, name: &str) -> Option<ObjectRef> {
     // An identity of its own, which no connection's machine has.
     let id = ObjectRef::new(ConnectionId::new(), ObjectKind::Vm, "link");
@@ -210,7 +210,10 @@ fn place(s: &mut State, tx: &mut Tx, name: &str) -> Option<ObjectRef> {
         Err(names) => {
             notify(
                 s,
-                format!("Every console window is in use ({names}). Close one first."),
+                format!(
+                    "No more consoles can open outside the main window. Close one of these \
+                     first: {names}."
+                ),
             );
             None
         }

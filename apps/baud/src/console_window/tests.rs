@@ -219,8 +219,8 @@ fn svec<const N: usize>(names: [&str; N]) -> Vec<String> {
     names.map(str::to_owned).to_vec()
 }
 
-/// Open in tab: with no pop-out, a new one; with one, a tab there; with several, the one asked
-/// for. A link's console stays out of the main pane.
+/// Open in a tab: with no window to go to, a new one; else a tab in the one asked for. A link's
+/// console stays out of the main pane.
 #[test]
 fn the_main_console_moves_into_a_tab() {
     let mut rt = rt(None, SIZE);
@@ -231,7 +231,7 @@ fn the_main_console_moves_into_a_tab() {
     to_main_pane(&mut rt, "a");
     rt.update(|s, tx| to_tab(s, tx, None));
     to_main_pane(&mut rt, "b");
-    rt.update(|s, tx| to_tab(s, tx, None));
+    rt.update(|s, tx| to_tab(s, tx, Some("console-popout-0")));
     check(&mut rt);
     assert!(rt.state.ui.console.is_none());
     assert_eq!(
