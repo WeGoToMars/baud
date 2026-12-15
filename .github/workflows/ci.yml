@@ -180,7 +180,7 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           body: |
             # baud ${{ github.ref_name }}
-            - **Linux:** Install baud on NixOS and other Linux with the Nix flake (x86_64 and aarch64). The Alpine (`musl`) archives are no longer published; [INSTALL.md](https://github.com/WeGoToMars/baud/blob/${{ github.ref_name }}/INSTALL.md) has a best-effort source build instead.
+            -
 
             ## Get started
             Download the file for your system, then follow its steps in [INSTALL.md](https://github.com/WeGoToMars/baud/blob/${{ github.ref_name }}/INSTALL.md):
