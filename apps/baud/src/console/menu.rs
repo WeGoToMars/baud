@@ -1,6 +1,6 @@
 //! Console toolbar dropdowns that give keyboard focus back to the guest when they close.
 
-use rune::{El, Icon, Tx};
+use rune::{El, Icon};
 use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, Placement};
 
 use crate::{Popup, State};
@@ -19,8 +19,7 @@ pub struct MenuButton {
 }
 
 impl MenuButton {
-    /// Builds the button and adds the open menu to `layer`. With no guest screen, Rune returns
-    /// focus to the button when the menu closes.
+    /// Builds the button and returns focus to the guest when its menu closes.
     pub fn build(
         self,
         s: &State,
@@ -44,17 +43,13 @@ impl MenuButton {
             .label(self.label)
             .trigger(trigger)
             .open(open)
-            // The menu would hand focus back to its button; the keyboard belongs to the guest.
-            .on_close_tx(|s: &mut State, tx: &mut Tx| {
-                s.ui.popup = Popup::None;
-                tx.focus_when_shown("console", false);
-            })
+            .focus_return("console")
+            .on_close(done)
             .build(k, layer)
     }
 }
 
-/// Closes the open menu and gives the keyboard back to the guest, for a menu item that's done.
-pub fn done(s: &mut State, tx: &mut Tx) {
+/// Selecting an item still has to close the controlled menu.
+pub fn done(s: &mut State) {
     s.ui.popup = Popup::None;
-    tx.focus_when_shown("console", false);
 }

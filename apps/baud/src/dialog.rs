@@ -11,7 +11,7 @@ use std::sync::Arc;
 use baud_core::{ConnectionId, LocalImage, ObjectRef, PowerState, Provider};
 use baud_engine::{Command, Engine, NoticeKind};
 use rune::machine::Attempt;
-use rune::{El, ScrollSpec, col, el, row, text};
+use rune::{El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Callout, Field, Kit};
 
 use crate::{Modal, State};
@@ -177,20 +177,6 @@ pub fn field(label: &str, problem: Option<String>, control: El, k: &Kit) -> El {
     fl.error_opt(problem).build(k)
 }
 
-/// A form's body, padded to the dialog's header: a window too short for it scrolls it, so the
-/// footer's buttons stay in reach and nothing is drawn under them.
-pub fn body(form: El, k: &Kit) -> El {
-    let pad = crate::view::dialog_padding(k);
-    col()
-        .w_full()
-        .shrink()
-        .min_h(0.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(form.px(pad).pb(pad))
-}
-
 /// Why something failed, in a dialog's red small type: in its footer, or inline.
 pub fn failure(why: &str, k: &Kit) -> El {
     text(why.to_owned())
@@ -228,7 +214,6 @@ pub fn unready<T>(
     k: &Kit,
 ) -> El {
     match load {
-        // In a column, as `body` pads what it's given, which would replace the callout's own.
         Load::Failed(why) => col().w_full().child(
             Callout::danger()
                 .role("alert")

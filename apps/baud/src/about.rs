@@ -126,7 +126,7 @@ fn shown(notes: Option<&str>, k: &Kit) -> El {
         .missing_image(MissingImage::AltText)
         .on_link_tx(|_: &mut State, url: &str, tx: &mut Tx| {
             // Only web and mail links open; others do nothing.
-            let _ = tx.open_url(url);
+            let _ = tx.open_url_redacted(url);
         })
         .build(k)
         .key("notes")

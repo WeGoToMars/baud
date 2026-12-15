@@ -7,7 +7,7 @@ use rune::{El, Icon, Tx, col, el, row, text};
 use rune_kit::{Kit, Menu, MenuItem, Placement};
 
 use super::capture::Note;
-use super::menu::{self, MenuButton};
+use super::menu::MenuButton;
 use super::{Console, Place, ToolMenu, at, at_mut, open_type_text};
 use crate::{Popup, State};
 
@@ -35,7 +35,7 @@ fn current<'a>(
 }
 
 fn send(s: &mut State, place: Place, tx: &mut Tx) {
-    menu::done(s, tx);
+    super::menu::done(s);
     let Some(session) = at(s, place).and_then(Console::session).cloned() else {
         return;
     };
@@ -62,7 +62,7 @@ fn send(s: &mut State, place: Place, tx: &mut Tx) {
 }
 
 fn copy(s: &mut State, place: Place, tx: &mut Tx) {
-    menu::done(s, tx);
+    super::menu::done(s);
     let Some(session) = at(s, place).and_then(Console::session).cloned() else {
         return;
     };

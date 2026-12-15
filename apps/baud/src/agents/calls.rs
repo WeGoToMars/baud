@@ -323,7 +323,7 @@ fn picture(s: &State, i: usize, title: &str, k: &Kit) -> Option<El> {
 
 /// The screenshot the owner clicked, over the window at full size, as rune-kit previews an
 /// image: it zooms and pans, and Escape or a click beside it closes it.
-pub fn full_size(s: &State, k: &Kit, window: (f32, f32), reduced_motion: bool) -> Option<El> {
+pub fn full_size(s: &State, k: &Kit, reduced_motion: bool) -> Option<El> {
     let shots = &s.mcp.window.shots;
     let p = &shots.pictures[shots.full?];
     p.png.as_ref()?;
@@ -331,8 +331,9 @@ pub fn full_size(s: &State, k: &Kit, window: (f32, f32), reduced_motion: bool) -
     let image = el().key("call-shot-full").pixels(&p.pixels);
     let natural = [w as f32, h as f32];
     let preview = Preview::new(|s: &mut State| &mut s.mcp.window.shots.zoom, natural, image)
+        .focus_return(format!("call-shot/{}", shots.full?))
         .on_close(|s: &mut State, _| s.mcp.window.shots.full = None);
-    Some(preview.build(&shots.zoom, k, [window.0, window.1], reduced_motion))
+    Some(preview.build_auto(&shots.zoom, k, reduced_motion))
 }
 
 /// Allow from now on ▾, while the call would be blocked or asked about now, and Block ▾, while

@@ -472,7 +472,9 @@ pub fn dialog(f: &ConnectForm, k: &Kit, layer: &mut Vec<El>) {
         .width(460.0)
         .close_disabled(committing)
         .on_close(close)
-        .child(dialog::body(form, k))
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(form)
         .footer(buttons)
         .build(k, layer);
 }

@@ -148,8 +148,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let body = match tab {
         Tab::Calls => {
             let calls = calls::tab(s, &k, &mut layer);
-            let (size, still) = (cx.window_size(), cx.is_reduced_motion());
-            layer.extend(calls::full_size(s, &k, size, still));
+            layer.extend(calls::full_size(s, &k, cx.is_reduced_motion()));
             calls
         }
         Tab::Permissions => permissions::tab(s, &k),

@@ -275,7 +275,9 @@ pub fn dialog(s: &State, f: &HardwareForm, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(460.0)
         .on_close(dialog::close)
-        .child(dialog::body(body, k))
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(body)
         .footer(buttons)
         .build(k, layer);
     layer.extend(popups);

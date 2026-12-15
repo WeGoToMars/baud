@@ -307,7 +307,9 @@ pub fn dialog(f: &Form, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(400.0)
         .on_close(dialog::close)
-        .child(dialog::body(body.key(format!("{key}-form")), k))
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(body.key(format!("{key}-form")))
         .footer(buttons)
         .build(k, layer);
     layer.extend(popups);
