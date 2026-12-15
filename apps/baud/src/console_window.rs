@@ -421,6 +421,7 @@ fn popout_view(s: &State, cx: &mut Cx<State>) -> El {
             place,
             s.ui.console_stats,
             s.ui.console_fit,
+            cx.pointer_locked(),
             &k,
         )));
     console::type_text_dialog(s, place, &k, &mut layer);

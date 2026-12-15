@@ -140,7 +140,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     );
 
     let main = match &s.ui.console {
-        Some(c) => crate::console::pane(c, s.ui.console_stats, s.ui.console_fit, &k),
+        Some(c) => {
+            let locked = cx.pointer_locked();
+            crate::console::pane(c, s.ui.console_stats, s.ui.console_fit, locked, &k)
+        }
         None => machines(s, &k, now),
     };
     // A window that has just narrowed or widened shows the sidebar as `fit_sidebar` will leave

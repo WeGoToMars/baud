@@ -31,6 +31,7 @@ pub struct ConsoleView {
     key: String,
     fit_guest: bool,
     all_keys: bool,
+    locked: bool,
 }
 
 impl ConsoleView {
@@ -40,6 +41,7 @@ impl ConsoleView {
             key: "console".into(),
             fit_guest: false,
             all_keys: false,
+            locked: false,
         }
     }
 
@@ -62,6 +64,13 @@ impl ConsoleView {
     /// with the window, as everywhere on the desktop.
     pub fn all_keys(mut self, on: bool) -> ConsoleView {
         self.all_keys = on;
+        self
+    }
+
+    /// Whether the window holds the pointer locked ([`rune::Cx::pointer_locked`]). A guest that
+    /// takes only relative motion gets buttons and the wheel only while it does.
+    pub fn pointer_locked(mut self, on: bool) -> ConsoleView {
+        self.locked = on;
         self
     }
 
@@ -99,16 +108,16 @@ impl ConsoleView {
         // wheel reach it only while captured, as its pointer isn't under ours; the capturing
         // click itself doesn't.
         let relative = s.absolute_pointer() == Some(false);
+        let captured = relative && self.locked;
         if relative {
             let motion = s.clone();
             e = e.pointer_lock(move |_: &mut S, [dx, dy], tx: &mut Tx| {
                 let per_point = guest_per_point(motion.size(), element.get(), tx.scale());
-                let mut c = motion.pointer_capture();
-                c.on = true;
-                let [x, y] = [c.rest[0] + dx * per_point, c.rest[1] + dy * per_point];
+                let mut rest = motion.motion_rest();
+                let [x, y] = [rest[0] + dx * per_point, rest[1] + dy * per_point];
                 let whole = |v: f32| v.trunc().clamp(i16::MIN.into(), i16::MAX.into());
-                c.rest = [x - whole(x), y - whole(y)];
-                drop(c);
+                *rest = [x - whole(x), y - whole(y)];
+                drop(rest);
                 motion.input(InputEvent::Motion {
                     dx: whole(x) as i16,
                     dy: whole(y) as i16,
@@ -119,8 +128,6 @@ impl ConsoleView {
 
         let hover = s.clone();
         e = e.on_pointer_move_any(move |p, tx| {
-            // Pointer moves don't arrive while captured.
-            hover.pointer_capture().on = false;
             let point = guest_point(hover.size(), [p.x, p.y], [p.w, p.h], tx.scale(), false);
             if let Some((x, y)) = point {
                 let (_, held) = hover.pointer();
@@ -138,7 +145,7 @@ impl ConsoleView {
             .pointer_buttons([PointerButton::Secondary, PointerButton::Middle])
             .on_drag_any(move |d: &mut Drag, tx: &mut Tx| {
                 // A release always goes, so no button stays held in the guest.
-                if relative && !drag.pointer_capture().on && d.phase != Phase::Up {
+                if relative && !captured && d.phase != Phase::Up {
                     tx.live_only();
                     return;
                 }
@@ -175,7 +182,7 @@ impl ConsoleView {
             let Some((x, y)) = wheel.pointer().0 else {
                 return false;
             };
-            if relative && !wheel.pointer_capture().on {
+            if relative && !captured {
                 return false;
             }
             // Vertical is the delta before Rune turns Shift+wheel horizontal: the guest has
@@ -360,7 +367,69 @@ fn guest_per_point(size: Option<(u16, u16)>, element: [f32; 2], scale: f32) -> f
 
 #[cfg(test)]
 mod tests {
-    use super::{guest_per_point, guest_point};
+    use baud_core::tuning::WHEEL_NOTCH;
+    use baud_rfb::{FrameSink, InputPolicy, RfbEvent};
+    use rune::{Cx, Env, Key, KeyEvent, Runtime};
+
+    use super::{ConsoleView, guest_per_point, guest_point};
+    use crate::ConsoleSession;
+    use crate::session::Sink;
+    use crate::session::tests::connected;
+
+    /// A session showing a black `w` × `h` screen in a 64 × 40 pt view at 1x, which locks the
+    /// pointer as Rune says. `relative` guests take only relative motion.
+    fn shown(
+        (w, h): (u16, u16),
+        relative: bool,
+    ) -> (
+        tokio::runtime::Runtime,
+        ConsoleSession,
+        Sink,
+        Runtime<ConsoleSession>,
+    ) {
+        let (tokio, session, mut sink) = connected(InputPolicy::Full, (w, h));
+        sink.event(RfbEvent::AbsolutePointer(!relative));
+        let view = |s: &ConsoleSession, cx: &mut Cx<ConsoleSession>| {
+            let locked = cx.pointer_locked();
+            ConsoleView::new(s)
+                .pointer_locked(locked)
+                .build::<ConsoleSession>()
+        };
+        let mut rt = Runtime::new(session.clone(), view, (64.0, 40.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        (tokio, session, sink, rt)
+    }
+
+    /// A guest that takes only relative motion gets the wheel only while the pointer is
+    /// locked: not before the click that locks it, and not once Escape lets it go.
+    #[test]
+    fn a_relative_guest_gets_the_wheel_only_while_the_pointer_is_locked() {
+        let (_tokio, session, _sink, mut rt) = shown((64, 40), true);
+        // A second apart, each notch is a wheel run of its own: Rune keeps a run with whoever
+        // took its first notch. `Runtime::wheel` would only scroll scroll views.
+        let notch = |rt: &mut Runtime<ConsoleSession>| {
+            rt.wheel_event(rune::WheelEvent::new(0.0, WHEEL_NOTCH).at(32.0, 20.0));
+            rt.frame(1.0);
+        };
+        notch(&mut rt);
+        assert_eq!(session.owner_input(), 0, "not locked yet");
+        rt.pointer_down(32.0, 20.0);
+        rt.pointer_up(32.0, 20.0);
+        rt.frame(0.0);
+        assert!(rt.pointer_locked());
+        assert_eq!(
+            session.owner_input(),
+            0,
+            "the click that locks it stays here"
+        );
+        notch(&mut rt);
+        assert_eq!(session.owner_input(), 1);
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(0.0);
+        assert!(!rt.pointer_locked());
+        notch(&mut rt);
+        assert_eq!(session.owner_input(), 1, "let go");
+    }
 
     #[test]
     fn letterboxed_mapping() {

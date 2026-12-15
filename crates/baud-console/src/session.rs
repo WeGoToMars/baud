@@ -112,16 +112,9 @@ struct Shared {
     owner_input: AtomicU64,
     /// Whether to fit the guest's resolution to the view, and the view's size.
     fit: watch::Sender<Fit>,
-    /// The view's relative pointer: whether it holds the pointer captured, and the motion not
-    /// sent yet (less than a guest pixel). Here, as views are rebuilt all the time.
-    capture: Mutex<PointerCapture>,
-}
-
-/// See [`Shared::capture`].
-#[derive(Default)]
-pub(crate) struct PointerCapture {
-    pub(crate) on: bool,
-    pub(crate) rest: [f32; 2],
+    /// The view's relative motion not sent yet: less than a guest pixel. Here, as views are
+    /// rebuilt all the time.
+    motion_rest: Mutex<[f32; 2]>,
 }
 
 /// What [`ConsoleSession::fit_guest`] and [`ConsoleSession::set_view_size`] asked for.
@@ -174,7 +167,7 @@ impl Shared {
             typing: Mutex::new(None),
             owner_input: AtomicU64::new(0),
             fit: watch::channel(Fit::default()).0,
-            capture: Mutex::default(),
+            motion_rest: Mutex::default(),
         }
     }
 
@@ -494,10 +487,10 @@ impl ConsoleSession {
         conn.as_ref().is_some_and(|c| c.set_clipboard(text))
     }
 
-    /// The view's relative pointer state ([`Shared::capture`]).
-    pub(crate) fn pointer_capture(&self) -> MutexGuard<'_, PointerCapture> {
+    /// The view's relative motion not sent yet ([`Shared::motion_rest`]).
+    pub(crate) fn motion_rest(&self) -> MutexGuard<'_, [f32; 2]> {
         self.shared
-            .capture
+            .motion_rest
             .lock()
             .unwrap_or_else(|e| e.into_inner())
     }
@@ -581,7 +574,7 @@ impl ConsoleMonitor {
 }
 
 /// Receives decoded output on the tokio task: copy pixels, hand them to Rune, done.
-struct Sink {
+pub(crate) struct Sink {
     shared: Arc<Shared>,
 }
 
@@ -701,14 +694,14 @@ impl FrameSink for Sink {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     use super::*;
     use crate::stats::Protocol;
 
     /// A session with no connection behind it, on its own runtime, fed through its sink: a
     /// black `w` × `h` screen.
-    fn connected(
+    pub(crate) fn connected(
         input: InputPolicy,
         (w, h): (u16, u16),
     ) -> (tokio::runtime::Runtime, ConsoleSession, Sink) {
