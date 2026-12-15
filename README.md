@@ -56,6 +56,17 @@ The package builds with the flake's own nixpkgs. To build it with yours instead,
 
 From a checkout, `nix build` leaves baud in `result/bin/baud`, and `nix develop` opens a shell for the cargo commands above, with Rust and, on Linux, the libraries baud loads.
 
+### Alpine and other musl-based Linux
+
+There are no prebuilt musl packages; building from source is best effort. Install Rust (with `rustup`) and `build-base`, build with musl linked dynamically (baud opens its graphics and windowing libraries at run time), and install those libraries:
+
+```sh
+RUSTFLAGS="-C target-feature=-crt-static" cargo build --release --locked -p baud
+apk add libgcc vulkan-loader mesa-vulkan-intel libx11 libxcb libxkbcommon-x11 wayland-libs-client
+```
+
+Replace `mesa-vulkan-intel` with your GPU's driver: `mesa-vulkan-ati` for AMD, `mesa-vulkan-nouveau` for NVIDIA, or `mesa-vulkan-swrast` without a GPU. Saving passwords needs a keyring such as GNOME Keyring or KWallet, and the file picker needs `xdg-desktop-portal`.
+
 ## Configuration
 
 Settings and connection profiles live in `connections.toml` (override with `BAUD_CONFIG_FILE`):
