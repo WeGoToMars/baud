@@ -14,7 +14,7 @@ impl Inner {
     /// The tasks the user started, from any client, newest first, console tickets left out:
     /// every one not finished, and a page of those that ended at or after `since`. Two reads,
     /// so a long task stays listed on a busy day. A record has no links and only the first
-    /// line of a failure, so each unfinished task is read for whether it may be cancelled, and
+    /// line of a failure, so each unfinished task is read for whether it may be canceled, and
     /// the newest failed ones for their whole message, kept for the next time.
     pub(crate) async fn own_tasks(&self, since: SystemTime) -> Result<Vec<TaskInfo>> {
         let me = &self.info.principal.name;

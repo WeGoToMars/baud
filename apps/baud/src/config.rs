@@ -501,7 +501,7 @@ pub async fn connect(profile: Profile) -> Result<Arc<dyn Provider>> {
     let p = profile.clone();
     let secret = tokio::task::spawn_blocking(move || p.secret())
         .await
-        .map_err(|_| Error::Cancelled)??;
+        .map_err(|_| Error::Canceled)??;
     connect_with(profile, secret).await
 }
 

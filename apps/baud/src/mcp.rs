@@ -268,7 +268,7 @@ pub fn read_token(s: &mut State) {
     }
 }
 
-/// Stops the server, if it runs: the accept loop ends, the calls in flight are cancelled and
+/// Stops the server, if it runs: the accept loop ends, the calls in flight are canceled and
 /// their asks withdrawn.
 pub fn stop(s: &mut State) {
     if let Some(running) = s.mcp.running.take() {
@@ -297,7 +297,7 @@ pub fn set_enabled(s: &mut State, on: bool) {
 }
 
 /// A new token, in place of the keychain's: every client needs the new one. The calls in
-/// flight are cancelled and their asks withdrawn now, and again when the new token takes over
+/// flight are canceled and their asks withdrawn now, and again when the new token takes over
 /// (a failed reset leaves the old one).
 pub fn reset_token(s: &mut State) {
     withdraw(s);

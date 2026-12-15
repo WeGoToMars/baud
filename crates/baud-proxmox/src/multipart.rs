@@ -36,7 +36,7 @@ pub fn content_type(boundary: &str) -> String {
 
 /// What goes before and after the file's bytes: the text `fields` in order, then the file
 /// part's headers; and the closing boundary. `filename` must already be safe to quote
-/// (PVE's normalised names are `[A-Za-z0-9_.-]`).
+/// (PVE's normalized names are `[A-Za-z0-9_.-]`).
 pub fn frame(boundary: &str, fields: &[(&str, &str)], filename: &str) -> (Bytes, Bytes) {
     let mut head = String::new();
     for (name, value) in fields {

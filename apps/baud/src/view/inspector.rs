@@ -37,7 +37,7 @@ pub(super) fn inspector(
         .connection(vm.r#ref.conn)
         .map_or("", |c| c.name.as_str());
 
-    // Coloured as the table's dot.
+    // Colored as the table's dot.
     let mut badges = row().key("badges").gap(6.0).flex_wrap().child(
         Badge::new(vm.power.label())
             .variant(match vm.power {

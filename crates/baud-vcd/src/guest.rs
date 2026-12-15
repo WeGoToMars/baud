@@ -85,7 +85,7 @@ pub(crate) fn thumbnail(kind: Option<&str>, body: Vec<u8>) -> Result<Option<Thum
         .ok_or_else(|| Error::Protocol("screen thumbnail: not a PNG".into()))
 }
 
-/// A PNG of any colour type as RGBA.
+/// A PNG of any color type as RGBA.
 fn png_rgba(bytes: &[u8]) -> Option<Thumbnail> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
@@ -220,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn every_colour_type_comes_out_rgba() {
+    fn every_color_type_comes_out_rgba() {
         use png::ColorType::{Grayscale, GrayscaleAlpha, Rgb, Rgba};
         let rgba = |color, pixel: &[u8]| {
             let mut png = Vec::new();

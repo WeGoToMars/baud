@@ -116,14 +116,14 @@ impl Calls {
         self.list_mut().iter().any(|c| c.status == Status::Running)
     }
 
-    /// Records a call as it starts. `cancelled` is its cancellation: the client's, or the
+    /// Records a call as it starts. `canceled` is its cancellation: the client's, or the
     /// server's stop; [`Calls::stop`] cancels the token it returns as well.
     pub fn start(
         self: &Arc<Self>,
         tool: &str,
         args: Option<&Map<String, Value>>,
         client: &str,
-        cancelled: &CancellationToken,
+        canceled: &CancellationToken,
     ) -> Handle {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let mut args = Value::Object(args.cloned().unwrap_or_default());
@@ -131,7 +131,7 @@ impl Calls {
         mask(&mut args);
         // A tool name is the agent's own text too, until the router refuses one it made up.
         let (tool, client) = (super::asks::plain(tool), super::asks::plain(client));
-        let stop = cancelled.child_token();
+        let stop = canceled.child_token();
         let call = Call {
             id,
             at: SystemTime::now(),
@@ -247,7 +247,7 @@ impl Calls {
 pub struct Handle {
     pub id: u64,
     calls: Arc<Calls>,
-    /// Cancelled by the owner's Stop, and with the call's own cancellation.
+    /// Canceled by the owner's Stop, and with the call's own cancellation.
     pub stop: CancellationToken,
     pub tool: Arc<str>,
     /// The arguments as given, compact with their keys sorted: the same call reads the same.
@@ -384,7 +384,7 @@ impl Ending {
 impl Drop for Ending {
     fn drop(&mut self) {
         if let Some(call) = self.0.take() {
-            call.finish("The call was cancelled.", Status::Stopped);
+            call.finish("The call was canceled.", Status::Stopped);
         }
     }
 }

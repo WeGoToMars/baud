@@ -258,7 +258,7 @@ pub(crate) fn reconfigure_body(
                 .and_then(|d| d.get("thinProvisioned"))
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            // The neighbour's own spelling, which the server just gave us.
+            // The neighbor's own spelling, which the server just gave us.
             let kind_json = near
                 .and_then(|d| d.get("adapterType"))
                 .filter(|a| a.is_object())

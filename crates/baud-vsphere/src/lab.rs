@@ -490,7 +490,7 @@ async fn appliance() {
 }
 
 /// The Activity list, with `BAUD_VSPHERE_TASKS=1`: a blank scratch VM (no network) powered on,
-/// then a memory snapshot of it, each read while it runs and cancelled if the server allows it,
+/// then a memory snapshot of it, each read while it runs and canceled if the server allows it,
 /// with the change feed running (a standalone host lists only its recent tasks). Every task
 /// listed is the session user's. The VM is deleted and a listing shows it gone.
 /// `BAUD_VSPHERE_REMOVE=baud-test-tasks` first removes one a failed run left.
@@ -542,8 +542,8 @@ async fn tasks() {
                 quiesce: false,
             };
             let snap = snaps.create(&vm, spec).await?;
-            let cancelled = lab::cancel_if_allowed(p, snap, mine, "memory snapshot").await?;
-            println!("  the snapshot cancelled: {cancelled}");
+            let canceled = lab::cancel_if_allowed(p, snap, mine, "memory snapshot").await?;
+            println!("  the snapshot canceled: {canceled}");
             Ok(())
         });
         let outcome = checks.catch_unwind().await;
@@ -773,10 +773,10 @@ async fn first_frame(endpoint: ConsoleEndpoint) -> Result<()> {
 
 /// `Provisioning`, all named `baud-test-<pid>-…`: an ISO upload, listed by `isos_at` (and one
 /// named `….ISO`, to see the search ignore case); a second upload under the same name and a
-/// cancelled one, both refused without leaving a `.part` file; a blank VM with that ISO
+/// canceled one, both refused without leaving a `.part` file; a blank VM with that ISO
 /// (`BAUD_VSPHERE_POWER=1` powers it on, without a network, and opens its console view-only
 /// until a frame arrives); VMs from a disk image and from an OVA with a qcow2 disk (converted
-/// on the way); and a cancelled import that leaves no VM. `BAUD_VSPHERE_PLACE` and
+/// on the way); and a canceled import that leaves no VM. `BAUD_VSPHERE_PLACE` and
 /// `BAUD_VSPHERE_NETWORK` (`none` for no NIC) pick by name (default: the first),
 /// `BAUD_VSPHERE_DISK` and `BAUD_VSPHERE_OVA` name images to import too. At the end it deletes
 /// the VMs and ISOs it made and checks nothing of the run is left.
@@ -878,20 +878,20 @@ async fn provisioning() {
                 ..up.clone()
             };
             isos.push(prov.upload_iso(upper, Progress::ignore()).await?);
-            let cancelled = Upload {
-                name: format!("{ours}cancelled.iso"),
+            let canceled = Upload {
+                name: format!("{ours}canceled.iso"),
                 ..up
             };
             let cancel_at = Some((Phase::Uploading, 4 << 20));
             let r = prov
-                .upload_iso(cancelled, progress("cancelled", cancel_at))
+                .upload_iso(canceled, progress("canceled", cancel_at))
                 .await;
             if let Ok(i) = &r {
                 isos.push(i.clone());
             }
             assert!(
-                matches!(r, Err(Error::Cancelled)),
-                "the cancelled upload: {r:?}"
+                matches!(r, Err(Error::Canceled)),
+                "the canceled upload: {r:?}"
             );
             assert_eq!(
                 partial(p, &store, &ours).await?,
@@ -946,27 +946,27 @@ async fn provisioning() {
             };
             create(spec("disk", network.clone(), source), "disk").await?;
 
-            println!("cancelled import from a disk image:");
+            println!("canceled import from a disk image:");
             let source = VmSource::Disk {
                 image,
                 grow_to_gib: None,
                 store: None,
             };
-            let cancelled = spec("disk-cancelled", None, source);
+            let canceled = spec("disk-canceled", None, source);
             let cancel_at = Some((Phase::Uploading, 1));
             match prov
-                .create_vm(cancelled, progress("cancelled disk", cancel_at))
+                .create_vm(canceled, progress("canceled disk", cancel_at))
                 .await
             {
-                Err(Error::Cancelled) => {}
+                Err(Error::Canceled) => {}
                 Ok(vm) => {
                     made.push(vm);
-                    return Err(fail("the cancelled import finished anyway"));
+                    return Err(fail("the canceled import finished anyway"));
                 }
-                Err(e) => return Err(fail(format!("the cancelled import: {e:?}"))),
+                Err(e) => return Err(fail(format!("the canceled import: {e:?}"))),
             }
-            let left = vms(p, &format!("{ours}disk-cancelled")).await?;
-            assert!(left.is_empty(), "the cancelled import left {left:?}");
+            let left = vms(p, &format!("{ours}disk-canceled")).await?;
+            assert!(left.is_empty(), "the canceled import left {left:?}");
 
             println!("VM from an OVA with a qcow2 disk:");
             write_raw_disk(&dir.join("appliance.img"), 32 << 20, 2 << 20);

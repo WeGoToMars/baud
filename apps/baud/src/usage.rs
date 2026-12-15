@@ -4,7 +4,7 @@
 //! While the section is open and on screen the engine keeps its usage fresh
 //! (`Command::WatchUsage`): current values every 20 seconds while it runs, plus the platform's
 //! history. Closing the section, scrolling it out of view, hiding the inspector, selecting
-//! another machine or the window going out of sight (minimised, hidden, covered) moves the watch
+//! another machine or the window going out of sight (minimized, hidden, covered) moves the watch
 //! on or ends it.
 
 use std::time::SystemTime;

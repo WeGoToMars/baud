@@ -57,7 +57,7 @@ impl Screen {
     }
 }
 
-/// Pixel `v` of an axis `from` long as a pixel of the same axis `to` long: pixel centres map
+/// Pixel `v` of an axis `from` long as a pixel of the same axis `to` long: pixel centers map
 /// onto each other, and the ends clamp.
 fn map(v: f64, from: f64, to: f64) -> f64 {
     ((v + 0.5) * to / from - 0.5)

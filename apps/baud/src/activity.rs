@@ -180,7 +180,7 @@ fn build(s: &State, item: &Item, k: &Kit) -> El {
     built.unwrap_or_else(col)
 }
 
-/// A task's row, labelled with its connection.
+/// A task's row, labeled with its connection.
 fn task(s: &State, t: &TaskInfo, k: &Kit) -> El {
     let conn = s
         .app

@@ -99,7 +99,7 @@ fn follows_a_server_task_to_its_vm_and_pages_through_history() {
 }
 
 #[test]
-fn cancelling_a_task_only_stops_the_confirmed_connections_task() {
+fn canceling_a_task_only_stops_the_confirmed_connections_task() {
     let engine = Engine::new();
     let (a, b) = (ConnectionId::new(), ConnectionId::new());
     let primary = MockProvider::new(a, "Build lab", demo_vms(a, SystemTime::now()));
@@ -129,8 +129,8 @@ fn cancelling_a_task_only_stops_the_confirmed_connections_task() {
 
     ui.click("task-cancel");
     ui.click("confirm-ok");
-    ui.wait_for("only the confirmed task to be cancelled", |rt| {
-        shows(rt, "Cancelled · Build lab") && shows(rt, "Running · Other lab")
+    ui.wait_for("only the confirmed task to be canceled", |rt| {
+        shows(rt, "Canceled · Build lab") && shows(rt, "Running · Other lab")
     });
     assert!(ui.find("task-cancel").is_none());
     assert_eq!(primary.calls(Call::CancelTask), 1);
@@ -139,7 +139,7 @@ fn cancelling_a_task_only_stops_the_confirmed_connections_task() {
 
 /// Activity reads at sign-in, as it's expanded and as a window shows again, which also retries
 /// a read that failed. While it lists a task baud doesn't follow that hasn't ended (one started
-/// elsewhere, or only cancelled from baud), it reads every `FEED_POLL` until none is left; then
+/// elsewhere, or only canceled from baud), it reads every `FEED_POLL` until none is left; then
 /// not again.
 #[test]
 fn activity_reads_again_while_a_task_baud_doesnt_follow_runs() {
@@ -195,7 +195,7 @@ fn activity_reads_again_while_a_task_baud_doesnt_follow_runs() {
     ui.pump_until("the read tried again", |s| !failed(s));
 }
 
-/// Hides the window and shows it again, as minimising it and back does.
+/// Hides the window and shows it again, as minimizing it and back does.
 fn hide_and_show(ui: &mut Rt) {
     ui.set_live_visible(false);
     ui.pump_until("baud hidden", |s| !crate::attention::awake(s));

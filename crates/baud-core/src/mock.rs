@@ -541,7 +541,7 @@ impl Tasks for MockProvider {
         .await
     }
 
-    /// Stops a running task that says it can be cancelled; anything else is refused.
+    /// Stops a running task that says it can be canceled; anything else is refused.
     async fn cancel(&self, task: &TaskRef) -> Result<()> {
         self.reply(Call::CancelTask, None, || {
             let mut inner = self.lock();
@@ -552,7 +552,7 @@ impl Tasks for MockProvider {
                     ctx: Self::ctx("cancel task"),
                 });
             };
-            t.state = TaskState::Cancelled;
+            t.state = TaskState::Canceled;
             t.cancellable = false;
             t.finished_at = Some(SystemTime::now());
             Ok(())

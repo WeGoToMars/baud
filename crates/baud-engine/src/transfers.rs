@@ -46,12 +46,12 @@ pub struct Transfer {
 pub enum TransferState {
     Running,
     /// Cancel was asked for; the provider is stopping and cleaning up.
-    Cancelling,
+    Canceling,
     /// The new VM, or the uploaded ISO.
     Done(Made),
     /// The user-facing reason.
     Failed(String),
-    Cancelled,
+    Canceled,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,7 +64,7 @@ impl Transfer {
     pub fn is_running(&self) -> bool {
         matches!(
             self.state,
-            TransferState::Running | TransferState::Cancelling
+            TransferState::Running | TransferState::Canceling
         )
     }
 
@@ -85,7 +85,7 @@ impl Transfer {
 }
 
 impl AppState {
-    /// Jobs still running (including ones being cancelled).
+    /// Jobs still running (including ones being canceled).
     pub fn running_transfers(&self) -> usize {
         self.transfers.iter().filter(|t| t.is_running()).count()
     }
@@ -215,7 +215,7 @@ pub(crate) fn upload_iso(shared: &Arc<Shared>, conn: ConnectionId, upload: Uploa
 }
 
 /// Starts creating a VM, uploading `iso` first (into `spec`'s blank source) when given. The ISO
-/// stays if the VM step then fails or is cancelled, for a retry. Returns the job's id.
+/// stays if the VM step then fails or is canceled, for a retry. Returns the job's id.
 pub(crate) fn create_vm(
     shared: &Arc<Shared>,
     conn: ConnectionId,
@@ -312,7 +312,7 @@ where
 }
 
 /// Runs job `id` until it ends. Once its session ends (a disconnect, another sign-in,
-/// quitting) the job is cancelled, conversions on blocking threads included, and gets the
+/// quitting) the job is canceled, conversions on blocking threads included, and gets the
 /// cleanup grace to remove what it made while the session waits to log out: `None` if that
 /// ran out.
 async fn run(
@@ -373,10 +373,10 @@ fn finish(
     shared.jobs.forget(id);
     let state = match outcome {
         None => TransferState::Failed(
-            "Cancelled, but removing what it left on the server took too long".into(),
+            "Canceled, but removing what it left on the server took too long".into(),
         ),
         Some(Ok(made)) => TransferState::Done(made),
-        Some(Err(Error::Cancelled)) => TransferState::Cancelled,
+        Some(Err(Error::Canceled)) => TransferState::Canceled,
         Some(Err(e)) => TransferState::Failed(e.user_message()),
     };
     let made_vm = match &state {
@@ -425,7 +425,7 @@ pub(crate) fn cancel(shared: &Shared, id: u64) {
             .find(|t| t.id == id && t.state == TransferState::Running)
         {
             Some(t) => {
-                t.state = TransferState::Cancelling;
+                t.state = TransferState::Canceling;
                 true
             }
             None => false,

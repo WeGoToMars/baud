@@ -171,7 +171,7 @@ pub fn submit(s: &mut State, what: String, send: impl FnOnce(&Engine, Done)) {
     send(engine, Box::new(done));
 }
 
-/// A labelled control with what's wrong with it under it, if anything.
+/// A labeled control with what's wrong with it under it, if anything.
 pub fn field(label: &str, problem: Option<String>, control: El, k: &Kit) -> El {
     let fl = Field::new().label(label).control(control);
     fl.error_opt(problem).build(k)

@@ -136,7 +136,7 @@ pub fn spec() -> SharedWindowSpec<State> {
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = crate::view::kit(cx, cx.system_dark());
-    // Text given no colour (headings, values, the clients) takes the kit's: Rune draws it white
+    // Text given no color (headings, values, the clients) takes the kit's: Rune draws it white
     // otherwise, which a light theme can't show.
     cx.foreground(k.c.text_base);
     let mut layer = Vec::new();
@@ -165,7 +165,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     rune_kit::root(base, layer)
 }
 
-/// The tabs, centred, and the server's state with a link that turns it on or off: an empty
+/// The tabs, centered, and the server's state with a link that turns it on or off: an empty
 /// side as wide as that one keeps the tabs in the middle. Near the window's narrowest the
 /// state keeps its words and the empty side gives way, so the tabs move left a little.
 fn header(s: &State, tabs: El, k: &Kit) -> El {

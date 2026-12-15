@@ -405,7 +405,7 @@ pub(crate) fn task_state(status: &str) -> TaskState {
         "running" | "expectingAction" => TaskState::Running,
         "success" => TaskState::Succeeded,
         "error" | "aborted" => TaskState::Failed,
-        "canceled" => TaskState::Cancelled,
+        "canceled" => TaskState::Canceled,
         _ => TaskState::Unknown,
     }
 }

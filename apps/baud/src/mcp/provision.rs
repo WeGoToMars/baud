@@ -13,7 +13,7 @@
 //! 4. starts the job and waits up to `wait_s` with progress, then answers with the activity, and
 //!    with the new machine once baud lists it, or that it's still on its way.
 //!
-//! Cancelling the call stops its wait, not the job, as closing the dialog does: `activity_cancel`
+//! Canceling the call stops its wait, not the job, as closing the dialog does: `activity_cancel`
 //! stops the job as the Activity list's Cancel does.
 
 pub(super) mod appliance;
@@ -423,7 +423,7 @@ pub async fn vm_create(b: &Bridge, p: CreateParams) -> Result<Value, ToolError> 
     let (id, mut out) = match job {
         Ok(done) => done,
         Err(ToolError(why)) => {
-            // An ISO that went up before the VM step failed or was cancelled stays for another
+            // An ISO that went up before the VM step failed or was canceled stays for another
             // try.
             let again = match kept {
                 Some((iso, store, Some(before))) => {
@@ -640,7 +640,7 @@ async fn read(
     let say = || "Reading the file".to_owned();
     let image = match b.wait_on(rx, CALL_WAIT, say).await? {
         Some(Ok(read)) => read.map_err(ToolError)?,
-        Some(Err(_)) => return Err(bridge::cancelled()),
+        Some(Err(_)) => return Err(bridge::canceled()),
         None => {
             return Err(ToolError(
                 "Reading the file took too long; call again.".into(),
@@ -679,7 +679,7 @@ async fn read(
 /// Starts the engine's job through `start` on the UI thread, as the dialog's button does, and
 /// waits up to `wait_s` for it to end, with its progress in the window's words. The answer is
 /// the job as activity_list shows it, and while it still runs, how to follow it; a job that
-/// failed or was cancelled is an error that says so.
+/// failed or was canceled is an error that says so.
 async fn run(
     b: &Bridge,
     doing: &str,
@@ -687,7 +687,7 @@ async fn run(
     start: impl FnOnce(&Engine) -> u64 + Send + 'static,
 ) -> Result<(u64, Value), ToolError> {
     let id = b.on_ui(move |s, _| s.engine.as_ref().map(start)).await?;
-    let id = id.ok_or_else(bridge::cancelled)?;
+    let id = id.ok_or_else(bridge::canceled)?;
     let ended = |app: &AppState| app.transfer(id).is_none_or(|t| !t.is_running());
     let say = |app: &AppState| match app.transfer(id) {
         Some(t) => format!("{doing}: {}", crate::format::transfer(t)),
@@ -705,7 +705,7 @@ async fn run(
     };
     let mut out = transfer(&app, &bridge::short_ids(&app), t, false);
     match &t.state {
-        TransferState::Running | TransferState::Cancelling => {
+        TransferState::Running | TransferState::Canceling => {
             out["note"] = format!("{doing}: {}.", crate::format::transfer(t)).into();
             out["hint"] = format!(
                 "Call activity_list with id \"transfer/{id}\" to follow it, or activity_cancel to \
@@ -720,8 +720,8 @@ async fn run(
                 why.trim_end_matches('.')
             )));
         }
-        TransferState::Cancelled => {
-            return Err(ToolError(format!("{doing} was cancelled.")));
+        TransferState::Canceled => {
+            return Err(ToolError(format!("{doing} was canceled.")));
         }
     }
     Ok((id, out))
@@ -742,7 +742,7 @@ async fn isos(b: &Bridge, conn: ConnectionId, place: &Place) -> Result<Vec<IsoIm
 
 /// " Uploads has install.iso (id …): …", when `store` holds an ISO called `name` now that it
 /// didn't hold `before`: the one a new VM's job uploaded before its VM step failed or was
-/// cancelled, which stays for another try.
+/// canceled, which stays for another try.
 async fn left(
     b: &Bridge,
     conn: ConnectionId,

@@ -386,7 +386,7 @@ fn chords_and_text_reach_the_guest_and_untypable_text_sends_nothing() {
     let why = refused(&lab.act("1024x768", actions));
     let said = "actions[1] (type): no US keyboard key types 'é'; nothing was sent.";
     assert_eq!(why, said);
-    // Over 4,000 characters, super held for a click, or a misspelt field: nothing is sent.
+    // Over 4,000 characters, super held for a click, or a misspelled field: nothing is sent.
     let long = json!([{"action": "type", "text": "a".repeat(4001)}]);
     let why = refused(&lab.act("1024x768", long));
     assert!(

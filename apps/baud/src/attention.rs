@@ -102,8 +102,8 @@ fn tell_shown(s: &State, before: bool) {
 }
 
 /// Flashes the main window when an upload or a new VM that was under way has finished or
-/// failed in `new`, the engine's latest state. A cancelled one doesn't flash, since the owner
-/// cancelled it.
+/// failed in `new`, the engine's latest state. A canceled one doesn't flash, since the owner
+/// canceled it.
 pub fn on_snapshot(s: &mut State, new: &AppState) {
     if transfer_ended(&s.app, new) {
         flash(&mut s.ui.attention);
@@ -178,9 +178,9 @@ mod tests {
     fn a_transfer_ending_asks_for_attention_but_a_cancel_or_an_old_one_doesnt() {
         let running = app(vec![transfer(1, TransferState::Running)]);
         let failed = app(vec![transfer(1, TransferState::Failed("full".into()))]);
-        let cancelled = app(vec![transfer(1, TransferState::Cancelled)]);
+        let canceled = app(vec![transfer(1, TransferState::Canceled)]);
         assert!(transfer_ended(&running, &failed));
-        assert!(!transfer_ended(&running, &cancelled));
+        assert!(!transfer_ended(&running, &canceled));
         assert!(!transfer_ended(&running, &running));
         // Already failed in the previous state, so it flashed then.
         assert!(!transfer_ended(&failed, &failed));

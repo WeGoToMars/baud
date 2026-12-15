@@ -252,7 +252,7 @@ fn poll_at(s: &mut State, now: Instant, wall: SystemTime, tx: &mut Tx) -> bool {
         | console::record::poll(s, tx)
         | guest::poll(s, now, tx)
         | media::poll(s, tx);
-    // Minimised, hidden or covered: no re-reads, no minute tick and no usage watch while no one
+    // Minimized, hidden or covered: no re-reads, no minute tick and no usage watch while no one
     // looks. Showing wakes `poll` once, which reads what has gone stale and restarts the watch.
     if !tx.window_visible() {
         usage::stop(s);
@@ -420,7 +420,7 @@ fn app(
     let on_change = app.handle();
     let windows = app.handle();
     // rune-kit's SplitView draws a 48 point title band; with the toolbar inside the framed
-    // pane (8 points down) the traffic lights centre on it at y = 8 + 17.
+    // pane (8 points down) the traffic lights center on it at y = 8 + 17.
     app.chrome(Chrome {
         full_size_content: true,
         traffic_lights: Some((16.0, 25.0)),
@@ -497,7 +497,7 @@ fn quit_cleanup(s: &mut State, done: QuitCleanup, _: &mut Tx) {
 }
 
 /// Stops the agent server and the recordings, takes the engine, and returns the sign-out: the
-/// recordings finish their files, cancelled uploads clean up, and every connection logs out. It
+/// recordings finish their files, canceled uploads clean up, and every connection logs out. It
 /// blocks, so it runs off the UI thread unless the session is ending.
 fn sign_out(s: &mut State) -> impl FnOnce() + Send + use<> {
     mcp::stop(s);
@@ -583,7 +583,7 @@ fn quit_requested(s: &mut State, _: &mut Tx) -> QuitResponse {
 }
 
 /// Whether a close or quit request waits to ask: running uploads and new VMs would be
-/// cancelled.
+/// canceled.
 fn ask_before_quit(s: &mut State) -> bool {
     let running = s.app.running_transfers();
     let ask = running > 0 && s.engine.is_some();

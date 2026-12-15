@@ -72,7 +72,7 @@ pub(crate) fn change<S, R>(
     R: Future<Output = ()> + Send + 'static,
 {
     let Some(session) = shared.session(vm.conn) else {
-        return later(shared, done, Err(Error::Cancelled.user_message()));
+        return later(shared, done, Err(Error::Canceled.user_message()));
     };
     let (sh, s, notice) = (shared.clone(), session.clone(), how.notice);
     let done = move |result: Result<(), String>| {

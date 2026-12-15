@@ -63,8 +63,8 @@ impl<'a> Job<'a> {
             .await
     }
 
-    /// Waits for a task. When `cancellable` and the call is cancelled, stops the task and
-    /// fails with [`Error::Cancelled`]. `Importing` reports the log's `(n%)` as it goes.
+    /// Waits for a task. When `cancellable` and the call is canceled, stops the task and
+    /// fails with [`Error::Canceled`]. `Importing` reports the log's `(n%)` as it goes.
     pub(super) async fn wait(&self, upid: &str, phase: Phase, cancellable: bool) -> Result<()> {
         let u = convert::parse_upid(upid)
             .ok_or_else(|| Error::Protocol(format!("not a task id: {upid}")))?;
@@ -80,11 +80,11 @@ impl<'a> Job<'a> {
             let info = info?;
             if info.state.is_terminal() {
                 if stopped_at.is_some() {
-                    return Err(Error::Cancelled);
+                    return Err(Error::Canceled);
                 }
                 return match info.state {
                     TaskState::Succeeded => Ok(()),
-                    TaskState::Cancelled => Err(Error::Cancelled),
+                    TaskState::Canceled => Err(Error::Canceled),
                     _ => Err(Error::TaskFailed {
                         task: TaskRef {
                             conn: self.inner.info.conn,
@@ -98,7 +98,7 @@ impl<'a> Job<'a> {
                 };
             }
             if stopped_at.is_some_and(|at| at.elapsed() > PROXMOX_STOP_WAIT) {
-                return Err(Error::Cancelled);
+                return Err(Error::Canceled);
             }
             if phase == Phase::Importing {
                 let path = format!("{base}/log?start={next_line}&limit=500");
@@ -113,7 +113,7 @@ impl<'a> Job<'a> {
                     }
                 }
             }
-            if cancellable && stopped_at.is_none() && self.progress.is_cancelled() {
+            if cancellable && stopped_at.is_none() && self.progress.is_canceled() {
                 let stopped = self
                     .client()
                     .call(Method::DELETE, &base, &[], "stop task")

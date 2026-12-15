@@ -154,8 +154,8 @@ fn finished(s: &mut State, attempt: Attempt, name: &str, result: Result<Option<S
                 ));
             }
         }
-        // Cancelled: given up or superseded, so there's nothing to show.
-        Err(Error::Cancelled) => {}
+        // Canceled: given up or superseded, so there's nothing to show.
+        Err(Error::Canceled) => {}
         Err(e) => {
             if let Modal::SignIn(f) = &mut s.ui.modal
                 && ours

@@ -1,5 +1,5 @@
 //! The Activity list's server tasks: the signed-in user's own tasks on each connection, read
-//! with `Tasks::recent` when the app asks, and cancelled from it. A list is marked for a reread
+//! with `Tasks::recent` when the app asks, and canceled from it. A list is marked for a reread
 //! when this app starts, cancels or loses track of a task there, when the change feed reports a
 //! task new to this app, and when a baud window shows again or an agent connects
 //! ([`Command::Shown`](crate::Command::Shown)). In between, a listed task shows what this app
@@ -281,7 +281,7 @@ mod tests {
         wait_for(&rx, |s| view(s, conn).read_at.is_none());
         engine.dispatch(Command::LoadActivity(conn));
         let s = wait_for(&rx, |s| read(s, conn));
-        assert_eq!(view(&s, conn).tasks[0].state, TaskState::Cancelled);
+        assert_eq!(view(&s, conn).tasks[0].state, TaskState::Canceled);
         assert!(s.notices.is_empty(), "{:?}", s.notices);
 
         // Listed running, but it ended on the server before the cancel reached it.

@@ -66,7 +66,7 @@ impl Shared {
 /// One call's view of the app: the snapshots, the UI thread, its cancellation and its progress.
 pub struct Bridge {
     shared: Arc<Shared>,
-    /// The call's cancellation: the client cancelled it or went away.
+    /// The call's cancellation: the client canceled it or went away.
     ct: CancellationToken,
     /// Where progress goes, when the request asked for it with a token.
     progress: Option<(Peer<RoleServer>, ProgressToken)>,
@@ -96,7 +96,7 @@ impl Bridge {
         let room = bridge.shared.calls.clone().acquire_owned();
         let permit = tokio::select! {
             permit = room => permit.ok(),
-            () = bridge.cancelled() => return Err(cancelled()),
+            () = bridge.canceled() => return Err(canceled()),
         };
         *bridge.permit.get_mut().unwrap_or_else(|e| e.into_inner()) = permit;
         Ok(bridge)
@@ -107,14 +107,14 @@ impl Bridge {
         self.shared.feed.borrow().clone()
     }
 
-    /// Returns a function that checks whether the call was cancelled or the server stopped.
+    /// Returns a function that checks whether the call was canceled or the server stopped.
     pub(super) fn cancellation(&self) -> impl Fn() -> bool + Send + 'static + use<> {
         let (call, server) = (self.ct.clone(), self.shared.stop.clone());
         move || call.is_cancelled() || server.is_cancelled()
     }
 
-    /// Ends when the call is cancelled or the server stops.
-    pub async fn cancelled(&self) {
+    /// Ends when the call is canceled or the server stops.
+    pub async fn canceled(&self) {
         tokio::select! {
             () = self.ct.cancelled() => {}
             () = self.shared.stop.cancelled() => {}
@@ -122,7 +122,7 @@ impl Bridge {
     }
 
     /// Runs `f` on the UI thread, where the window's clicks run, and returns its answer. A hop
-    /// still queued when the call is cancelled doesn't run.
+    /// still queued when the call is canceled doesn't run.
     pub async fn on_ui<R: Send + 'static>(
         &self,
         f: impl FnOnce(&mut State, &mut Tx) -> R + Send + 'static,
@@ -135,8 +135,8 @@ impl Bridge {
             }
         });
         tokio::select! {
-            answer = rx => answer.map_err(|_| cancelled()),
-            () = self.cancelled() => Err(cancelled()),
+            answer = rx => answer.map_err(|_| canceled()),
+            () = self.canceled() => Err(canceled()),
         }
     }
 
@@ -154,7 +154,7 @@ impl Bridge {
         match self.wait_on(seen, timeout, || say(&self.app())).await? {
             Some(Ok(_)) => Ok(true),
             // The app is closing.
-            Some(Err(_)) => Err(cancelled()),
+            Some(Err(_)) => Err(canceled()),
             None => Ok(false),
         }
     }
@@ -177,7 +177,7 @@ impl Bridge {
             tokio::select! {
                 biased;
                 out = &mut what => return Ok(Some(out)),
-                () = self.cancelled() => return Err(cancelled()),
+                () = self.canceled() => return Err(canceled()),
                 () = tokio::time::sleep_until(tick) => {}
             }
             if tick >= deadline {
@@ -194,7 +194,7 @@ impl Bridge {
     }
 
     /// Waits for the owner's answer to `ask` ([`Asks::wait`]), with progress, giving the
-    /// call's place back meanwhile. Cancelling the call withdraws the ask, unless another call
+    /// call's place back meanwhile. Canceling the call withdraws the ask, unless another call
     /// waits on it too.
     pub async fn wait_for_owner(&self, ask: Ask) -> Result<Outcome, ToolError> {
         self.leave_room();
@@ -208,7 +208,7 @@ impl Bridge {
                     let say = "Waiting for the owner in baud".to_owned();
                     self.report(start.elapsed(), asks.wait_time(), say).await;
                 }
-                () = self.cancelled() => return Err(cancelled()),
+                () = self.canceled() => return Err(canceled()),
             }
         }
     }
@@ -250,9 +250,9 @@ impl Bridge {
     }
 }
 
-/// What a cancelled call answers, if its client still listens.
-pub fn cancelled() -> ToolError {
-    ToolError("The call was cancelled, or baud's agent server stopped.".into())
+/// What a canceled call answers, if its client still listens.
+pub fn canceled() -> ToolError {
+    ToolError("The call was canceled, or baud's agent server stopped.".into())
 }
 
 /// Each connection's id for agents: the shortest prefix of its id, 8 hex digits or more, that

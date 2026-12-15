@@ -46,7 +46,7 @@ async fn staging_is_private_and_goes_away() {
 /// Copying a disk out of an OVA reports progress and stops at a cancel, leaving
 /// nothing behind.
 #[tokio::test]
-async fn copying_a_member_out_stops_when_cancelled() {
+async fn copying_a_member_out_stops_when_canceled() {
     let staging = Staging::new().unwrap();
     let src = tempfile::tempdir().unwrap();
     let ova = src.path().join("big.ova");
@@ -67,7 +67,7 @@ async fn copying_a_member_out_stops_when_cancelled() {
 
     progress.cancel();
     let r = staging.extract(&ova, 512, 2 << 20, &progress).await;
-    assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+    assert!(matches!(r, Err(Error::Canceled)), "{r:?}");
     let r = staging
         .extract(&ova, 512, 8 << 20, &Progress::ignore())
         .await;

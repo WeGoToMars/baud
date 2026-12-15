@@ -69,12 +69,12 @@ pub fn task(info: &Node, conn: ConnectionId, known_name: Option<String>) -> Opti
         .and_then(moref)
         .map(|m| m.value)
         .or_else(|| info.text_of("key").map(str::to_owned))?;
-    let cancelled = info.bool_of("cancelled") == Some(true);
+    let canceled = info.bool_of("cancelled") == Some(true);
     let state = match info.text_of("state") {
         Some("queued") => TaskState::Queued,
         Some("running") => TaskState::Running,
         Some("success") => TaskState::Succeeded,
-        Some("error") if cancelled => TaskState::Cancelled,
+        Some("error") if canceled => TaskState::Canceled,
         Some("error") => TaskState::Failed,
         _ => TaskState::Unknown,
     };

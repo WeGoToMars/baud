@@ -107,7 +107,7 @@ pub async fn read_only(p: &dyn Provider, missing: &ObjectRef) {
 
 /// `done` is a finished task. `Tasks::get` returns it, finished and no longer cancellable;
 /// `recent` lists this connection's tasks newest first, each running or finished in the last
-/// day, `done` (if there) as `get` has it; and cancelling `done` changes nothing, whatever
+/// day, `done` (if there) as `get` has it; and canceling `done` changes nothing, whatever
 /// `cancel` answers.
 pub async fn task_reads(p: &dyn Provider, done: &TaskRef) {
     let tasks = p.tasks();
@@ -130,7 +130,7 @@ pub async fn task_reads(p: &dyn Provider, done: &TaskRef) {
     let after = tasks.get(done).await.expect("Tasks::get after cancel");
     assert_eq!(
         after.state, got.state,
-        "cancelling a finished task changed it"
+        "canceling a finished task changed it"
     );
 }
 

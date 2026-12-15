@@ -7,7 +7,7 @@ use super::*;
 use crate::testing::{CERT_SHA1, CERT_SHA256, Resp, tls_server};
 
 #[test]
-fn fingerprints_normalise() {
+fn fingerprints_normalize() {
     let colons = "01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF";
     let hex = normalize_fingerprint(colons).unwrap();
     assert_eq!(

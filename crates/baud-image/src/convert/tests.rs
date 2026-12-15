@@ -163,11 +163,11 @@ fn converts_a_sparse_disk_past_4_gib() {
 }
 
 #[test]
-fn cancelling_removes_the_output() {
+fn canceling_removes_the_output() {
     let dir = tempfile::tempdir().unwrap();
     let size = 8 << 20;
     let image = raw_disk(dir.path(), size, &[0..size]);
-    let out = dir.path().join("cancelled.out");
+    let out = dir.path().join("canceled.out");
     // Cancels itself once a megabyte is done.
     let cell = std::sync::Arc::new(std::sync::OnceLock::<Progress>::new());
     let inner = cell.clone();
@@ -179,7 +179,7 @@ fn cancelling_removes_the_output() {
     cell.set(progress.clone()).unwrap();
     assert!(matches!(
         convert(&image, &out, &progress),
-        Err(Error::Cancelled)
+        Err(Error::Canceled)
     ));
     assert!(!out.exists(), "it left its output behind");
 }

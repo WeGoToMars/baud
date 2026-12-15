@@ -239,8 +239,8 @@ async fn same_machine(b: &Bridge, g: &Grant) -> Result<(), ToolError> {
     })
     .await?;
     let checked = tokio::select! {
-        checked = rx => checked.map_err(|_| bridge::cancelled())?,
-        () = b.cancelled() => return Err(bridge::cancelled()),
+        checked = rx => checked.map_err(|_| bridge::canceled())?,
+        () = b.canceled() => return Err(bridge::canceled()),
     };
     checked.map_err(|why| {
         let why = why.trim_end_matches('.');
@@ -263,11 +263,11 @@ fn look(s: &State, vm: &ObjectRef) -> Result<Option<Ready>, String> {
     }
 }
 
-/// Sleeps `d`, unless the call is cancelled first.
+/// Sleeps `d`, unless the call is canceled first.
 async fn sleep(b: &Bridge, d: Duration) -> Result<(), ToolError> {
     tokio::select! {
         () = tokio::time::sleep(d) => Ok(()),
-        () = b.cancelled() => Err(bridge::cancelled()),
+        () = b.canceled() => Err(bridge::canceled()),
     }
 }
 
@@ -300,7 +300,7 @@ async fn settled(b: &Bridge, session: &ConsoleSession, quiet: Duration) -> Resul
         let changed = tokio::time::timeout_at(until, changes.changed());
         let changed = tokio::select! {
             changed = changed => changed,
-            () = b.cancelled() => return Err(bridge::cancelled()),
+            () = b.canceled() => return Err(bridge::canceled()),
         };
         // Still for long enough, out of time, or the connection ended.
         if !matches!(changed, Ok(Ok(()))) || tokio::time::Instant::now() >= deadline {

@@ -1,6 +1,6 @@
 //! The "Add connection" dialog: one form for Cloud Director, vSphere (vCenter or ESXi) and
 //! Proxmox VE. The form only edits text; [`ConnectForm::validate`] turns it into a [`Draft`]
-//! (a normalised endpoint plus the secret) or per-field errors, and is pure so it's tested
+//! (a normalized endpoint plus the secret) or per-field errors, and is pure so it's tested
 //! without a window. Secrets live in the form's `TextEdit`s only until submit, which wipes them.
 
 use std::sync::Arc;

@@ -25,7 +25,7 @@ pub enum TaskState {
     Running,
     Succeeded,
     Failed,
-    Cancelled,
+    Canceled,
     Unknown,
 }
 
@@ -36,13 +36,13 @@ impl TaskState {
             Self::Running => "Running",
             Self::Succeeded => "Done",
             Self::Failed => "Failed",
-            Self::Cancelled => "Cancelled",
+            Self::Canceled => "Canceled",
             Self::Unknown => "Unknown",
         }
     }
 
     pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
+        matches!(self, Self::Succeeded | Self::Failed | Self::Canceled)
     }
 }
 

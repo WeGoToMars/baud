@@ -12,7 +12,7 @@
 //!
 //! None of them takes more than one step, so leave is checked once.
 //!
-//! A cancelled call stops waiting, but a task already sent runs on, as when the owner closes a
+//! A canceled call stops waiting, but a task already sent runs on, as when the owner closes a
 //! dialog. A failure is the agent's error, and shows with the call in Agents → Calls.
 
 use std::time::Duration;
@@ -423,7 +423,7 @@ async fn change(
             why.trim_end_matches('.')
         ))),
         // No engine to take it: baud is closing.
-        Some(Err(_)) => Err(bridge::cancelled()),
+        Some(Err(_)) => Err(bridge::canceled()),
     }
 }
 

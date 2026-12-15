@@ -12,7 +12,7 @@
 //!   crate, for the ~25 methods we use. A small owned XML tree (`xml.rs`) plus request bodies
 //!   built from strings (`vim.rs`) is less to trust and builds in seconds.
 //!
-//! Behaviour:
+//! Behavior:
 //! - `about.apiType` tells vCenter (`VirtualCenter`) from ESXi (`HostAgent`). Cloning,
 //!   templates and migration are vCenter-only; a free ESXi license (read-only API) is detected
 //!   at login and every write is refused up front with a clear reason.

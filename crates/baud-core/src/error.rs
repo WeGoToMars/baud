@@ -84,8 +84,8 @@ pub enum Error {
     },
     #[error("{}", sentence(.message))]
     TaskFailed { task: TaskRef, message: String },
-    #[error("Cancelled")]
-    Cancelled,
+    #[error("Canceled")]
+    Canceled,
     /// A server's reply that can't be read: not what its API documents. `Display` and `Debug`
     /// keep the detail for the log; [`Error::user_message`] shows one fixed line instead.
     #[error("{}", sentence(.0))]

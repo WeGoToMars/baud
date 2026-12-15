@@ -51,7 +51,7 @@ impl CursorShape {
                 .zip(src.as_chunks::<4>().0)
             {
                 let a = u32::from(s[3]);
-                // A colour above its alpha isn't premultiplied; clamped, it can't overflow, and
+                // A color above its alpha isn't premultiplied; clamped, it can't overflow, and
                 // a clear pixel draws nothing.
                 for (dc, sc) in d[..3].iter_mut().zip(&s[..3]) {
                     *dc = (u32::from(*sc).min(a) + (u32::from(*dc) * (255 - a) + 127) / 255) as u8;
@@ -120,7 +120,7 @@ fn rfb(r: &mut Reader<'_>, rect: Rect) -> Step<Option<CursorShape>> {
 }
 
 /// A kind byte and a padding byte. Kind 1 is an RGBA image with premultiplied alpha: in live
-/// captures no colour is above its alpha, and white edges sit just under it. Other kinds are an
+/// captures no color is above its alpha, and white edges sit just under it. Other kinds are an
 /// AND and an XOR image in our pixel format.
 fn vmware(r: &mut Reader<'_>, rect: Rect) -> Step<Option<CursorShape>> {
     let size = rgba_bytes("cursor bytes", rect.w.into(), rect.h.into(), CURSOR_BYTES)?;
@@ -164,11 +164,11 @@ fn shape(rect: Rect, rgba: Vec<u8>) -> Option<CursorShape> {
 mod tests {
     use super::*;
 
-    const GREY: [u8; 4] = [100, 100, 100, 255];
+    const GRAY: [u8; 4] = [100, 100, 100, 255];
 
-    /// A 3 × 2 opaque grey frame.
+    /// A 3 × 2 opaque gray frame.
     fn frame() -> Vec<u8> {
-        GREY.repeat(6)
+        GRAY.repeat(6)
     }
 
     fn at(f: &[u8], x: usize, y: usize) -> [u8; 4] {
@@ -196,7 +196,7 @@ mod tests {
         shape().draw(&mut f, 3, 2, (0, 0));
         assert_eq!(at(&f, 0, 0), [0, 0, 255, 255]);
         assert_eq!(at(&f, 1, 0), [178, 178, 178, 255]);
-        assert_eq!(at(&f, 0, 1), GREY);
+        assert_eq!(at(&f, 0, 1), GRAY);
         // Right: only the left column fits.
         let mut f = frame();
         shape().draw(&mut f, 3, 2, (2, 1));
@@ -204,7 +204,7 @@ mod tests {
             (at(&f, 2, 0), at(&f, 2, 1)),
             ([255, 0, 0, 255], [0, 0, 255, 255])
         );
-        assert_eq!(at(&f, 1, 0), GREY);
+        assert_eq!(at(&f, 1, 0), GRAY);
         // Bottom and left: on the frame's last row, the blue row falls below and the red pixel
         // past the left edge.
         let mut f = frame();
@@ -212,7 +212,7 @@ mod tests {
         s.hotspot = (1, 0);
         s.draw(&mut f, 3, 2, (0, 1));
         assert_eq!(at(&f, 0, 1), [0, 255, 0, 255]);
-        assert_eq!((at(&f, 0, 0), at(&f, 1, 1)), (GREY, GREY));
+        assert_eq!((at(&f, 0, 0), at(&f, 1, 1)), (GRAY, GRAY));
         // Wholly outside, or a frame of the wrong size: nothing changes.
         let mut f = frame();
         s.draw(&mut f, 3, 2, (u16::MAX, u16::MAX));

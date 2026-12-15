@@ -225,7 +225,7 @@ pub async fn cancel_listed(p: &dyn Provider, task: &TaskRef) -> Result<TaskInfo>
 }
 
 /// Lists the user's tasks, `h`'s among them; cancels it if it still runs and the server says it
-/// may be cancelled, else waits for it to end. Says whether it cancelled.
+/// may be canceled, else waits for it to end. Says whether it canceled.
 pub async fn cancel_if_allowed(
     p: &dyn Provider,
     h: TaskHandle,
@@ -278,9 +278,9 @@ pub fn progress(label: &str, cancel_at: Option<(Phase, u64)>) -> Progress {
         drop(last);
         if cancel_at.is_some_and(|(phase, at)| s.phase == phase && s.done >= at)
             && let Some(p) = handle.get()
-            && !p.is_cancelled()
+            && !p.is_canceled()
         {
-            println!("    [{label}] cancelled at {}", s.done);
+            println!("    [{label}] canceled at {}", s.done);
             p.cancel();
         }
     });

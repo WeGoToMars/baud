@@ -42,7 +42,7 @@ pub enum Call {
     TaskHistory,
     /// Listing the user's own recent tasks.
     RecentTasks,
-    /// Cancelling a task.
+    /// Canceling a task.
     CancelTask,
     Logout,
     /// An ISO upload or a new VM's image, after a quarter is sent.

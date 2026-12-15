@@ -118,7 +118,7 @@ enum GuestResize {
     SetDesktopSize { id: u32, flags: u32 },
 }
 
-/// Our pixel format: 32 bpp, depth 24, little endian, true colour, R<<16 G<<8 B. The VMware
+/// Our pixel format: 32 bpp, depth 24, little endian, true color, R<<16 G<<8 B. The VMware
 /// proxy already uses it, so the MKS dialect never needs SetPixelFormat.
 const PIXEL_FORMAT: [u8; 16] = [32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0];
 

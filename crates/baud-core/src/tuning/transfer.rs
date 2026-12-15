@@ -31,7 +31,7 @@ pub const VCD_FILL_PART: u64 = 8 << 20;
 pub const VCD_FILL_LIMIT: u64 = 256 << 20;
 /// How long Cloud Director may take to list a new entity's upload links.
 pub const VCD_LINK_WAIT: Duration = Duration::from_secs(3 * 60);
-/// How long cleanup gives a cancelled Cloud Director task to end.
+/// How long cleanup gives a canceled Cloud Director task to end.
 pub const VCD_CANCEL_SETTLE: Duration = Duration::from_secs(20);
 /// How long cleanup waits for an upload it finished off to be taken in.
 pub const VCD_CANCEL_WAIT: Duration = Duration::from_secs(5 * 60);
@@ -40,7 +40,7 @@ pub const VCD_CANCEL_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// How long vSphere may take to create an imported VM and its disks before the upload starts.
 pub const VSPHERE_LEASE_READY: Duration = Duration::from_secs(30 * 60);
-/// Extra delete attempts for a cancelled vCenter upload's partial file, since vCenter may
+/// Extra delete attempts for a canceled vCenter upload's partial file, since vCenter may
 /// keep writing briefly after the client aborts.
 pub const VSPHERE_PART_REDELETES: u32 = 3;
 /// Pause between extra delete attempts ([`VSPHERE_PART_REDELETES`]).

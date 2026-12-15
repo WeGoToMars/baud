@@ -331,7 +331,7 @@ impl<R: Read> Read for Counting<R> {
 /// Unpacks a gzip-compressed image into `dir` (as its name without `.gz`; never over an
 /// existing file) and probes the result, reporting [`Phase::Preparing`] with compressed bytes
 /// read of the file's size. Runs of zeros become holes, so raw images stay sparse. Removes the
-/// output when it fails or is cancelled. An uncompressed image comes back as it is.
+/// output when it fails or is canceled. An uncompressed image comes back as it is.
 pub fn unpack(image: &LocalImage, dir: &Path, progress: &Progress) -> Result<LocalImage> {
     if image.compression.is_none() {
         return Ok(image.clone());

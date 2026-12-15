@@ -114,7 +114,7 @@ impl Framebuffer {
     }
 
     /// Copies `r.w × r.h` source pixels with `channels` bytes each into `r`. One channel is
-    /// grey, two grey + alpha, three RGB, four RGBA. Alpha is dropped: the screen stays opaque.
+    /// gray, two gray + alpha, three RGB, four RGBA. Alpha is dropped: the screen stays opaque.
     pub(crate) fn blit(&mut self, r: Rect, src: &[u8], channels: usize) {
         let (sw, sh) = (r.w as usize, r.h as usize);
         if src.len() < sw * sh * channels {

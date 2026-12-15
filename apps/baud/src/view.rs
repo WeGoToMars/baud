@@ -61,7 +61,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(c) = &s.ui.console {
         // As in a pop-out window: keys on the left, the view's controls on the right. The name
         // follows the keys and gives way first, so a long one truncates instead of running
-        // under the controls (the kit's centred title spans the whole band and would).
+        // under the controls (the kit's centered title spans the whole band and would).
         let tools = crate::console::toolbar(s, Place::Main, &k, &mut layer);
         for tool in tools.keys {
             toolbar = toolbar.leading(tool);
@@ -100,7 +100,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             toolbar = toolbar.leading(scope);
         }
         // After Mine and Everyone's, giving way first, as the console's name does: the kit's
-        // centred title would run under them in a narrow window. With no room for a few
+        // centered title would run under them in a narrow window. With no room for a few
         // letters it goes, as a sliver of one would read as noise; it keeps its place, so
         // hiding it doesn't move what it gave way to.
         let room = cx.layout_with("machines-title", |r| r[2] >= 40.0);

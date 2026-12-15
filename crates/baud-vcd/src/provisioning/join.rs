@@ -97,7 +97,7 @@ impl VcdProvider {
             .ok_or_else(|| Error::Protocol("the vApp has no new VM".into()))
     }
 
-    /// Removes the VM a failed recompose added, once its task has ended (cancelled if it still
+    /// Removes the VM a failed recompose added, once its task has ended (canceled if it still
     /// runs). The vApp and its other VMs stay.
     pub(super) async fn unjoin(&self, joined: Joined, progress: &Progress) -> Result<()> {
         let now = self
@@ -106,8 +106,8 @@ impl VcdProvider {
             .await?;
         if !now.state.is_terminal() {
             let path = format!("{}/action/cancel", joined.task.href);
-            let cancelled = self.client().post_empty(&path, "cancel task").await;
-            baud_net::warn_cleanup(cancelled, "cancel Cloud Director recompose");
+            let canceled = self.client().post_empty(&path, "cancel task").await;
+            baud_net::warn_cleanup(canceled, "cancel Cloud Director recompose");
             // However it ended, the vApp says what's left.
             let _ = self.inner.wait(now, VCD_CANCEL_SETTLE, None).await;
         }

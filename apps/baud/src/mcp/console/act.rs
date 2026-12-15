@@ -152,7 +152,7 @@ pub async fn console_act(b: &Bridge, p: ActParams) -> Result<CallToolResult, Too
     b.leave_room();
     let lock = tokio::select! {
         lock = batch.lock_owned() => lock,
-        () = b.cancelled() => return Err(bridge::cancelled()),
+        () = b.canceled() => return Err(bridge::canceled()),
     };
     let driving = Driving {
         b,
@@ -335,7 +335,7 @@ fn modifiers(text: Option<&str>) -> Result<Vec<KeyCode>, String> {
 enum Stop {
     /// This action failed: the batch ends, and the agent still gets a screenshot.
     Failed(String),
-    /// Console access ended, or the call was cancelled: no screenshot.
+    /// Console access ended, or the call was canceled: no screenshot.
     Error(ToolError),
 }
 
@@ -515,7 +515,7 @@ impl Run<'_> {
     }
 
     /// Types `text` to the end, with progress, unless the owner types already. It stops when
-    /// the owner takes over, access ends or the call is cancelled.
+    /// the owner takes over, access ends or the call is canceled.
     async fn type_text(&mut self, text: &str) -> Result<(), Stop> {
         let vm = self.g.vm.clone();
         let (every, mut changes, mut policy) = self
@@ -529,9 +529,9 @@ impl Run<'_> {
             })
             .await?;
         let call = self.g.leave.call.clone();
-        let cancelled = self.b.cancellation();
+        let canceled = self.b.cancellation();
         let allowed = move || {
-            if cancelled() {
+            if canceled() {
                 return false;
             }
             match changes.has_changed() {
@@ -553,7 +553,7 @@ impl Run<'_> {
             self.b.progress(done as f64, total as f64, say).await;
             tokio::select! {
                 biased;
-                () = self.b.cancelled() => return Err(Stop::Error(bridge::cancelled())),
+                () = self.b.canceled() => return Err(Stop::Error(bridge::canceled())),
                 () = typing.wait() => break,
                 () = tokio::time::sleep(ACTION_CHECK_EVERY) => self.check().await?,
             }

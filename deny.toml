@@ -1,4 +1,4 @@
-# `cargo deny check`: advisories, licences, bans and sources for what baud ships.
+# `cargo deny check`: advisories, licenses, bans and sources for what baud ships.
 
 [graph]
 targets = [

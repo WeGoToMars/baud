@@ -1,4 +1,4 @@
-//! About baud: the logo, the version, whether a newer release is out, the licence and the
+//! About baud: the logo, the version, whether a newer release is out, the license and the
 //! switch for vmrc:// links (`crate::link_handler`). It is one shared window. On macOS it opens
 //! from the app menu. baud has no menu bar on Windows and Linux, so there it opens from the foot
 //! of the sidebar. `crate::about` is something else: a machine's About section.
