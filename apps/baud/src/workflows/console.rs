@@ -580,7 +580,7 @@ fn opens_the_running_vms_console_and_retries_with_a_fresh_connection() {
 
     rt.with_window("console-popout-0", |window| window.click("console-pip"))
         .expect("the pop-out");
-    rt.with_window("console-pip-0", |window| {
+    rt.with_window("console-pip-1", |window| {
         window.frame(0.0);
         let (x, y) = window.find("pip-screen").expect("the picture");
         window.pointer_move(x, y);

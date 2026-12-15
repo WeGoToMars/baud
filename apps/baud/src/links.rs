@@ -202,7 +202,6 @@ fn place(s: &mut State, tx: &mut Tx, name: &str) -> Option<ObjectRef> {
     let id = ObjectRef::new(ConnectionId::new(), ObjectKind::Vm, "link");
     let mut c = Console::new(id.clone(), name.to_owned());
     c.rowless = true;
-    c.link = console::Link::Requesting(s.ui.seq.next());
     match console_window::place(s, tx, c) {
         Ok(_) => {
             console::look_for_ffmpeg_once(s);

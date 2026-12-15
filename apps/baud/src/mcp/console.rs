@@ -204,7 +204,7 @@ fn show(
 ) -> Result<bool, ToolError> {
     if let Some(place) = console::find(s, &vm) {
         let c = console::at(s, place).expect("found");
-        let already = c.live() || matches!(c.link, Link::Requesting(_));
+        let already = c.live() || matches!(c.link, Link::Requesting);
         if !already {
             console::reconnect(s, place, seen);
         }
@@ -254,7 +254,7 @@ fn look(s: &State, vm: &ObjectRef) -> Result<Option<Ready>, String> {
     let c = console::find(s, vm).and_then(|place| console::at(s, place));
     let c = c.ok_or("was closed in baud.")?;
     match &c.link {
-        Link::Requesting(_) => Ok(None),
+        Link::Requesting => Ok(None),
         Link::Failed(why) => Err(format!("couldn't open: {why}")),
         Link::Open(session) => match session.status() {
             ConsoleStatus::Disconnected(why) => Err(format!("lost its connection: {why}.")),

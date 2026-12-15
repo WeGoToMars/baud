@@ -34,7 +34,7 @@ pub fn pane_at(
             return problem(place, k, "Couldn't open the console", why.clone(), retry);
         }
         Link::Open(session) => session,
-        Link::Requesting(_) => return requesting(k),
+        Link::Requesting => return requesting(k),
     };
     let connected = match session.status() {
         ConsoleStatus::Disconnected(reason) => {

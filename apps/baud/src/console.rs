@@ -15,6 +15,7 @@ mod toolbar;
 mod typing;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use baud_console::{ConsoleSession, ConsoleStats, ConsoleStatus, InputPolicy};
@@ -37,6 +38,8 @@ pub use typing::{TypeText, open_type_text, type_text_dialog};
 pub struct Console {
     pub vm: ObjectRef,
     pub name: String,
+    /// Its connection, which a reconnect replaces.
+    pub id: SessionId,
     pub link: Link,
     /// What the status bar shows, sampled at most once a second.
     pub readout: Readout,
@@ -60,11 +63,30 @@ pub struct Console {
     pub rowless: bool,
 }
 
+/// Names one connection of a console: each ticket asked for gets a new one. A ticket's answer
+/// finds its console by it wherever the console moved since, and element keys made with it
+/// never reach the next connection or a console that took over the slot. It says nothing about
+/// the machine or its ticket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SessionId(u64);
+
+impl SessionId {
+    fn fresh() -> SessionId {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        SessionId(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl std::fmt::Display for SessionId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "s{}", self.0)
+    }
+}
+
 /// Where a console's connection is.
 pub enum Link {
-    /// Waiting for the ticket asked for as this attempt: the reply finds its console wherever
-    /// it moved since, and a reply for an older one is dropped.
-    Requesting(rune::machine::Attempt),
+    /// Waiting for the ticket of its [`SessionId`]: an answer for an older one is dropped.
+    Requesting,
     /// The ticket request failed, and why.
     Failed(String),
     Open(ConsoleSession),
@@ -128,7 +150,8 @@ impl Console {
         Console {
             vm,
             name,
-            link: Link::Requesting(Default::default()),
+            id: SessionId::fresh(),
+            link: Link::Requesting,
             readout: Readout::default(),
             mouse_hint_hidden: false,
             fit_hint_hidden: None,
@@ -226,7 +249,7 @@ pub fn open(s: &mut State, vm: ObjectRef, name: String) {
             if s.ui
                 .console
                 .as_ref()
-                .is_some_and(|c| c.live() || matches!(c.link, Link::Requesting(_))) => {}
+                .is_some_and(|c| c.live() || matches!(c.link, Link::Requesting)) => {}
         Some(Place::Main) => reconnect(s, Place::Main, Seen::default()),
         None => {
             close(s);
@@ -242,13 +265,14 @@ pub fn open(s: &mut State, vm: ObjectRef, name: String) {
 /// under its id. The owner's own clicks pass `Seen::default()`: they see what they open.
 pub fn reconnect(s: &mut State, place: Place, seen: Seen) {
     look_for_ffmpeg_once(s);
-    let attempt = s.ui.seq.next();
     let Some(c) = at_mut(s, place) else { return };
     // A recording ends with its connection: a new one doesn't carry on with it.
     c.recording = None;
     c.clipboard = Default::default();
+    let attempt = SessionId::fresh();
+    c.id = attempt;
     // Dropping the old session closes its connection.
-    if let Link::Open(old) = std::mem::replace(&mut c.link, Link::Requesting(attempt)) {
+    if let Link::Open(old) = std::mem::replace(&mut c.link, Link::Requesting) {
         old.close();
     }
     let vm = c.vm.clone();
@@ -271,7 +295,7 @@ pub fn reconnect(s: &mut State, place: Place, seen: Seen) {
             session
         });
         post(Box::new(move |s: &mut State| {
-            let asked = |c: &Console| matches!(c.link, Link::Requesting(a) if a == attempt);
+            let asked = |c: &Console| c.id == attempt && matches!(c.link, Link::Requesting);
             let place = all(s).find(|(_, c)| asked(c)).map(|(p, _)| p);
             match (place.and_then(|p| at_mut(s, p)), opened) {
                 (Some(c), Ok(session)) => {
@@ -320,7 +344,7 @@ pub fn close_at(s: &mut State, place: Place) {
     }
 }
 
-/// Closes every console and console window (the main window is closing).
+/// Closes every console and console window (the app is quitting).
 pub fn close_all(s: &mut State) {
     close(s);
     for i in 0..WINDOW_SLOTS {

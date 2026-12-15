@@ -392,7 +392,8 @@ pub fn fill_popout(s: &mut State) {
     // A scene has no `Tx` to open the window with, so the run opens it.
     crate::console_window::pop_out(s, &mut rune::Tx::default(), crate::console::Place::Main);
     let size = popout_size(Some((1280, 800)), s.ui.console_stats);
-    rune::scene_window(popout_spec(0, "pfsense-edge".into(), size));
+    let key = "console-popout-0".to_owned();
+    rune::scene_window(popout_spec(key, "pfsense-edge".into(), size));
 }
 
 fn fill_clipboard(s: &mut State) {
