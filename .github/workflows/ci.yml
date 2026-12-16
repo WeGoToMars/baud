@@ -180,10 +180,14 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           body: |
             # baud ${{ github.ref_name }}
-            -
+            - **Linux:** Install baud on NixOS and other Linux with the Nix flake (x86_64 and aarch64). The Alpine (`musl`) archives are no longer published; [INSTALL.md](https://github.com/WeGoToMars/baud/blob/${{ github.ref_name }}/INSTALL.md) has a best-effort source build instead.
 
             ## Get started
-            1. Download the file for your system: `baud-aarch64-apple-darwin.zip` (Apple Silicon Mac), `baud-x86_64-apple-darwin.zip` (Intel Mac), `baud-*-pc-windows-msvc.zip` (Windows), `baud-*-unknown-linux-gnu.deb` (Debian, Ubuntu), `baud-*-unknown-linux-gnu.rpm` (Fedora, openSUSE) or `baud-*-unknown-linux-gnu.tar.gz` (other glibc-based Linux).
-            2. Unpack it and run baud (on a Mac, move `baud.app` to Applications first). On Linux you can install the package instead: `sudo apt install ./baud-*.deb`, `sudo dnf install ./baud-*.rpm`, or on openSUSE `sudo zypper install --allow-unsigned-rpm ./baud-*.rpm`. The package adds baud to the app menu and lets it open vmrc:// links, which the plain binary in the tarball can't.
-            3. First launch on macOS: because the app is not notarized, macOS blocks the first run. Open System Settings → Privacy & Security → Open Anyway, or run: `xattr -dr com.apple.quarantine /Applications/baud.app`
+            Download the file for your system, then follow its steps in [INSTALL.md](https://github.com/WeGoToMars/baud/blob/${{ github.ref_name }}/INSTALL.md):
+            - `baud-aarch64-apple-darwin.zip`: Apple silicon Mac
+            - `baud-x86_64-apple-darwin.zip`: Intel Mac
+            - `baud-*-pc-windows-msvc.zip`: Windows
+            - `baud-*-unknown-linux-gnu.deb`: Debian, Ubuntu
+            - `baud-*-unknown-linux-gnu.rpm`: Fedora, openSUSE
+            - `baud-*-unknown-linux-gnu.tar.gz`: other glibc-based Linux
           files: dist/*
