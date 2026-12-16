@@ -1,3 +1,5 @@
+mod tabs;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -580,7 +582,7 @@ fn opens_the_running_vms_console_and_retries_with_a_fresh_connection() {
 
     rt.with_window("console-popout-0", |window| window.click("console-pip"))
         .expect("the pop-out");
-    rt.with_window("console-pip-0", |window| {
+    rt.with_window("console-pip-1", |window| {
         window.frame(0.0);
         let (x, y) = window.find("pip-screen").expect("the picture");
         window.pointer_move(x, y);
@@ -606,7 +608,7 @@ fn opens_the_running_vms_console_and_retries_with_a_fresh_connection() {
     );
     assert_eq!(peer.connections(), 1, "moving preserves the connection");
     rt.click("console-pop-out");
-    assert!(rt.request_close_window("console-popout-0"));
+    assert!(rt.request_close_window("console-popout-2"));
     assert!(rt.find("machines").is_some());
 }
 

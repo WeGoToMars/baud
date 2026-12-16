@@ -13,7 +13,7 @@ use baud_net::testing::{CERT_SHA1, Resp, tls_server};
 use super::{select_vm, shows};
 use crate::config::{Loaded, vsphere_profile};
 use crate::testing::{Rt, SIZE, rt_with, shown_text};
-use crate::{fake_console, links, row_key};
+use crate::{console_window, fake_console, links, row_key};
 
 /// The app with saved connections as `load` reads them, signed in to the demo provider as
 /// connection `conn`, and its handle where `on_ready` puts it.
@@ -57,7 +57,7 @@ fn wait_in_window(
 
 #[test]
 fn a_cloud_director_link_opens_a_console_window_of_its_own() {
-    let (mut rt, _) = app(ConnectionId::new(), Default::default);
+    let (mut rt, mock) = app(ConnectionId::new(), Default::default);
     // Handed over at launch, before `on_ready` gives the app its handle.
     let handle = rt.state.ui.console_windows.app.take();
     let network = rt.state.engine.as_ref().unwrap().runtime_handle();
@@ -94,6 +94,31 @@ fn a_cloud_director_link_opens_a_console_window_of_its_own() {
         rt.state.ui.console.is_none(),
         "the main window shows the list"
     );
+
+    // Beside the owner's console it's a tab, still with no way to the main window.
+    let vm = select_vm(&mut rt, &*mock, "agentbox");
+    let (endpoint, _) = fake_console::serve_recorded(&network, 640, 400);
+    mock.set_console_endpoint(&vm, endpoint);
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    rt.wait_for("the owner's console", |ui| ui.find("console").is_some());
+    rt.click("console-tab");
+    let link = console_window::console(&rt.state, 0).map(|c| format!("t-{}", c.id));
+    let link = link.expect("the link's console");
+    rt.update(|s, tx| console_window::to_main(s, tx, 0));
+    assert!(rt.state.ui.console.is_none(), "it stays in its window");
+    wait_in_window(&mut rt, "console-popout-0", "its tab", |w| {
+        w.find(&link).is_some()
+    });
+    let menu = rt.with_window("console-popout-0", |w| {
+        let (x, y) = w.find(&link).unwrap();
+        w.secondary_down(x, y);
+        w.secondary_up(x, y);
+        w.frame(1.0 / 60.0);
+        let has = |key: &str| w.find(key).is_some();
+        (has("console-tab/detach"), has("console-tab/to-main"))
+    });
+    assert_eq!(menu, Some((true, false)));
+    assert_eq!(guest.connections(), 1);
 }
 
 #[test]

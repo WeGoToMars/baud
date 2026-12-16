@@ -63,7 +63,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         // As in a pop-out window: keys on the left, the view's controls on the right. The name
         // follows the keys and gives way first, so a long one truncates instead of running
         // under the controls (the kit's centered title spans the whole band and would).
-        let tools = crate::console::toolbar(s, Place::Main, &k, &mut layer);
+        let tools = crate::console::toolbar(
+            s,
+            Place::Main,
+            cx.shortcuts_inhibit_status(),
+            &k,
+            &mut layer,
+        );
         for tool in tools.keys {
             toolbar = toolbar.leading(tool);
         }

@@ -1,7 +1,7 @@
 //! A console's toolbar controls: keys for the guest, and the view's own.
 
 use baud_console::{ConsoleSession, KeyCode, key_for_code};
-use rune::{El, Icon, row, text};
+use rune::{El, Icon, ShortcutsInhibitStatus, row, text};
 use rune_kit::{
     Badge, BadgeVariant, Button, ButtonVariant, IconButton, IconButtonVariant, Kit, MenuItem,
     glyphs,
@@ -34,6 +34,13 @@ pub static POP_OUT: Icon = Icon {
     name: "baud-console-pop-out",
     view: 16.0,
     body: r#"<path d="M7 2.5H3.5C2.95 2.5 2.5 2.95 2.5 3.5V12.5C2.5 13.05 2.95 13.5 3.5 13.5H12.5C13.05 13.5 13.5 13.05 13.5 12.5V9" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><path d="M9.5 2.5H13.5V6.5M13.5 2.5L7.5 8.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Open in a tab: a window with a tab on top.
+static TO_TAB: Icon = Icon {
+    name: "baud-console-to-tab",
+    view: 16.0,
+    body: r#"<path d="M1.5 6.5V12.3C1.5 12.95 2.05 13.5 2.7 13.5H13.3C13.95 13.5 14.5 12.95 14.5 12.3V7.7C14.5 7.05 13.95 6.5 13.3 6.5H1.5ZM1.5 6.5V3.7C1.5 3.05 2.05 2.5 2.7 2.5H6.3C6.95 2.5 7.5 3.05 7.5 3.7V6.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>"#,
 };
 
 /// Picture in picture: a screen with a small screen in its corner.
@@ -83,19 +90,27 @@ pub struct Tools {
     pub view: Vec<El>,
 }
 
-/// The console's toolbar controls for `place`. An open menu goes into `layer`.
-pub fn toolbar(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) -> Tools {
+/// The console's toolbar controls for `place`. An open menu goes into `layer`. `shortcuts` is
+/// the window's [`rune::Cx::shortcuts_inhibit_status`].
+pub fn toolbar(
+    s: &State,
+    place: Place,
+    shortcuts: ShortcutsInhibitStatus,
+    k: &Kit,
+    layer: &mut Vec<El>,
+) -> Tools {
     let Some(c) = at(s, place) else {
         return Tools::default();
     };
     let keys = keys_buttons(s, c, place, k, layer);
     let capture = capture::controls(s, c, place, k, layer);
-    let mut out = vec![capture, view_options(s, c, place, k, layer)];
+    let mut out = vec![capture, view_options(s, c, place, shortcuts, k, layer)];
     let free = console_window::free_slot(s).is_some();
-    let full = "Close a console window first";
+    let full = "Close a console in another window first";
     match place {
         Place::Main => {
             out.push(pip_button(place, free, k));
+            out.push(tab_button(s, free, k, layer));
             out.push(
                 IconButton::new(&POP_OUT)
                     .variant(IconButtonVariant::GhostMuted)
@@ -117,7 +132,9 @@ pub fn toolbar(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) -> Tools {
                 IconButton::new(&TO_MAIN)
                     .variant(IconButtonVariant::GhostMuted)
                     .label("Return to main window")
-                    .on_press(move |s: &mut State| console_window::to_main(s, i))
+                    .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                        console_window::to_main(s, tx, i)
+                    })
                     .build(k)
                     .key("console-to-main")
             }));
@@ -151,12 +168,56 @@ fn pip_button(place: Place, enabled: bool, k: &Kit) -> El {
         .help(if enabled {
             "Picture in picture"
         } else {
-            "Close a console window first"
+            "Close a console in another window first"
         })
         .disabled(!enabled)
         .on_press(move |s: &mut State, tx: &mut rune::Tx| console_window::pip(s, tx, place))
         .build(k)
         .key("console-pip")
+}
+
+/// Moves the main pane's console into a tab of the one pop-out there is, or of one picked from
+/// a menu by its title; with none, into a new window.
+fn tab_button(s: &State, free: bool, k: &Kit, layer: &mut Vec<El>) -> El {
+    let off = (!free).then_some("Close a console in another window first");
+    let windows = console_window::popouts(s);
+    if let [_, _, ..] = windows.as_slice() {
+        let more = MenuButton {
+            key: "console-tab",
+            icon: &TO_TAB,
+            label: "Open in a tab",
+            popup: Popup::ConsoleMenu(Place::Main, ToolMenu::Tabs),
+            off,
+        };
+        let items = |menu: rune_kit::Menu| {
+            windows.into_iter().fold(menu, |menu, (key, title)| {
+                menu.item(
+                    MenuItem::new(title)
+                        .key(format!("console-tab/{key}"))
+                        .on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
+                            console_window::to_tab(s, tx, Some(&key));
+                        }),
+                )
+            })
+        };
+        return more.build(s, items, k, layer);
+    }
+    let to = windows.into_iter().next();
+    let help = match &to {
+        _ if !free => "Close a console in another window first".to_owned(),
+        Some((_, title)) => format!("Open in a tab beside {title}"),
+        None => "Open in a tab in a new window".to_owned(),
+    };
+    IconButton::new(&TO_TAB)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Open in a tab")
+        .help(help)
+        .disabled(!free)
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+            console_window::to_tab(s, tx, to.as_ref().map(|(key, _)| key.as_str()))
+        })
+        .build(k)
+        .key("console-tab")
 }
 
 /// Type text, Ctrl+Alt+Del, and a menu of other chords.
@@ -257,19 +318,40 @@ pub fn send_keys(s: &mut State, place: Place, names: &[&str]) {
     }
 }
 
-/// What "Send all keys" sends the guest that the window would otherwise act on. Most Linux
-/// desktops take Alt+Space before baud sees it, so there it names no key.
+/// What "Send all keys" sends the guest that the system or the window would otherwise act on,
+/// a pop-out's tab keys included. The system's are those Rune takes with
+/// `Tx::set_inhibit_shortcuts`.
 const ALL_KEYS_HELP: &str = if cfg!(target_os = "macos") {
-    "⌘W and ⌘M go to the machine instead of this window"
+    "⌘Tab, ⌘Space, ⌘Q, ⌘W, ⌘M and the tab keys ⌘⇧[ and ⌘⇧] go to the machine instead of the Mac or this window"
 } else if cfg!(windows) {
-    "Alt+F4 and Alt+Space go to the machine instead of this window"
+    "Alt+Tab, the Windows key, Alt+F4, Alt+Space and the tab keys Ctrl+Page Up and Ctrl+Page Down go to the machine instead of Windows or this window"
 } else {
-    "Keys this window would act on go to the machine, unless the desktop takes them first"
+    "Alt+Tab, Super and the tab keys Ctrl+Page Up and Ctrl+Page Down go to the machine instead of the desktop or this window. Some desktops ask first"
 };
+
+/// The help for "Send all keys", saying when the system keeps its shortcuts.
+fn all_keys_help(shortcuts: ShortcutsInhibitStatus) -> &'static str {
+    match shortcuts {
+        ShortcutsInhibitStatus::PermissionRequired => {
+            "⌘Tab, ⌘Space and the Mac's other shortcuts stay with the Mac until baud is allowed in System Settings › Privacy & Security › Accessibility"
+        }
+        ShortcutsInhibitStatus::Unsupported => {
+            "This desktop keeps its own shortcuts, such as Alt+Tab. The tab keys and this window's other keys go to the machine"
+        }
+        _ => ALL_KEYS_HELP,
+    }
+}
 
 /// View toggles for the guest's resolution, the connection stats bar and where the window's own
 /// keys go.
-fn view_options(s: &State, c: &Console, place: Place, k: &Kit, layer: &mut Vec<El>) -> El {
+fn view_options(
+    s: &State,
+    c: &Console,
+    place: Place,
+    shortcuts: ShortcutsInhibitStatus,
+    k: &Kit,
+    layer: &mut Vec<El>,
+) -> El {
     let more = MenuButton {
         key: "console-view",
         icon: &view::MORE,
@@ -297,7 +379,7 @@ fn view_options(s: &State, c: &Console, place: Place, k: &Kit, layer: &mut Vec<E
     let all_keys = MenuItem::new("Send all keys to the machine")
         .key("console-all-keys-toggle")
         .checked(c.all_keys)
-        .help(ALL_KEYS_HELP)
+        .help(all_keys_help(shortcuts))
         .on_select(move |s| {
             if let Some(c) = at_mut(s, place) {
                 c.all_keys = !c.all_keys;

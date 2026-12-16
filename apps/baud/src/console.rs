@@ -15,9 +15,10 @@ mod toolbar;
 mod typing;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use baud_console::{ConsoleSession, ConsoleStats, ConsoleStatus, InputPolicy};
+use baud_console::{ConsoleSession, ConsoleStats, ConsoleStatus, InputEvent, InputPolicy};
 use baud_core::tuning::{CONSOLE_READOUT_EVERY, WINDOW_SLOTS};
 use baud_core::{ConnectionId, Error, ObjectRef, Provider};
 use baud_engine::Seen;
@@ -37,6 +38,8 @@ pub use typing::{TypeText, open_type_text, type_text_dialog};
 pub struct Console {
     pub vm: ObjectRef,
     pub name: String,
+    /// Its connection, which a reconnect replaces.
+    pub id: SessionId,
     pub link: Link,
     /// What the status bar shows, sampled at most once a second.
     pub readout: Readout,
@@ -49,8 +52,9 @@ pub struct Console {
     clipboard: clipboard::Transfers,
     /// The recording on its way, if it records. Dropping it stops it.
     pub recording: Option<crate::ffmpeg::Recorder>,
-    /// The view options' "Send all keys to the machine": even keys this window acts on go to the
-    /// guest. Off for a new console and never saved; it moves with the console between windows.
+    /// The view options' "Send all keys to the machine": the system's shortcuts and the keys this
+    /// window acts on go to the guest too. Off for a new console and never saved; it moves with
+    /// the console between windows.
     pub all_keys: bool,
     /// Whether an agent opened it, and its agent's batch while one runs (`mcp::console`).
     pub agent: crate::mcp::console::Agent,
@@ -60,11 +64,30 @@ pub struct Console {
     pub rowless: bool,
 }
 
+/// Names one connection of a console: each ticket asked for gets a new one. A ticket's answer
+/// finds its console by it wherever the console moved since, and element keys made with it
+/// never reach the next connection or a console that took over the slot. It says nothing about
+/// the machine or its ticket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SessionId(u64);
+
+impl SessionId {
+    fn fresh() -> SessionId {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        SessionId(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl std::fmt::Display for SessionId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "s{}", self.0)
+    }
+}
+
 /// Where a console's connection is.
 pub enum Link {
-    /// Waiting for the ticket asked for as this attempt: the reply finds its console wherever
-    /// it moved since, and a reply for an older one is dropped.
-    Requesting(rune::machine::Attempt),
+    /// Waiting for the ticket of its [`SessionId`]: an answer for an older one is dropped.
+    Requesting,
     /// The ticket request failed, and why.
     Failed(String),
     Open(ConsoleSession),
@@ -112,6 +135,8 @@ pub enum ToolMenu {
     Clipboard,
     Capture,
     View,
+    /// "Open in a tab"'s menu of the pop-outs it can go to.
+    Tabs,
 }
 
 /// Where a console is shown.
@@ -128,7 +153,8 @@ impl Console {
         Console {
             vm,
             name,
-            link: Link::Requesting(Default::default()),
+            id: SessionId::fresh(),
+            link: Link::Requesting,
             readout: Readout::default(),
             mouse_hint_hidden: false,
             fit_hint_hidden: None,
@@ -217,16 +243,16 @@ pub fn all(s: &State) -> impl Iterator<Item = (Place, &Console)> {
     main.chain(console_window::consoles(s).map(|(i, c)| (Place::Slot(i), c)))
 }
 
-/// Shows the console for `vm`: brings its window to the front if it's in one, else opens it in
-/// the main pane (closing another machine's console there).
+/// Shows the console for `vm`: selects its tab and brings its window to the front if it's in
+/// one, else opens it in the main pane (closing another machine's console there).
 pub fn open(s: &mut State, vm: ObjectRef, name: String) {
     match find(s, &vm) {
-        Some(Place::Slot(i)) => console_window::focus(&s.ui.console_windows, i),
+        Some(Place::Slot(i)) => console_window::show(s, i),
         Some(Place::Main)
             if s.ui
                 .console
                 .as_ref()
-                .is_some_and(|c| c.live() || matches!(c.link, Link::Requesting(_))) => {}
+                .is_some_and(|c| c.live() || matches!(c.link, Link::Requesting)) => {}
         Some(Place::Main) => reconnect(s, Place::Main, Seen::default()),
         None => {
             close(s);
@@ -242,13 +268,14 @@ pub fn open(s: &mut State, vm: ObjectRef, name: String) {
 /// under its id. The owner's own clicks pass `Seen::default()`: they see what they open.
 pub fn reconnect(s: &mut State, place: Place, seen: Seen) {
     look_for_ffmpeg_once(s);
-    let attempt = s.ui.seq.next();
     let Some(c) = at_mut(s, place) else { return };
     // A recording ends with its connection: a new one doesn't carry on with it.
     c.recording = None;
     c.clipboard = Default::default();
+    let attempt = SessionId::fresh();
+    c.id = attempt;
     // Dropping the old session closes its connection.
-    if let Link::Open(old) = std::mem::replace(&mut c.link, Link::Requesting(attempt)) {
+    if let Link::Open(old) = std::mem::replace(&mut c.link, Link::Requesting) {
         old.close();
     }
     let vm = c.vm.clone();
@@ -271,7 +298,7 @@ pub fn reconnect(s: &mut State, place: Place, seen: Seen) {
             session
         });
         post(Box::new(move |s: &mut State| {
-            let asked = |c: &Console| matches!(c.link, Link::Requesting(a) if a == attempt);
+            let asked = |c: &Console| c.id == attempt && matches!(c.link, Link::Requesting);
             let place = all(s).find(|(_, c)| asked(c)).map(|(p, _)| p);
             match (place.and_then(|p| at_mut(s, p)), opened) {
                 (Some(c), Ok(session)) => {
@@ -312,6 +339,18 @@ pub fn leaving(s: &mut State, place: Place) {
     }
 }
 
+/// Lets go of every key and button the console holds in its guest: it's no longer shown where
+/// they were pressed, so their releases would never reach it.
+pub fn let_go(c: &Console) {
+    let Some(session) = c.session() else { return };
+    session.input(InputEvent::ReleaseKeys);
+    // Wheel notches go up and down at once, so only buttons can be held.
+    if let (at, 1..) = session.pointer() {
+        let (x, y) = at.unwrap_or_default();
+        session.input(InputEvent::Pointer { x, y, buttons: 0 });
+    }
+}
+
 /// Closes the console at `place`, and its window if it has one.
 pub fn close_at(s: &mut State, place: Place) {
     match place {
@@ -320,7 +359,7 @@ pub fn close_at(s: &mut State, place: Place) {
     }
 }
 
-/// Closes every console and console window (the main window is closing).
+/// Closes every console and console window (the app is quitting).
 pub fn close_all(s: &mut State) {
     close(s);
     for i in 0..WINDOW_SLOTS {
@@ -384,11 +423,15 @@ pub fn forget_typing(s: &mut State, gone: impl Fn(&State, &ObjectRef) -> bool) {
     }
 }
 
-/// From a window's `poll`: samples the status bar numbers of `c`, the console that window
-/// shows. It samples once a second while the console is live, `stats` is on and the window can
-/// be seen. The view draws only the samples, so it doesn't change in between. Returns true when
-/// the numbers changed.
+/// Called from a window's `poll` with `c`, the console that window shows. While "Send all keys"
+/// is on and the guest is connected, asks the system to let the window have its own shortcuts
+/// (⌘Tab, Alt+Tab) while it has the keyboard; Rune gives them back when the window loses it.
+///
+/// Also samples the status bar numbers, once a second while the console is live, `stats` is on
+/// and the window can be seen. The view draws only the samples, so it doesn't change in between.
+/// Returns true when the numbers changed.
 pub fn poll(c: Option<&mut Console>, stats: bool, tx: &mut Tx) -> bool {
+    tx.set_inhibit_shortcuts(c.as_deref().is_some_and(|c| c.all_keys && c.connected()));
     let c = c.filter(|c| stats && tx.window_visible() && c.live());
     let (took, next) = c.map(Console::sample).unzip();
     // When the next sample is due, not a second after this frame: after a burst of frames

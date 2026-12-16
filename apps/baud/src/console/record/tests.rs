@@ -105,3 +105,49 @@ fn a_recording_ends_with_its_console_and_the_app() {
     rt.request_quit(rune::QuitReason::SessionEnd);
     assert!(finished(&file), "finished before the app goes");
 }
+
+/// A recording carries on as its console moves to a pop-out's tab and back. The main window's
+/// recording isn't closed for a console coming back to it: it takes that console's place in a
+/// window. A pop-out with a recording in it asks before it closes.
+#[cfg(unix)]
+#[test]
+fn a_recording_carries_on_as_its_console_moves() {
+    use crate::console_window::{self, tests::console_for};
+    let finished = |file: &Path| std::fs::read(file).unwrap().ends_with(b"END");
+    let recording_at = |s: &State| {
+        let mut all = crate::console::all(s);
+        all.find(|(_, c)| c.recording.is_some()).map(|(p, _)| p)
+    };
+    let (mut rt, _dir, out) = ready_to_record();
+    rt.click("console-rec");
+    let file = the_file(&mut rt, &out);
+    rt.click("console-tab");
+    assert_eq!(recording_at(&rt.state), Some(Place::Slot(0)));
+    rt.update(|s, tx| console_window::to_main(s, tx, 0));
+    assert_eq!(recording_at(&rt.state), Some(Place::Main));
+
+    rt.update(|s, tx| {
+        console_window::place(s, tx, console_for("other")).unwrap();
+    });
+    let named = |(i, c): (usize, &Console)| (c.name == "other").then_some(i);
+    let other = console_window::consoles(&rt.state).find_map(named).unwrap();
+    rt.update(move |s, tx| console_window::to_main(s, tx, other));
+    let main = rt.state.ui.console.as_ref().map(|c| c.name.as_str());
+    assert_eq!(main, Some("other"));
+    let Some(Place::Slot(i)) = recording_at(&rt.state) else {
+        panic!("the recording is in a window");
+    };
+    rt.frame(1.0 / 60.0);
+    assert!(!finished(&file), "it still records");
+
+    let w = &rt.state.ui.console_windows;
+    let key = w.host_of(i).expect("its window").key.clone();
+    assert!(!rt.request_close_window(&key), "it asks first");
+    rt.with_window(&key, |w| {
+        assert!(says(w, "Close pfsense-edge's console?"));
+        w.click("window-close-ok");
+    })
+    .expect("its window");
+    rt.pump_until("the file", |_| finished(&file));
+    assert!(rt.shared_window_keys().is_empty());
+}

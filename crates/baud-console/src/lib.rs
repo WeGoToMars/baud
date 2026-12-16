@@ -33,4 +33,4 @@ pub use session::{
     FitShortfall, TypeTextError, Typing, TypingProgress,
 };
 pub use stats::{ConsoleStats, Protocol};
-pub use view::{ConsoleView, MonitorView};
+pub use view::{ConsoleView, MonitorView, WindowKeys};
