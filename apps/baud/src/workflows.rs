@@ -13,6 +13,7 @@ mod inventory;
 mod links;
 mod media;
 mod notes;
+mod online;
 mod provisioning;
 mod tasks;
 

@@ -35,6 +35,7 @@ mod mcp;
 mod media;
 mod network;
 mod new_vm;
+mod online;
 mod power;
 mod progress;
 mod rows;
@@ -57,7 +58,9 @@ use std::time::{Duration, Instant, SystemTime};
 use baud_core::{Action, DenyReason, ObjectRef, Verdict};
 use baud_engine::{AppState, Command, Engine, Facet};
 use rows::Filter;
-use rune::{App, AppHandle, AppSpec, Chrome, CloseResponse, QuitCleanup, QuitResponse, Tx};
+use rune::{
+    App, AppHandle, AppSpec, Chrome, ClockChangeKind, CloseResponse, QuitCleanup, QuitResponse, Tx,
+};
 pub use ui::{Confirm, Exit, Menus, Modal, OpenMenu, Popup, Ui};
 
 use baud_core::tuning::{
@@ -136,6 +139,7 @@ impl State {
         power::on_snapshot(self);
         boot::on_snapshot(self);
         media::on_snapshot(self);
+        about::on_snapshot(self);
     }
 
     pub fn set_filter(&mut self, filter: Filter) {
@@ -237,7 +241,7 @@ impl State {
 /// Per-frame work: the console stats, the guest's screen, the reads behind the inspector and
 /// the clock relative times count from. True when the view needs to run again.
 fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
-    poll_at(s, Instant::now(), SystemTime::now(), tx)
+    poll_at(s, Instant::now(), tx.wall_time(), tx)
 }
 
 /// [`poll`] at `now`, with the wall clock at `wall`.
@@ -252,11 +256,16 @@ fn poll_at(s: &mut State, now: Instant, wall: SystemTime, tx: &mut Tx) -> bool {
         | console::poll_transfers(s, console::Place::Main, now, tx)
         | console::record::poll(s, tx)
         | guest::poll(s, now, tx)
-        | media::poll(s, tx);
+        | media::poll(s, tx)
+        // Even while hidden: a lease's wake is on the wall clock, and its notice waits for the
+        // window to show.
+        | lease::poll(s, wall, tx);
     // Minimized, hidden or covered: no re-reads, no minute tick and no usage watch while no one
     // looks. Showing wakes `poll` once, which reads what has gone stale and restarts the watch.
     if !tx.window_visible() {
         usage::stop(s);
+        wake(tx, Wake::Reads, None);
+        wake(tx, Wake::Minute, None);
         return changed;
     }
     let reads = [
@@ -266,7 +275,17 @@ fn poll_at(s: &mut State, now: Instant, wall: SystemTime, tx: &mut Tx) -> bool {
     ];
     let due = reads.into_iter().flatten().min();
     wake(tx, Wake::Reads, due.map(|due| due - now));
-    changed | lease::poll(s, wall, tx) | tick(s, wall, tx)
+    changed | tick(s, wall, tx)
+}
+
+/// The clock was set, the time zone changed or the computer woke: times shown count from the
+/// new now, and the lease notices are worked out again. Rune redraws the local times and moves
+/// the wall-clock wakes itself. Elapsed times (a recording's, a console's) stay on the
+/// monotonic clock.
+fn clock_changed(s: &mut State, _: ClockChangeKind, tx: &mut Tx) {
+    let wall = tx.wall_time();
+    s.ui.now = wall;
+    lease::poll(s, wall, tx);
 }
 
 /// What `poll` asks to be woken for, one wake each. Asking again moves the wake rather than
@@ -290,6 +309,17 @@ fn wake(tx: &mut Tx, wake: Wake, after: Option<Duration>) {
     let key = rune::WakeKey::new(wake as u64);
     match after {
         Some(after) => tx.wake_after_key(key, after),
+        None => tx.cancel_wake(key),
+    }
+}
+
+/// [`wake`] at `at` on the wall clock, which Rune moves when the clock is set or the computer
+/// wakes from sleep.
+#[track_caller]
+fn wake_at(tx: &mut Tx, wake: Wake, at: Option<SystemTime>) {
+    let key = rune::WakeKey::new(wake as u64);
+    match at {
+        Some(at) => tx.wake_at_wall_time_key(key, at),
         None => tx.cancel_wake(key),
     }
 }
@@ -466,6 +496,8 @@ fn app(
         attention::on_focus(s, attention::MAIN, focused, tx);
     })
     .on_window(attention::on_window(windows))
+    .on_network_change(online::on_change)
+    .on_clock_change(clock_changed)
     // In the app menu on macOS; Windows has no menu bar here and Linux no native menu.
     .menu_item(about_baud::menu_item())
     .menu_item(agents::menu_item())
@@ -503,6 +535,7 @@ fn quit_cleanup(s: &mut State, done: QuitCleanup, _: &mut Tx) {
 /// blocks, so it runs off the UI thread unless the session is ending.
 fn sign_out(s: &mut State) -> impl FnOnce() + Send + use<> {
     mcp::stop(s);
+    attention::on_quit(s);
     let recordings = console::record::stop_all(s);
     let engine = s.engine.take();
     move || {

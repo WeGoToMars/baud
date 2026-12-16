@@ -61,8 +61,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut toolbar = Toolbar::new();
     if let Some(c) = &s.ui.console {
         // As in a pop-out window: keys on the left, the view's controls on the right. The name
-        // follows the keys and gives way first, so a long one truncates instead of running
-        // under the controls (the kit's centered title spans the whole band and would).
+        // and the recording clock sit in the middle where the controls leave room. Otherwise
+        // they follow the keys. Either way a long name truncates and never runs under a control.
         let tools = crate::console::toolbar(
             s,
             Place::Main,
@@ -73,19 +73,23 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         for tool in tools.keys {
             toolbar = toolbar.leading(tool);
         }
-        toolbar = toolbar.leading(
-            text(format!("{} — console", c.name))
-                .key("console-title")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base)
-                .truncate()
-                .shrink()
-                .min_w(0.0)
-                .pl(8.0)
-                .help(c.name.clone()),
-        );
-        if let Some(rec) = crate::console::record::badge_el(c, &k) {
-            toolbar = toolbar.leading(rec);
+        let name = crate::console_window::title(s, c);
+        let title = text(format!("{name} — console"))
+            .key("console-title")
+            .font(k.ty.ui_medium)
+            .color(k.c.text_base)
+            .truncate()
+            .shrink()
+            .min_w(0.0)
+            .help(name);
+        let rec = crate::console::record::badge_el(c, &k);
+        if title_in_middle(cx) {
+            toolbar = toolbar.center(row().center_y().child(title).children(rec));
+        } else {
+            toolbar = toolbar.leading(title.pl(8.0));
+            if let Some(rec) = rec {
+                toolbar = toolbar.leading(rec);
+            }
         }
         for tool in tools.view {
             toolbar = toolbar.trailing(tool);
@@ -106,10 +110,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         if let Some(scope) = scope(s, &k) {
             toolbar = toolbar.leading(scope);
         }
-        // After Mine and Everyone's, giving way first, as the console's name does: the kit's
-        // centered title would run under them in a narrow window. With no room for a few
-        // letters it goes, as a sliver of one would read as noise; it keeps its place, so
-        // hiding it doesn't move what it gave way to.
+        // After Mine and Everyone's, giving way first. With no room for a few letters it
+        // goes, as a sliver of one would read as noise; it keeps its place, so hiding it
+        // doesn't move what it gave way to.
         let room = cx.layout_with("machines-title", |r| r[2] >= 40.0);
         toolbar = toolbar.leading(
             text(s.filter_name())
@@ -122,6 +125,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .min_w(0.0)
                 .pl(8.0),
         );
+        if let Some(offline) = crate::online::badge(cx, &k) {
+            toolbar = toolbar.trailing(offline);
+        }
         toolbar = toolbar.trailing(
             Button::new("Refresh")
                 .variant(ButtonVariant::GhostMuted)
@@ -215,12 +221,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         confirm_dialog(&Confirm::Quit { running }, &s.app, &k, &mut layer);
     }
     crate::agents::ask_dialog(s, &k, &mut layer);
-    // The main pane's console's capture message and the lease notices go with the notices.
+    // The main pane's console's capture message, the lease notices and "Back online" go with
+    // the notices.
     let note = s.ui.console.as_ref();
     let note = note.and_then(|c| crate::console::note_toast(c, Place::Main, &k));
     let all: Vec<El> = notices(s, &k)
         .chain(note)
         .chain(crate::lease::toasts(s, &k))
+        .chain(crate::online::toast(s, &k))
         .collect();
     if !all.is_empty() {
         let region = all.into_iter().fold(ToastRegion::new(), ToastRegion::toast);
@@ -231,6 +239,25 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 /// Below this window width the sidebar hides itself, leaving the table and the inspector room.
 pub const SIDEBAR_BELOW: f32 = 1050.0;
+
+/// How far the console's keys and its view controls must each stay from the toolbar's middle
+/// for the console's title to sit there: about 180 points for the title between them.
+const TITLE_HALF: f32 = 100.0;
+
+/// Whether the console's title can sit in the middle of the toolbar, as last laid out. The
+/// controls stay where they are wherever the title goes, so this doesn't flip back and forth.
+fn title_in_middle(cx: &Cx<State>) -> bool {
+    let Some(mid) = cx.layout_with("toolbar", |[x, _, w, _]| x + w / 2.0) else {
+        return false;
+    };
+    let keys = cx.layout_with("console-keys-more", move |[x, _, w, _]| {
+        mid - (x + w) >= TITLE_HALF
+    });
+    let view = cx.layout_with("console-capture-controls", move |[x, ..]| {
+        x - mid >= TITLE_HALF
+    });
+    keys == Some(true) && view == Some(true)
+}
 
 /// Hides the sidebar as the window narrows, and gives it back as it was once the window
 /// widens again; its toggle shows it meanwhile.

@@ -115,7 +115,17 @@ fn types_text_into_the_guest_and_stops_a_long_delivery() {
     );
     let long = "a".repeat(1_200);
     replace_text(&mut rt, "type-text-input", &long);
-    replace_text(&mut rt, delay, "0");
+    // Keyboard focus selects the delay, so the 0 typed replaces the 5.
+    rt.update(|_, tx| tx.focus("type-text-delay", false));
+    rt.frame(0.0);
+    rt.ime(Ime::Commit("0".into()));
+    rt.frame(0.0);
+    assert!(
+        rt.elements().iter().any(|el| {
+            !el.exiting && el.path.ends_with(delay) && el.text.as_deref() == Some("0")
+        }),
+        "typing replaced the delay"
+    );
     rt.click("type-text-ok");
     rt.wait_for("Stop typing and the first key at the guest", |ui| {
         ui.find("console-type-stop").is_some() && keys(&guest).len() > short.len()
@@ -335,6 +345,60 @@ fn toolbar_menus_close_on_a_pick_or_escape() {
     rt.wait_for("the guest's focus", |ui| {
         ui.presented_focus_key() == Some("console")
     });
+}
+
+/// The console's name sits in the middle of the toolbar where the controls leave it room, and
+/// follows the keys where they don't. A long name truncates and never runs under a control.
+#[test]
+fn the_console_title_sits_in_the_middle_only_with_room() {
+    let mut rt = rt(None, (1800.0, 900.0));
+    crate::scenes::fill_console(&mut rt.state);
+    rt.state.ui.inspector.set_open(true);
+    let settle = |rt: &mut Rt| {
+        for _ in 0..3 {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    settle(&mut rt);
+    let rect = |rt: &Rt, key: &str| rt.presented(key).expect(key).0;
+    let title = |rt: &Rt| {
+        let all = rt.elements().into_iter();
+        all.filter(|e| !e.exiting)
+            .find(|e| e.key.as_deref() == Some("console-title"))
+            .expect("the title")
+    };
+    // Clear of the keys on its left and the view's controls on its right.
+    let clear = |rt: &Rt| {
+        let [x, _, w, _] = title(rt).rect;
+        let [kx, _, kw, _] = rect(rt, "console-keys-more");
+        let [cx, ..] = rect(rt, "console-capture-controls");
+        let [bx, _, bw, _] = rect(rt, "toolbar");
+        let [ix, _, iw, _] = rect(rt, "inspector-toggle");
+        assert!(x >= kx + kw && x + w <= cx, "between the controls");
+        assert!(ix + iw <= bx + bw + 0.5, "every control in the band");
+        (x + w / 2.0, bx + bw / 2.0, kx + kw)
+    };
+
+    let (middle, band, _) = clear(&rt);
+    assert!(
+        (middle - band).abs() <= 1.0,
+        "in the middle: {middle} of {band}"
+    );
+    assert!(!title(&rt).text_cut);
+
+    rt.state.ui.console.as_mut().unwrap().name =
+        format!("{}07", "nightly-windows-build-agent-".repeat(5));
+    settle(&mut rt);
+    clear(&rt);
+    assert!(title(&rt).text_cut, "a long name truncates");
+
+    rt.set_viewport((900.0, 520.0), 1.0);
+    settle(&mut rt);
+    let (middle, band, keys) = clear(&rt);
+    assert!(middle < band, "short of the middle");
+    assert!(title(&rt).rect[0] <= keys + 16.0, "after the keys");
+    assert!(title(&rt).text_cut);
 }
 
 fn physical(key: PhysicalKeyCode, mods: Mods, pressed: bool) -> PhysicalInput {
@@ -587,6 +651,17 @@ fn opens_the_running_vms_console_and_retries_with_a_fresh_connection() {
         let (x, y) = window.find("pip-screen").expect("the picture");
         window.pointer_move(x, y);
         window.pointer_down(x, y);
+        // Pressing the picture moves the window: at once, or on Linux once the pointer moves.
+        let mut drag = window.take_titlebar_action();
+        if drag.is_none() {
+            window.pointer_move(x + 10.0, y);
+            drag = window.take_titlebar_action();
+        }
+        assert_eq!(
+            drag,
+            Some(rune::TitlebarAction::Drag),
+            "the picture moves the PiP"
+        );
         window.pointer_up(x, y);
         window.key(KeyEvent::from(Key::Enter));
         window.frame(0.0);

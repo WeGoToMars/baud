@@ -130,7 +130,8 @@ fn renew_now(s: &State, vm: &ObjectRef) {
 
 /// Puts up a notice for each listed lease end (of a VM not someone else's) with less than a
 /// day left at `wall`, once per end, and takes down those whose end moved or went. Asks to be
-/// woken when the next one drops under a day. True when the notices changed.
+/// woken when the next one drops under a day, on the wall clock: setting the clock or waking
+/// the computer moves the wake with it. True when the notices changed.
 pub fn poll(s: &mut State, wall: SystemTime, tx: &mut Tx) -> bool {
     let held = crate::view::dialog_open(s);
     let (app, ui) = (&s.app, &mut s.ui.leases);
@@ -156,8 +157,7 @@ pub fn poll(s: &mut State, wall: SystemTime, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
-    let after = next.map(|due| due.duration_since(wall).unwrap_or_default());
-    crate::wake(tx, crate::Wake::Lease, after);
+    crate::wake_at(tx, crate::Wake::Lease, next);
     changed
 }
 

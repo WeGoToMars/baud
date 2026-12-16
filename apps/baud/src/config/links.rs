@@ -4,11 +4,12 @@
 //! ```toml
 //! [links]
 //! vmrc = "baud"   # who opens vmrc:// links: "baud", or "keep" for the app that had them
-//! vmrc_previous = "/Applications/VMware Remote Console.app"  # what turning it off gives them back to
+//! vmrc_previous = "rune-url-scheme-restore:v1:…"  # what turning it off gives them back with
 //! ```
 //!
-//! `vmrc_previous` is what the system called that app: its bundle on macOS, its command on
-//! Windows, its desktop file on Linux.
+//! `vmrc_previous` is the token Rune gave when baud took the links. baud 0.2.0 saved what the
+//! system called the app before instead: its bundle on macOS, its command on Windows, its
+//! desktop file on Linux.
 
 use std::path::{Path, PathBuf};
 
@@ -37,7 +38,8 @@ impl Decision {
 pub struct Settings {
     /// `None` until the owner chose: each launch checks who opens the links until then.
     pub vmrc: Option<Decision>,
-    /// The app links go back to when baud stops opening them.
+    /// What gives the links back when baud stops opening them: Rune's restore token, or what
+    /// baud 0.2.0 saved.
     pub previous: Option<String>,
     /// The file they were read from and are saved to. `None` saves nothing.
     pub file: Option<PathBuf>,

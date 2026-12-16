@@ -1,7 +1,9 @@
 //! Asks for the owner's attention, without taking focus, when an upload or a new VM ends or an
 //! agent asks for permission while no baud window is in front: the Dock icon bounces on macOS,
-//! the taskbar button flashes on Windows, and Linux gets an urgency hint. Also tells the engine
-//! when no baud window shows at all and no agent is connected, so its change feeds wait.
+//! the taskbar button flashes on Windows, and Linux gets an urgency hint. On macOS the Dock icon
+//! also counts the agents' asks waiting for an answer, and says nothing else about them. Also
+//! tells the engine when no baud window shows at all and no agent is connected, so its change
+//! feeds wait.
 
 use std::collections::HashSet;
 
@@ -29,6 +31,8 @@ pub struct Attention {
     shown: HashSet<String>,
     /// An agent is connected to the agent server.
     agents: bool,
+    /// The count last shown on the Dock icon: the asks waiting.
+    badge: usize,
 }
 
 /// The main window's key in [`Attention::front`]; the other windows go by their own keys.
@@ -117,9 +121,27 @@ pub fn on_asks(s: &mut State, _: &mut Tx) {
     let waiting: HashSet<String> = waiting.map(|(ask, _)| ask.id).collect();
     let a = &mut s.ui.attention;
     let new = !waiting.is_subset(&a.asks);
+    show_count(a, waiting.len());
     a.asks = waiting;
     if new {
         flash(a);
+    }
+}
+
+/// Clears the Dock icon's count when quitting.
+pub fn on_quit(s: &mut State) {
+    show_count(&mut s.ui.attention, 0);
+}
+
+/// Shows `n` on the Dock icon, or nothing at zero. Only the count: an ask's details stay in the
+/// Agents window. macOS only; Windows and Linux get only the flash or urgency hint.
+fn show_count(a: &mut Attention, n: usize) {
+    let changed = std::mem::replace(&mut a.badge, n) != n;
+    if changed && cfg!(target_os = "macos") && !cfg!(test) {
+        let count = u32::try_from(n).ok().filter(|&n| n > 0);
+        if let Err(e) = rune::taskbar::set_app_badge(count) {
+            tracing::debug!("couldn't set the Dock icon's count ({e})");
+        }
     }
 }
 
@@ -148,12 +170,16 @@ fn flash(a: &mut Attention) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
-    use baud_core::ConnectionId;
+    use baud_core::{ConnectionId, PowerOp};
     use baud_engine::{Transfer, TransferKind};
 
     use super::*;
+    use crate::mcp::asks::{Answer, Ask, Asks, Fingerprint};
+    use crate::mcp::policy::Key;
+    use crate::testing::{Rt, SIZE, rt};
 
     fn transfer(id: u64, state: TransferState) -> Transfer {
         Transfer {
@@ -186,5 +212,76 @@ mod tests {
         assert!(!transfer_ended(&failed, &failed));
         // Failed before it ran: nothing was under way.
         assert!(!transfer_ended(&app(vec![]), &failed));
+    }
+
+    /// A call asking about power op number `n`, on its own task, waiting for the owner.
+    fn call(
+        tokio: &tokio::runtime::Runtime,
+        asks: &Arc<Asks>,
+        n: u32,
+    ) -> tokio::task::JoinHandle<()> {
+        let asks = asks.clone();
+        let fingerprint = Fingerprint::new("vm_power", &n.to_string(), None);
+        let keys = vec![Key::Power(PowerOp::Off)];
+        let ask = Ask::new(fingerprint, keys, "agent", ConnectionId::default(), None);
+        tokio.spawn(async move { drop(asks.wait(ask).await) })
+    }
+
+    fn waiting(rt: &Rt) -> Vec<String> {
+        let asks = rt.state.mcp.asks.list().into_iter();
+        let pending = asks.filter(|(_, s)| *s == AskState::Pending);
+        pending.map(|(a, _)| a.id).collect()
+    }
+
+    #[track_caller]
+    fn counts(rt: &mut Rt, n: usize) {
+        rt.pump_until(&format!("a count of {n}"), |s| s.ui.attention.badge == n);
+    }
+
+    /// The Dock icon counts the asks waiting for an answer: each answer, approved or denied,
+    /// takes one off, a call that stops waiting leaves its ask counted, a canceled call takes
+    /// its ask with it, and stopping the agent server or quitting clears the count.
+    #[test]
+    fn the_dock_counts_the_asks_waiting() {
+        let mut rt = rt(None, SIZE);
+        let tokio = tokio::runtime::Runtime::new().unwrap();
+        let redraw = rt.handle();
+        let asks = Asks::new(Duration::from_secs(2), move || redraw.update(on_asks));
+        let asks = Arc::new(asks);
+        rt.state.mcp.asks = asks.clone();
+
+        let calls: Vec<_> = (0..3).map(|n| call(&tokio, &asks, n)).collect();
+        counts(&mut rt, 3);
+        // Their calls stop waiting and tell the agent to call again; the asks wait on.
+        rt.pump_until("the calls to stop waiting", |_| {
+            calls.iter().all(|c| c.is_finished())
+        });
+        counts(&mut rt, 3);
+
+        let ids = waiting(&rt);
+        let policy = &mut rt.state.mcp.settings.policy;
+        asks.answer(&ids[0], Answer::Approve, policy, Instant::now())
+            .unwrap();
+        counts(&mut rt, 2);
+        let no = Answer::Deny(Some("not on a Friday".into()));
+        let policy = &mut rt.state.mcp.settings.policy;
+        asks.answer(&ids[1], no, policy, Instant::now()).unwrap();
+        counts(&mut rt, 1);
+
+        // A call canceled while it waits withdraws its ask.
+        let canceled = call(&tokio, &asks, 7);
+        counts(&mut rt, 2);
+        canceled.abort();
+        counts(&mut rt, 1);
+
+        // The agent's server stops: every ask goes, and the count with them.
+        crate::mcp::stop(&mut rt.state);
+        counts(&mut rt, 0);
+
+        // Quitting clears it too.
+        call(&tokio, &asks, 8);
+        counts(&mut rt, 1);
+        rt.request_quit(rune::QuitReason::SessionEnd);
+        assert_eq!(rt.state.ui.attention.badge, 0);
     }
 }

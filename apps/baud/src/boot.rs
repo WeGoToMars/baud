@@ -416,6 +416,7 @@ fn form(f: &BootForm, c: &BootConfig, on: bool, k: &Kit) -> El {
         let locked = on && r.delay_needs_off;
         let mut delay = NumberField::new(&f.delay)
             .label("Boot delay")
+            .select_all_on_focus(true)
             .decimals(1)
             .range(0.0..=seconds(r.max_delay_ms))
             .allow_empty(false)

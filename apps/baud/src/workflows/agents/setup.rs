@@ -57,9 +57,9 @@ fn command(w: &mut Runtime<State>, c: char) {
 
 /// Each agent picked in Setup copies its setup with the real token and the server's address,
 /// and the field shows the same with the token masked: nothing in the window shows the token.
-/// Its button turns into a check, which turns back, moving, after a while or when another
-/// agent is picked. ⌘C in the field copies the real setup too, never the mask, and leaves the
-/// selection as it was.
+/// Its button turns into a check, which turns back after a while or when another agent is
+/// picked. ⌘C in the field copies the real setup too, never the mask, and leaves the selection
+/// as it was.
 #[test]
 fn each_agent_copies_its_setup_and_the_field_masks_the_token() {
     let [port, _] = free_ports();
@@ -89,15 +89,12 @@ fn each_agent_copies_its_setup_and_the_field_masks_the_token() {
     assert_eq!(copied[3], opencode);
 
     lab.in_agents(|w| {
-        // Frame by frame, so the return's motion is still running when it's seen.
         let mut waited = 0.0;
-        while called(w, "copy/Json") == "Copied" && waited < 2.0 {
+        while called(w, "copy/Json") == "Copied" && waited < 3.0 {
             w.frame(1.0 / 60.0);
             waited += 1.0 / 60.0;
         }
         assert_eq!(called(w, "copy/Json"), "Copy", "the check turned back");
-        let copy = (w.elements().into_iter()).find(|e| e.key.as_deref() == Some("copy"));
-        assert!(copy.is_some_and(|e| e.opacity < 1.0), "and moved as it did");
         clipboard.set_text("before");
         w.click("setup-command");
         command(w, 'a');

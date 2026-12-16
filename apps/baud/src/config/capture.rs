@@ -9,6 +9,7 @@
 //! screenshot = "save"          # what the Screenshot button does: "save" or "copy"
 //! video_size = "native"        # recordings: "native" (the guest's size) or one such as "1920x1080"
 //! ffmpeg = "/opt/ffmpeg/bin/ffmpeg"  # optional: else ffmpeg is looked for on PATH and the usual folders
+//! keep_awake = true            # recordings keep the computer from sleeping (the display may); off by default
 //! ```
 //!
 //! A missing value takes its default. A wrong one does too, and is reported at launch. A change
@@ -81,6 +82,9 @@ pub struct Settings {
     pub video_size: VideoSize,
     /// The ffmpeg the user chose for recordings; `None` looks for one.
     pub ffmpeg: Option<PathBuf>,
+    /// Keep the computer from sleeping while a recording runs. The display may still sleep, and
+    /// the screen may lock.
+    pub keep_awake: bool,
     /// The file they were read from and are saved to. `None` saves nothing: headless runs, and
     /// a system with no config folder.
     pub file: Option<PathBuf>,
@@ -95,6 +99,7 @@ impl Default for Settings {
             screenshot: Shot::Save,
             video_size: VideoSize::Native,
             ffmpeg: None,
+            keep_awake: false,
             file: None,
         }
     }
@@ -150,6 +155,7 @@ pub(super) fn read(doc: &DocumentMut, path: &Path, problems: &mut Vec<String>) -
                 item.as_bool().map(|on| s.include_pointer = on),
                 "true or false",
             ),
+            "keep_awake" => (item.as_bool().map(|on| s.keep_awake = on), "true or false"),
             "screenshot" => {
                 let read = item.as_str().and_then(shot);
                 (read.map(|v| s.screenshot = v), r#""save" or "copy""#)

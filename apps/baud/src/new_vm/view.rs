@@ -294,6 +294,7 @@ fn form(f: &NewVmForm, o: &NewVmOptions, k: &Kit, popups: &mut Vec<El>) -> El {
     let appliance = f.file_class() == Some(ImageClass::Appliance);
     let cpus = NumberField::new(&f.cpus)
         .label("CPUs")
+        .select_all_on_focus(true)
         .integer()
         .range(1.0..=f64::from(o.max_cpus.max(1)))
         .allow_empty(appliance)
@@ -305,6 +306,7 @@ fn form(f: &NewVmForm, o: &NewVmOptions, k: &Kit, popups: &mut Vec<El>) -> El {
         .key("newvm-cpus");
     let memory = NumberField::new(&f.memory_gb)
         .label("Memory")
+        .select_all_on_focus(true)
         .decimals(2)
         .range(NEW_VM_MEMORY_MIN_MIB as f64 / 1024.0..=o.max_memory_mib.max(1024) as f64 / 1024.0)
         .allow_empty(appliance)
@@ -325,6 +327,7 @@ fn form(f: &NewVmForm, o: &NewVmOptions, k: &Kit, popups: &mut Vec<El>) -> El {
     if f.has_disk_field() {
         let disk = NumberField::new(&f.disk_gb)
             .label("Disk")
+            .select_all_on_focus(true)
             .integer()
             .min(f.min_disk_gb())
             .max(NEW_VM_DISK_MOST_GB as f64)

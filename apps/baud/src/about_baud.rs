@@ -107,8 +107,8 @@ fn spec() -> SharedWindowSpec<State> {
 pub fn scene(s: &mut State) {
     s.ui.about.logo = logo();
     s.ui.about.update = Update::Available("0.2.0".into(), String::new());
-    let (name, id) = ("VMware Remote Console".into(), String::new());
-    s.ui.links.holder = Some(crate::link_handler::Holder::Other { name, id });
+    let name = "VMware Remote Console".into();
+    s.ui.links.holder = Some(crate::link_handler::Holder::Other(name));
     rune::scene_window(spec());
 }
 

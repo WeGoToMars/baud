@@ -289,6 +289,7 @@ fn form(f: &HardwareForm, c: &HardwareConfig, on: bool, k: &Kit, popups: &mut Ve
     let cpu_problem = f.problem(&problems, &HardwarePart::Cpus);
     let mut cpus = NumberField::new(&f.cpus)
         .label("CPUs")
+        .select_all_on_focus(true)
         .integer()
         .range(1.0..=f64::from(c.limits.max_cpus))
         .allow_empty(false)
@@ -310,6 +311,7 @@ fn form(f: &HardwareForm, c: &HardwareConfig, on: bool, k: &Kit, popups: &mut Ve
     let mem_problem = f.problem(&problems, &HardwarePart::Memory);
     let memory = NumberField::new(&f.memory_gb)
         .label("Memory")
+        .select_all_on_focus(true)
         .decimals(2)
         .range(0.25..=c.limits.max_memory_mib as f64 / 1024.0)
         .allow_empty(false)
@@ -334,6 +336,7 @@ fn form(f: &HardwareForm, c: &HardwareConfig, on: bool, k: &Kit, popups: &mut Ve
             .join(" · ");
         let input = NumberField::new(state)
             .label(d.name.clone())
+            .select_all_on_focus(true)
             .decimals(2)
             .min(gib(d.size_mib))
             .max(c.limits.max_disk_mib as f64 / 1024.0)
@@ -358,6 +361,7 @@ fn form(f: &HardwareForm, c: &HardwareConfig, on: bool, k: &Kit, popups: &mut Ve
         let problem = f.problem(&problems, &HardwarePart::NewDisk);
         let input = NumberField::new(state)
             .label("New disk")
+            .select_all_on_focus(true)
             .decimals(2)
             .range(1.0..=c.limits.max_disk_mib as f64 / 1024.0)
             .allow_empty(false)

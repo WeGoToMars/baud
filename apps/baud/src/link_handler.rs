@@ -4,22 +4,20 @@
 //!
 //! Until the owner has answered, each launch reads who opens the links. Nobody: baud takes them
 //! without asking. Another app: a dialog asks, and only its buttons answer; closing it asks
-//! again at the next launch. Rune makes baud the default (`AppHandle::register_url_scheme`,
-//! macOS and Windows), and records the request instead in headless runs; Linux has `xdg-mime`.
-//! Reading who has the links and giving them back is each OS's own ([`System`]), and tests use
-//! a fake.
+//! again at the next launch. Rune reads and changes the system's default app
+//! (`AppHandle::url_scheme_status`, `claim_url_scheme`, `restore_url_scheme`), and keeps one in
+//! memory in headless runs and tests. Taking the links gives a token that gives them back; when
+//! the owner asked for the change, it's saved once the system has made it. Tests stand another
+//! app in with a fake [`System`].
 
-// Its tests run on any Unix.
-#[cfg(all(unix, any(test, not(target_os = "macos"))))]
-mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(windows)]
-mod windows;
 
+use std::path::Path;
 use std::sync::Arc;
 
-use rune::{AppHandle, El, UrlSchemeError, row};
+use futures::executor::block_on;
+use rune::{AppHandle, El, UrlSchemeError, UrlSchemeHandler, UrlSchemeRestoreToken, row};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Switch};
 
 use crate::config::links::{Decision, Settings};
@@ -28,6 +26,10 @@ use crate::{Modal, State};
 /// The scheme.
 pub const SCHEME: &str = "vmrc";
 
+/// baud's app id, as `main` sets it: the bundle identifier on macOS, the desktop file's name on
+/// Linux.
+const APP_ID: &str = "io.github.wegotomars.baud";
+
 /// Who opens vmrc:// links.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Holder {
@@ -35,70 +37,114 @@ pub enum Holder {
     Baud,
     /// The system didn't say: a launch neither takes the links nor asks.
     Unknown,
-    /// Another app: its name, and what gives the links back to it ([`System::give_back`]).
-    Other {
-        name: String,
-        id: String,
-    },
+    /// Another app, by name.
+    Other(String),
 }
 
-/// How this OS keeps its default app for vmrc:// links. Each call may block (a process, the
-/// registry, a confirmation macOS shows): call them off the UI thread.
+/// The system's default app for vmrc:// links. Each call blocks (on the UI thread's answer, or
+/// a confirmation macOS shows): call them off the UI thread.
 pub trait System: Send + Sync {
-    /// Whether baud can be the default app in this build.
-    fn available(&self) -> bool {
-        true
-    }
-    /// Who opens vmrc:// links now.
-    fn holder(&self) -> Holder;
-    /// Makes baud the default where Rune can't (Linux).
-    fn take(&self) -> Result<(), String> {
-        Err("This system didn't let baud open vmrc:// links.".into())
-    }
-    /// Gives the links to the app `id` names (a [`Holder::Other`]'s), or with `None` to another
-    /// app the system knows for them.
-    fn give_back(&self, id: Option<&str>) -> Result<(), String>;
+    /// Who opens the links now; `None` where baud can't be their app.
+    fn holder(&self, app: &AppHandle<State>) -> Option<Holder>;
+    /// Makes baud their app, and returns what gives them back, to save as `vmrc_previous`.
+    fn take(&self, app: &AppHandle<State>) -> Result<String, String>;
+    /// Gives them back with what was saved.
+    fn give_back(&self, app: &AppHandle<State>, previous: Option<&str>) -> Result<(), String>;
 }
 
-/// A build that can't be the default app: tests and headless runs, which never touch the
-/// system's handlers, and systems baud has no code for.
-struct Never(&'static str);
+/// The system's default apps, through Rune.
+struct Desktop;
 
-impl System for Never {
-    fn available(&self) -> bool {
-        false
+impl System for Desktop {
+    fn holder(&self, app: &AppHandle<State>) -> Option<Holder> {
+        let status = match block_on(app.url_scheme_status(SCHEME)) {
+            Ok(status) => status,
+            Err(UrlSchemeError::Unsupported(_)) => return None,
+            Err(e) => {
+                tracing::warn!("couldn't read which app opens vmrc:// links ({})", why(e));
+                return Some(Holder::Unknown);
+            }
+        };
+        if !status.can_claim {
+            return None;
+        }
+        Some(match status.handler {
+            None => Holder::Nobody,
+            Some(h) if h.is_current_app => Holder::Baud,
+            // Another copy of baud (an older download, which may be gone): nothing to give the
+            // links back to, so a launch takes them for this copy without asking.
+            Some(h) if is_baud(&h) => Holder::Nobody,
+            Some(h) => Holder::Other(name(h)),
+        })
     }
-    fn holder(&self) -> Holder {
-        Holder::Nobody
+
+    fn take(&self, app: &AppHandle<State>) -> Result<String, String> {
+        let token = block_on(app.claim_url_scheme(SCHEME)).map_err(why)?;
+        Ok(token.to_string())
     }
-    fn give_back(&self, _: Option<&str>) -> Result<(), String> {
-        Err(self.0.into())
+
+    fn give_back(&self, app: &AppHandle<State>, previous: Option<&str>) -> Result<(), String> {
+        let previous = previous.filter(|p| !p.is_empty());
+        let token = match previous.map(str::parse::<UrlSchemeRestoreToken>) {
+            Some(Ok(token)) => Some(token),
+            // What baud 0.2.0 saved: the app's bundle on macOS, which Rune can't give the links
+            // to. Elsewhere it was the app's command or desktop file, and removing baud's own
+            // registration hands the links to the system's next choice.
+            #[cfg(target_os = "macos")]
+            Some(Err(_)) => return macos::give_back(previous),
+            _ => None,
+        };
+        match block_on(app.restore_url_scheme(SCHEME, token.as_ref())) {
+            Ok(_) => Ok(()),
+            // Nothing was saved, and macOS has no registration of baud's own to remove.
+            #[cfg(target_os = "macos")]
+            Err(UrlSchemeError::Unsupported(_)) => macos::give_back(None),
+            Err(e) => Err(why(e)),
+        }
     }
 }
 
-/// This OS's handlers, or none in tests and headless runs.
-fn system() -> Arc<dyn System> {
-    if cfg!(test) || rune::is_headless() {
-        return Arc::new(Never("This run doesn't change the system's apps."));
+/// Whether `handler` is a copy of baud: by its app id, or by its program's file name.
+fn is_baud(handler: &UrlSchemeHandler) -> bool {
+    let id = handler
+        .id
+        .as_deref()
+        .map(|id| id.trim_end_matches(".desktop"));
+    let file = |p: &Path| p.file_name().map(|n| n.to_ascii_lowercase());
+    let exe = std::env::current_exe().ok();
+    let program = handler.path.as_deref().and_then(file);
+    id == Some(APP_ID) || program.is_some_and(|p| exe.as_deref().and_then(file) == Some(p))
+}
+
+/// What to call the app `handler` names.
+fn name(handler: UrlSchemeHandler) -> String {
+    let stem = handler.path.as_deref().and_then(|p| p.file_stem());
+    let stem = stem.map(|s| s.to_string_lossy().into_owned());
+    handler
+        .name
+        .or(stem)
+        .or(handler.id)
+        .unwrap_or_else(|| "Another app".into())
+}
+
+/// Why Rune's request failed, in its own words.
+fn why(e: UrlSchemeError) -> String {
+    match e {
+        UrlSchemeError::Unsupported(why) | UrlSchemeError::Failed(why) => why,
+        e => e.to_string(),
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let os = linux::Linux("xdg-mime");
-    #[cfg(target_os = "macos")]
-    let os = macos::Mac;
-    #[cfg(windows)]
-    let os = windows::Windows;
-    Arc::new(os)
 }
 
 /// What baud knows about vmrc:// links.
 pub struct Links {
-    /// This OS's handlers; tests put a fake here.
+    /// The system's default apps; tests put a fake here.
     pub system: Arc<dyn System>,
     /// The owner's answer.
     pub settings: Settings,
-    /// Who opens them, as last read; `None` before the first read.
+    /// Who opens them, as last read; `None` before the first read and where baud can't be
+    /// their app.
     pub holder: Option<Holder>,
-    /// Whether baud can be the default app here, as last read.
+    /// Whether baud can be their app here, as last read.
     pub available: bool,
     /// A change is on its way.
     pub busy: bool,
@@ -109,7 +155,7 @@ pub struct Links {
 impl Default for Links {
     fn default() -> Self {
         Self {
-            system: system(),
+            system: Arc::new(Desktop),
             settings: Settings::default(),
             holder: None,
             available: true,
@@ -131,47 +177,33 @@ pub fn on_ready(s: &mut State, handle: AppHandle<State>) {
 /// Reads who opens the links, off the UI thread; at `launch`, acts on it.
 pub fn read(s: &State, launch: bool) {
     let system = s.ui.links.system.clone();
-    let work = move || {
-        let available = system.available();
-        let holder = available.then(|| system.holder());
-        (available, holder)
-    };
-    off_thread(s, work, move |s, (available, holder)| {
-        let links = &mut s.ui.links;
-        links.available = available;
-        links.holder = holder.clone();
-        match holder.filter(|_| launch) {
-            Some(Holder::Nobody) => take(s, false),
-            Some(Holder::Other { name, .. }) => _ = s.ui.open(Modal::LinkHandler(name)),
-            _ => {}
-        }
-    });
+    off_thread(
+        s,
+        move |app| system.holder(app),
+        move |s, holder| {
+            seen(s, holder.clone());
+            match holder.filter(|_| launch) {
+                Some(Holder::Nobody) => take(s, false),
+                Some(Holder::Other(name)) => _ = s.ui.open(Modal::LinkHandler(name)),
+                _ => {}
+            }
+        },
+    );
 }
 
 /// Runs `work` off the UI thread and hands its answer to `land` on it.
 fn off_thread<T: Send + 'static>(
     s: &State,
-    work: impl FnOnce() -> T + Send + 'static,
+    work: impl FnOnce(&AppHandle<State>) -> T + Send + 'static,
     land: impl FnOnce(&mut State, T) + Send + 'static,
 ) {
     let Some(handle) = s.ui.links.handle.clone() else {
         return;
     };
     std::thread::spawn(move || {
-        let answer = work();
+        let answer = work(&handle);
         handle.update(move |s: &mut State, _| land(s, answer));
     });
-}
-
-/// "Use baud", or the switch turned on: remembers what had the links and takes them.
-pub fn use_baud(s: &mut State) {
-    let links = &s.ui.links;
-    let previous = match &links.holder {
-        Some(Holder::Other { id, .. }) => Some(id.clone()),
-        _ => links.settings.previous.clone(),
-    };
-    decide(s, Decision::Baud, previous);
-    take(s, true);
 }
 
 /// "Keep `<App>`": the app that has the links keeps them.
@@ -181,49 +213,73 @@ fn keep(s: &mut State) {
     decide(s, Decision::Keep, previous);
 }
 
-/// The switch turned off: gives the links back to the app that had them.
-pub fn give_back(s: &mut State) {
-    let previous = s.ui.links.settings.previous.clone();
-    decide(s, Decision::Keep, previous.clone());
-    s.ui.links.busy = true;
-    let system = s.ui.links.system.clone();
-    let work = move || {
-        let given = system.give_back(previous.as_deref());
-        given.map(|()| system.holder())
-    };
-    off_thread(s, work, |s, given| landed(s, given, true));
-}
-
-/// Makes baud the default app. A change the owner asked for (`asked`) says when it fails.
+/// "Use baud", or the switch turned on: makes baud the default app. When the owner asked for it
+/// (`asked`), the answer and what gives the links back are saved once the system has made the
+/// change, and a failure shows a notice.
 fn take(s: &mut State, asked: bool) {
-    let Some(handle) = s.ui.links.handle.clone() else {
-        return;
-    };
     s.ui.links.busy = true;
     let system = s.ui.links.system.clone();
-    let work = move || match futures::executor::block_on(handle.register_url_scheme(SCHEME)) {
-        Ok(()) => Ok(Holder::Baud),
-        Err(UrlSchemeError::Unsupported(_)) => system.take().map(|()| Holder::Baud),
-        Err(UrlSchemeError::Failed(why)) => Err(why),
-        Err(e) => Err(e.to_string()),
-    };
-    off_thread(s, work, move |s, taken| landed(s, taken, asked));
+    let work = move |app: &AppHandle<State>| (system.take(app), system.holder(app));
+    off_thread(s, work, move |s, (taken, holder)| {
+        match taken {
+            Ok(previous) if asked => decide(s, Decision::Baud, Some(previous)),
+            Ok(_) => {}
+            Err(why) => failed(s, &why, asked),
+        }
+        landed(s, holder);
+    });
 }
 
-/// Where a change ended: who has the links now, or why it failed.
-fn landed(s: &mut State, result: Result<Holder, String>, asked: bool) {
-    s.ui.links.busy = false;
-    match result {
-        Ok(holder) => s.ui.links.holder = Some(holder),
-        Err(why) if asked => {
-            let notice = format!("Couldn't change which app opens vmrc:// links\n{why}");
-            s.dispatch(baud_engine::Command::Notify(
-                baud_engine::NoticeKind::Error,
-                notice,
-            ));
+/// The switch turned off: gives the links back to the app that had them, unless another app
+/// took them since or no app has them. The answer is saved once that's done; on failure, the
+/// answer and what gives the links back stay as they were.
+pub fn give_back(s: &mut State) {
+    s.ui.links.busy = true;
+    let system = s.ui.links.system.clone();
+    let previous = s.ui.links.settings.previous.clone();
+    let work = move |app: &AppHandle<State>| {
+        let given = match system.holder(app) {
+            Some(Holder::Nobody | Holder::Other(_)) => Ok(()),
+            _ => system.give_back(app, previous.as_deref()),
+        };
+        (given, system.holder(app))
+    };
+    off_thread(s, work, |s, (given, holder)| {
+        match given {
+            Ok(()) => {
+                let previous = s.ui.links.settings.previous.clone();
+                decide(s, Decision::Keep, previous);
+            }
+            Err(why) => failed(s, &why, true),
         }
-        Err(why) => tracing::warn!("vmrc:// links stay with no app ({why})"),
+        landed(s, holder);
+    });
+}
+
+/// Where a change ended: who has the links now.
+fn landed(s: &mut State, holder: Option<Holder>) {
+    s.ui.links.busy = false;
+    seen(s, holder);
+}
+
+/// Who has the links, as just read.
+fn seen(s: &mut State, holder: Option<Holder>) {
+    let links = &mut s.ui.links;
+    links.available = holder.is_some();
+    links.holder = holder;
+}
+
+/// Why a change failed: a notice when the owner `asked` for it.
+fn failed(s: &mut State, why: &str, asked: bool) {
+    if !asked {
+        tracing::warn!("vmrc:// links stay with no app ({why})");
+        return;
     }
+    let notice = format!("Couldn't change which app opens vmrc:// links\n{why}");
+    s.dispatch(baud_engine::Command::Notify(
+        baud_engine::NoticeKind::Error,
+        notice,
+    ));
 }
 
 /// Stores the owner's answer.
@@ -254,7 +310,7 @@ pub fn dialog(name: &str, k: &Kit, layer: &mut Vec<El>) {
                 .variant(ButtonVariant::Submit)
                 .on_press(|s: &mut State| {
                     crate::dialog::close(s);
-                    use_baud(s);
+                    take(s, true);
                 })
                 .build(k)
                 .key("links-use-baud"),
@@ -280,7 +336,7 @@ pub fn switch(s: &State, k: &Kit) -> El {
         .disabled(!read || links.busy || !links.available)
         .on_toggle(move |s: &mut State| match on {
             true => give_back(s),
-            false => use_baud(s),
+            false => take(s, true),
         })
         .build(k)
         .key("links-switch")

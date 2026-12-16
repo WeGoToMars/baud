@@ -20,7 +20,7 @@ use rune::{
     text,
 };
 use rune_kit::shell::{RowStatus, SidebarRow};
-use rune_kit::{Kit, Link, MenuEntry, SegmentedControl, context_menu};
+use rune_kit::{CopyButtonState, Kit, Link, MenuEntry, SegmentedControl, context_menu};
 
 use crate::mcp::asks::AskState;
 use crate::mcp::permit::mode_label;
@@ -60,8 +60,8 @@ pub struct Window {
     agent: setup::Snippet,
     /// Setup's field: that agent's setup, its token masked.
     pub setup: TextEdit,
-    /// When Setup's copy button turns back from its check, on the window's clock.
-    copied: Option<f64>,
+    /// Setup's copy button: whether it shows its check, on the window's clock.
+    copied: CopyButtonState,
     /// The selected call's menus: Allow from now on ▾ and Block ▾.
     pub call_menu: OpenMenu<Value>,
     /// Where Permissions looks.
@@ -121,7 +121,7 @@ pub fn spec() -> SharedWindowSpec<State> {
         })
         .poll(|s: &mut State, now, tx| {
             crate::attention::on_poll(s, tx);
-            calls::poll(s, now, tx) | setup::poll(s, now, tx)
+            calls::poll(s, now, tx) | setup::poll(s, now)
         })
         .on_close(|s: &mut State, _| {
             crate::attention::on_close(s, KEY);
@@ -130,7 +130,7 @@ pub fn spec() -> SharedWindowSpec<State> {
             w.focused = false;
             w.shots = calls::Shots::default();
             // A window opened again starts its clock again.
-            w.copied = None;
+            w.copied.reset();
         })
 }
 

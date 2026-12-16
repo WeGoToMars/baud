@@ -58,15 +58,12 @@ subtle = "2.6"
 ring.workspace = true
 tokio-util = "0.7"
 
-# About baud's vmrc:// switch reads and sets macOS's default app for the scheme (NSWorkspace,
-# with the objc2 crates Rune already builds) and Windows' registry (the crate Rune writes with).
+# About baud's vmrc:// switch gives the links back to the app baud 0.2.0 saved on macOS, which
+# Rune can't (NSWorkspace, with the objc2 crates Rune already builds).
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSEnumerator", "NSError", "NSString", "NSURL"] }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-registry = "0.6"
 
 [dev-dependencies]
 # The scene tests capture with `--tree`.

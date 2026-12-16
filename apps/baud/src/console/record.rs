@@ -6,7 +6,8 @@
 //! along with video size and ffmpeg. Changes apply to the next recording. Each
 //! console records on its own, into its own file, until Stop, its window closes, it
 //! disconnects or reconnects, or the app quits; then the file is finished and its window says
-//! so.
+//! so. While any recording runs, wherever its console is, the computer can be kept from
+//! sleeping ([`KeepAwake`]), if the owner turned that on.
 
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
@@ -42,7 +43,8 @@ const PRESETS: [(&str, (u32, u32)); 4] = [
     ("2160p", (3840, 2160)),
 ];
 
-/// The ffmpeg recordings use, and the recordings' threads.
+/// The ffmpeg recordings use, the recordings' threads and the hold that keeps the computer
+/// awake.
 #[derive(Default)]
 pub struct RecordUi {
     pub ffmpeg: Probe,
@@ -55,6 +57,59 @@ pub struct RecordUi {
     shown: Option<u64>,
     /// Every recording's thread that may still be finishing its file, for quitting to wait on.
     threads: Vec<JoinHandle<()>>,
+    /// Recordings started whose files aren't finished yet, across all windows.
+    running: usize,
+    pub keep_awake: KeepAwake,
+}
+
+/// The one hold, shared by all recordings, that keeps the computer from sleeping while any runs
+/// (`[capture] keep_awake`). The display may still sleep, and the screen may lock.
+pub struct KeepAwake {
+    /// Takes the hold, a Rune `KeepAwakeGuard` that lets go when dropped. Tests put a fake here.
+    pub take: Box<dyn Fn() -> Result<Box<dyn Send>, String> + Send>,
+    held: Option<Box<dyn Send>>,
+}
+
+impl Default for KeepAwake {
+    fn default() -> Self {
+        Self {
+            take: Box::new(|| {
+                if cfg!(test) {
+                    return Err("Tests don't keep the computer awake.".into());
+                }
+                let guard = rune::KeepAwakeGuard::system("baud is recording a console");
+                guard
+                    .map(|g| Box::new(g) as Box<dyn Send>)
+                    .map_err(|e| e.to_string())
+            }),
+            held: None,
+        }
+    }
+}
+
+/// Takes the hold while the setting is on and a recording runs, and lets go otherwise. A system
+/// that won't hold the computer awake doesn't stop the recording.
+fn keep_awake(s: &mut State) {
+    let want = s.ui.capture.settings.keep_awake && s.ui.record.running > 0;
+    let a = &mut s.ui.record.keep_awake;
+    if want == a.held.is_some() {
+        return;
+    }
+    a.held = None;
+    if want {
+        match (a.take)() {
+            Ok(hold) => a.held = Some(hold),
+            Err(why) => tracing::warn!("the computer may sleep while recording ({why})"),
+        }
+    }
+}
+
+/// Toggles the Capture options' "Keep Computer Awake".
+fn toggle_keep_awake(s: &mut State) {
+    let on = !s.ui.capture.settings.keep_awake;
+    s.ui.capture.settings.keep_awake = on;
+    save_setting(s, "keep_awake", on);
+    keep_awake(s);
 }
 
 /// Whether there's an ffmpeg to record with.
@@ -156,6 +211,7 @@ pub(super) fn options(s: &State, menu: Menu, place: Place) -> Menu {
                 .on_select(move |s: &mut State| set_size(s, fixed)),
         );
     }
+    let keep_awake = s.ui.capture.settings.keep_awake;
     menu.item(
         item("Custom…", "custom")
             .description(custom.map_or_else(String::new, |(w, h)| format!("{w} × {h}")))
@@ -168,6 +224,13 @@ pub(super) fn options(s: &State, menu: Menu, place: Place) -> Menu {
             .description(ffmpeg.clone())
             .help(ffmpeg)
             .on_select_tx(move |s: &mut State, tx: &mut Tx| choose_ffmpeg(s, tx, place)),
+    )
+    .item(
+        item("Keep Computer Awake", "keep-awake")
+            .description("While recording; the display can still sleep")
+            .checked(keep_awake)
+            .close_on_select(false)
+            .on_select(toggle_keep_awake),
     )
 }
 
@@ -262,6 +325,7 @@ pub fn custom_dialog(f: &CustomSize, k: &Kit, layer: &mut Vec<El>) {
     let field = |state, label: &str, key: &str, edit: fn(&mut State) -> &mut NumberFieldState| {
         NumberField::new(state)
             .label(label)
+            .select_all_on_focus(true)
             .integer()
             .range(f64::from(lo)..=f64::from(hi))
             .allow_empty(false)
@@ -355,9 +419,11 @@ fn begin(s: &mut State, vm: &ObjectRef, folder: PathBuf, stem: String) {
         None => tracing::info!("a recording ended: {result:?}"),
     });
     c.recording = Some(rec);
-    let threads = &mut s.ui.record.threads;
-    threads.retain(|t| !t.is_finished());
-    threads.push(thread);
+    let record = &mut s.ui.record;
+    record.threads.retain(|t| !t.is_finished());
+    record.threads.push(thread);
+    record.running += 1;
+    keep_awake(s);
 }
 
 /// The video's size: the set one, or the guest's `native` size rounded up to even numbers.
@@ -376,8 +442,11 @@ fn stop(s: &mut State, place: Place) {
     }
 }
 
-/// A recording's file is finished, or the recording failed: its console's window says so.
+/// A recording's file is finished, or the recording failed: its console's window says so. While
+/// the app runs, every recording ends here, however it stopped.
 fn ended(s: &mut State, vm: &ObjectRef, result: Result<PathBuf, String>) {
+    s.ui.record.running = s.ui.record.running.saturating_sub(1);
+    keep_awake(s);
     // The console ended (disconnected, powered off) while it recorded.
     if let Some(c) = find(s, vm).and_then(|p| at_mut(s, p))
         && c.recording.as_ref().is_some_and(Recorder::finished)
@@ -392,9 +461,11 @@ fn ended(s: &mut State, vm: &ObjectRef, result: Result<PathBuf, String>) {
 }
 
 /// Stops every recording's ffmpeg input (the app is quitting) and hands over their threads, to
-/// wait for them to finish their files ([`ffmpeg::wait`]).
+/// wait for them to finish their files ([`ffmpeg::wait`]). The computer may sleep again.
 pub fn stop_all(s: &mut State) -> Vec<JoinHandle<()>> {
     super::close_all(s);
+    s.ui.record.running = 0;
+    keep_awake(s);
     std::mem::take(&mut s.ui.record.threads)
 }
 
