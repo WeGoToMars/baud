@@ -59,7 +59,7 @@ pub async fn console_from_clone_ticket(
         baud_net::warn_cleanup(client.logout().await, "logout");
         opened
     });
-    match opened.await.unwrap_or(Err(Error::Cancelled)) {
+    match opened.await.unwrap_or(Err(Error::Canceled)) {
         Err(Error::Auth(_)) => Err(invalid(baud_core::vmrc::ONCE)),
         opened => opened,
     }

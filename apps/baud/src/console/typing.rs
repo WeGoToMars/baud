@@ -8,7 +8,7 @@ use rune::{El, TextEdit, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, NumberField, NumberFieldState, TextArea};
 
 use super::{Console, Place, at, close_type_text};
-use crate::{Modal, Popup, State};
+use crate::{Modal, State};
 
 /// The open "Type text" dialog: the console it types into, and the text. The text may be a
 /// password, so it's wiped when the dialog closes and isn't kept once typing starts.
@@ -36,7 +36,7 @@ impl TypeText {
 /// Opens the "Type text" dialog for the console at `place`.
 pub fn open_type_text(s: &mut State, place: Place) {
     close_type_text(s);
-    s.ui.popup = Popup::None;
+    s.ui.menu.close();
     let delay = NumberFieldState::new(Some(f64::from(s.ui.type_delay_ms)));
     s.ui.open(Modal::TypeText(TypeText {
         place,
@@ -94,7 +94,6 @@ pub fn type_text_dialog(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) {
     let Some(c) = at(s, place) else { return };
     let ready = c.connected();
     let bad = untypable(&t.text.text);
-    let pad = crate::view::dialog_padding(k);
     let note = if !bad.is_empty() {
         let list: Vec<String> = bad
             .iter()
@@ -114,7 +113,6 @@ pub fn type_text_dialog(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) {
     };
     let area = TextArea::new(&t.text)
         .label("Text to type")
-        .width(None)
         .rows(6)
         .max_height(240.0)
         .scroll_bar(true)
@@ -188,8 +186,6 @@ pub fn type_text_dialog(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) {
     let body = col()
         .key("type-text-form")
         .w_full()
-        .px(pad)
-        .pb(pad)
         .gap(10.0)
         .child(area)
         .child(note.font(k.ty.small).wrap().w_full())
@@ -199,6 +195,8 @@ pub fn type_text_dialog(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(460.0)
         .on_close(close_type_text)
+        .body_padded(true)
+        .body_scrollable(true)
         .child(body)
         .footer(buttons)
         .build(k, layer);

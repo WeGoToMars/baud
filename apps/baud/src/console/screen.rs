@@ -12,13 +12,21 @@ use super::{Console, Link, Place, at_mut, close_at, reconnect};
 use crate::State;
 
 /// The main pane while a console is open.
-pub fn pane(c: &Console, show_stats: bool, fit: bool, k: &Kit) -> El {
-    pane_at(c, Place::Main, show_stats, fit, k)
+pub fn pane(c: &Console, show_stats: bool, fit: bool, locked: bool, k: &Kit) -> El {
+    pane_at(c, Place::Main, show_stats, fit, locked, k)
 }
 
 /// A console's screen with its status bar, or why there's no screen. With `fit`, the guest's
-/// resolution follows the screen's size.
-pub fn pane_at(c: &Console, place: Place, show_stats: bool, fit: bool, k: &Kit) -> El {
+/// resolution follows the screen's size. `locked` is whether the window holds the pointer
+/// locked (`Cx::pointer_locked`).
+pub fn pane_at(
+    c: &Console,
+    place: Place,
+    show_stats: bool,
+    fit: bool,
+    locked: bool,
+    k: &Kit,
+) -> El {
     // A link's console has no fresh ticket to reconnect with.
     let retry = !c.rowless;
     let session = match &c.link {
@@ -43,6 +51,7 @@ pub fn pane_at(c: &Console, place: Place, show_stats: bool, fit: bool, k: &Kit) 
         .key("console")
         .fit_guest(fit)
         .all_keys(c.all_keys)
+        .pointer_locked(locked)
         .build::<State>();
     let short = session
         .fit_shortfall()
@@ -126,7 +135,7 @@ pub(super) fn fit_hint(
     let hide = Button::new("Hide")
         .variant(ButtonVariant::GhostMuted)
         .control_size(rune_kit::ControlSize::Small)
-        .on_press_tx(move |s: &mut State, tx| {
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             if let Some(c) = at_mut(s, place) {
                 c.fit_hint_hidden = Some(short.asked);
             }
@@ -191,7 +200,7 @@ pub(super) fn mouse_hint(c: &Console, place: Place, k: &Kit) -> El {
     let hide = Button::new("Hide")
         .variant(ButtonVariant::GhostMuted)
         .control_size(rune_kit::ControlSize::Small)
-        .on_press_tx(move |s: &mut State, tx| {
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             if let Some(c) = at_mut(s, place) {
                 c.mouse_hint_hidden = true;
             }

@@ -23,8 +23,8 @@ use crate::agents::KEY;
 use crate::mcp::calls::Status;
 use crate::mcp::policy::{Key, Mode};
 
-/// The ISO `iso_upload` sends to be cancelled partway: big enough to outlast a second, and
-/// under the 256 MiB above which Cloud Director's cleanup of a cancelled upload is its own.
+/// The ISO `iso_upload` sends to be canceled partway: big enough to outlast a second, and
+/// under the 256 MiB above which Cloud Director's cleanup of a canceled upload is its own.
 const CANCEL_MIB: u64 = 192;
 
 /// The cells steps 1 and 2 share in the table.
@@ -164,7 +164,7 @@ impl Run {
         self.denied();
         self.approved();
         self.lab.set_mode(Mode::Full);
-        self.cancelled();
+        self.canceled();
         if !self.keep {
             self.deleted();
         }
@@ -340,9 +340,9 @@ impl Run {
             .record([MOST, APPROVED, MADE, &got, &platform], ok, start);
     }
 
-    /// Step 3: under Full access an upload runs without asking; cancelled partway, it leaves no
+    /// Step 3: under Full access an upload runs without asking; canceled partway, it leaves no
     /// ISO behind.
-    fn cancelled(&mut self) {
+    fn canceled(&mut self) {
         let start = Instant::now();
         let name = format!("{}-cancel.iso", self.tag);
         let file = big_iso(self.files.path(), &name, CANCEL_MIB);
@@ -363,7 +363,7 @@ impl Run {
         let (stop, _) = self.lab.call("activity_cancel", json!({"id": id}));
         let mut stopped: Value = serde_json::from_str(&said(&stop)).unwrap_or_default();
         // It may take longer to clean up than activity_cancel waits.
-        if stopped["state"] == "cancelling" {
+        if stopped["state"] == "canceling" {
             stopped = self.follow(&id);
         }
         let left = (self.isos()).map(|all| all.into_iter().filter(|i| i.name == name).count());
@@ -371,7 +371,7 @@ impl Run {
         let ok = !asked
             && up["state"] == "running"
             && partway
-            && stopped["state"] == "cancelled"
+            && stopped["state"] == "canceled"
             && left == Ok(0);
         let got = format!(
             "{}; {}; activity_cancel at {:.0}% after {sent:.1} s: {}; it ended {} after {:.1} s",
@@ -386,8 +386,8 @@ impl Run {
         self.lab.record(
             [
                 "Full access",
-                "iso_upload, cancelled",
-                "runs; cancelled; nothing left",
+                "iso_upload, canceled",
+                "runs; canceled; nothing left",
                 &got,
                 &platform,
             ],
@@ -549,14 +549,14 @@ impl Run {
     }
 
     /// Follows the activity `id` with activity_list until it ends, or has stopped once
-    /// cancelled; its last entry.
+    /// canceled; its last entry.
     fn follow(&mut self, id: &str) -> Value {
         let end = Instant::now() + LONG;
         loop {
             let (list, _) = self.lab.call("activity_list", json!({"id": id}));
             let list: Value = serde_json::from_str(&said(&list)).unwrap_or_default();
             let entry = list["activity"][0].clone();
-            let on = ["running", "cancelling"].map(Value::from);
+            let on = ["running", "canceling"].map(Value::from);
             if !on.contains(&entry["state"]) || Instant::now() >= end {
                 eprintln!("{id} ended: {entry}");
                 return entry;

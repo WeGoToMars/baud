@@ -81,15 +81,8 @@ fn read_config(config: &Path) -> toml_edit::DocumentMut {
 }
 
 fn assert_guest_png(bytes: &[u8], pointer: bool) {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
-        .read_info()
-        .unwrap();
-    let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
-    let info = reader.next_frame(&mut rgba).unwrap();
-    assert_eq!(
-        (info.width, info.height, info.color_type),
-        (640, 480, png::ColorType::Rgba)
-    );
+    let (width, height, rgba) = rune::image::png_rgba_bytes(bytes).expect("a PNG");
+    assert_eq!((width, height), (640, 480));
     // The guest's moving square can cover at most one of these three points.
     let gradient = [
         (0, 0, [16, 22, 40, 255]),
@@ -97,7 +90,7 @@ fn assert_guest_png(bytes: &[u8], pointer: bool) {
         (639, 479, [31, 33, 63, 255]),
     ];
     let matches = gradient.iter().filter(|&&(x, y, expected)| {
-        let offset = ((y * info.width + x) * 4) as usize;
+        let offset = ((y * width + x) * 4) as usize;
         rgba[offset..offset + 4] == expected
     });
     assert!(
@@ -167,6 +160,41 @@ fn saves_and_copies_screenshots_using_the_capture_options() {
     assert_eq!(doc["capture"]["folder"].as_str(), folder.to_str());
     assert_eq!(doc["capture"]["include_pointer"].as_bool(), Some(false));
     assert!(doc.to_string().contains("# Keep this comment"));
+}
+
+/// A pop-out copies its screenshot by itself, while the main window behind it draws nothing.
+#[test]
+fn a_pop_out_copies_its_screenshot_while_the_main_window_rests() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("connections.toml");
+    std::fs::write(&config, "").unwrap();
+    let (mut rt, _, _peer) = open_console(&config);
+    rt.click("console-capture-more");
+    rt.click("console-capture/copy");
+    rt.click("console-capture/pointer");
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.click("console-pop-out");
+    rt.frame(0.0);
+    let clipboard = rune::clipboard::memory();
+    let copied = rt.with_window("console-popout-0", |w| {
+        w.use_clipboard(&clipboard);
+        w.frame(0.0);
+        // The PNG is made on this thread: headless, what other threads post reaches the state
+        // only in the main window's frames, and its poll would copy the screenshot itself.
+        let post = w.state.post.take();
+        w.click("console-shot");
+        w.state.post = post;
+        let deadline = Instant::now() + crate::testing::WAIT;
+        loop {
+            w.frame(1.0 / 60.0);
+            if let Some(image) = clipboard.content().and_then(|c| c.image().cloned()) {
+                return image;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for the copy");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    });
+    assert_guest_png(copied.expect("the pop-out").png(), false);
 }
 
 #[test]

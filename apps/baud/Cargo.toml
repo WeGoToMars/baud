@@ -8,9 +8,10 @@ version.workspace = true
 publish.workspace = true
 
 [features]
-# Scenes (`--scene`, `--list-scenes`), `-- demo` and the fake console in a release build, with
-# Rune's agent tooling (`--snap`, `--tree`, ...). Debug builds always have them.
-tooling = ["rune/tooling"]
+# Scenes (`--scene`, `--list-scenes`), the fake console behind them and Rune's agent tooling
+# (`--snap`, `--tree`, ...), plus `-- demo` in a release build. Without this feature Rune reads
+# none of its flags, and only a debug build takes `-- demo`.
+tooling = ["rune/tooling", "dep:image"]
 
 [dependencies]
 # `mock` backs the scenes and `-- demo`. A plain release build compiles none of the code that
@@ -25,16 +26,16 @@ baud-proxmox.workspace = true
 baud-vsphere.workspace = true
 baud-console.workspace = true
 baud-net.workspace = true
-# Turns SIGTERM / Ctrl-C into a normal close, so sessions still log out.
+# Turns SIGTERM, SIGHUP, Ctrl-C and a Windows console window closing into a normal quit, so
+# sessions still log out.
 tokio = { workspace = true, features = ["signal", "net"] }
 tokio-tungstenite.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 url.workspace = true
-# Screenshots: encoded as PNG off the UI thread. Agents' screenshots are scaled with `image`,
-# which Rune already builds, and sent as base64.
-png.workspace = true
-image = { version = "0.25", default-features = false }
+# The fake console (tests and tooling) draws into an `image` buffer, which Rune already builds.
+image = { version = "0.25", default-features = false, optional = true }
+# Agents' screenshots and bearer token.
 base64.workspace = true
 tempfile = "3"
 # About baud's update check: which release is newer.
@@ -68,6 +69,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 windows-registry = "0.6"
 
 [dev-dependencies]
+# The scene tests capture with `--tree`.
+rune = { workspace = true, features = ["tooling"] }
+image = { version = "0.25", default-features = false }
 baud-image.workspace = true
 baud-net = { workspace = true, features = ["testing"] }
 # A `vmrc://` link's console is `wss://`: the fake console's TLS front (already built for
@@ -89,7 +93,7 @@ license-file = "../../LICENSE"
 section = "admin"
 # `$auto` sees only the linked libraries (libc); baud opens its windowing and Vulkan libraries at
 # run time. libvulkan1 recommends a Vulkan driver. xdg-utils' xdg-mime runs the vmrc:// switch.
-depends = "$auto, libvulkan1, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, xdg-utils"
+depends = "$auto, libvulkan1, libwayland-client0, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, xdg-utils"
 assets = [
     ["target/release/baud", "usr/bin/", "755"],
     ["../../assets/linux/io.github.wegotomars.baud.desktop", "usr/share/applications/", "644"],
@@ -110,9 +114,7 @@ assets = [
 "libvulkan.so.1()(64bit)" = "*"
 "libwayland-client.so.0()(64bit)" = "*"
 "libX11.so.6()(64bit)" = "*"
-"libX11-xcb.so.1()(64bit)" = "*"
-"libXcursor.so.1()(64bit)" = "*"
-"libXi.so.6()(64bit)" = "*"
+"libxcb.so.1()(64bit)" = "*"
 "libxkbcommon.so.0()(64bit)" = "*"
 "libxkbcommon-x11.so.0()(64bit)" = "*"
 xdg-utils = "*"

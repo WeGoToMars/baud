@@ -19,7 +19,7 @@ use rune::{
 };
 use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, Toast};
 
-use super::menu::{self, MenuButton};
+use super::menu::MenuButton;
 use super::{Console, Place, ToolMenu, at, at_mut, record};
 use crate::config::capture::{self as settings, Settings, Shot};
 use crate::{Popup, State};
@@ -179,7 +179,7 @@ fn screenshot_button(s: &State, c: &Console, place: Place, k: &Kit) -> El {
             "The console has no picture yet"
         })
         .disabled(!ready)
-        .on_press_tx(move |s: &mut State, tx| take(s, tx, place))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| take(s, tx, place))
         .build(k)
         .key("console-shot")
         .keyboard_focus_only()
@@ -198,12 +198,14 @@ fn options(s: &State, menu: Menu, place: Place) -> Menu {
             MenuItem::new("Save to File")
                 .key("console-capture/save")
                 .checked(set.screenshot == Shot::Save)
+                .close_on_select(false)
                 .on_select(set_save),
         )
         .item(
             MenuItem::new("Copy to Clipboard")
                 .key("console-capture/copy")
                 .checked(set.screenshot == Shot::Copy)
+                .close_on_select(false)
                 .on_select(set_copy),
         )
         .separator()
@@ -214,7 +216,6 @@ fn options(s: &State, menu: Menu, place: Place) -> Menu {
                 .description(folder.clone())
                 .help(folder)
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| {
-                    menu::done(s, tx);
                     choose_folder(s, tx, place, |_, _| {});
                 }),
         )
@@ -222,6 +223,7 @@ fn options(s: &State, menu: Menu, place: Place) -> Menu {
             MenuItem::new("Include Pointer")
                 .key("console-capture/pointer")
                 .checked(set.include_pointer)
+                .close_on_select(false)
                 .on_select(toggle_pointer),
         );
     record::options(s, menu, place)
@@ -370,15 +372,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 /// `shot` as a PNG file.
-pub fn png(shot: &Capture) -> Result<Vec<u8>, png::EncodingError> {
-    let mut out = Vec::new();
-    let mut encoder = png::Encoder::new(&mut out, shot.width, shot.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header()?;
-    writer.write_image_data(&shot.rgba)?;
-    writer.finish()?;
-    Ok(out)
+pub fn png(shot: &Capture) -> Result<Vec<u8>, rune::image::ImageError> {
+    rune::encode_png_rgba8(shot.width, shot.height, &shot.rgba)
 }
 
 /// Writes `bytes` to a new file named for `stem` in `folder` ([`create_file`]).
@@ -450,5 +445,23 @@ mod tests {
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, ["x.png", "x (2).png", "x (3).png"]);
+    }
+
+    /// A screenshot is an 8-bit RGBA PNG of its size, with its pixels as they were.
+    #[test]
+    fn a_screenshot_png_decodes_to_the_same_pixels() {
+        let rgba: Vec<u8> = (0..5 * 3 * 4).map(|i| (i * 7) as u8).collect();
+        let shot = Capture {
+            width: 5,
+            height: 3,
+            rgba: rgba.clone(),
+        };
+        let png = png(&shot).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        // IHDR: width and height, then bit depth 8 and color type 6, RGBA.
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(png[16..24], [0, 0, 0, 5, 0, 0, 0, 3]);
+        assert_eq!((png[24], png[25]), (8, 6));
+        assert_eq!(rune::image::png_rgba_bytes(&png), Some((5, 3, rgba)));
     }
 }

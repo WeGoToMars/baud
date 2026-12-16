@@ -222,7 +222,7 @@ pub fn map_fault(f: &Fault, ctx: ErrorCtx) -> Error {
         },
         "InvalidArgument" | "InvalidRequest" | "InvalidType" | "InvalidProperty"
         | "InvalidName" => Error::Invalid { message, ctx },
-        "RequestCanceled" => Error::Cancelled,
+        "RequestCanceled" => Error::Canceled,
         _ => Error::Server {
             status: 500,
             code: Some(f.kind.clone()),

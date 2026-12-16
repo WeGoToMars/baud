@@ -171,7 +171,7 @@ fn renews_a_vapp_from_a_member_then_changes_its_lease_length() {
 
     rt.click("vapp-name");
     menu(&mut rt, "vapp-leases");
-    rt.wait_for("the organisation's lease limit", |ui| {
+    rt.wait_for("the organization's lease limit", |ui| {
         shows(ui, "At most 14 days")
     });
     // The field's spin button, under its keyed group, carries the state.

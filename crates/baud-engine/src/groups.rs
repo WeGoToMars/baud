@@ -242,7 +242,7 @@ pub(crate) fn change(
     done: impl FnOnce(Result<(), String>) + Send + 'static,
 ) {
     let Some(session) = shared.session(group.conn) else {
-        return later(shared, done, Err(Error::Cancelled.user_message()));
+        return later(shared, done, Err(Error::Canceled.user_message()));
     };
     let subject = notice.then(|| format!("{} {}", change.label(), shared.group_name(&group)));
     let (sh, s) = (shared.clone(), session.clone());
@@ -255,7 +255,7 @@ pub(crate) fn change(
     if session.groups().is_none() {
         return later(shared, done, Err(no_groups().user_message()));
     }
-    let mut reserved = Err(Error::Cancelled.user_message());
+    let mut reserved = Err(Error::Canceled.user_message());
     shared.update_live(&session, |_, live| {
         reserved = live.reserve_group(&group, &change);
         reserved.is_ok()

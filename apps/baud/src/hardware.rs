@@ -275,7 +275,9 @@ pub fn dialog(s: &State, f: &HardwareForm, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(460.0)
         .on_close(dialog::close)
-        .child(dialog::body(body, k))
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(body)
         .footer(buttons)
         .build(k, layer);
     layer.extend(popups);
@@ -468,7 +470,6 @@ fn guest_os(
     let problem = f.problem(problems, &HardwarePart::GuestOs);
     let picker = Select::options("hw-os", options)
         .appearance(SelectAppearance::Field)
-        .fill()
         .match_trigger_width()
         .label("Guest OS")
         .current(current)
@@ -509,7 +510,6 @@ fn video_memory(
     let problem = f.problem(problems, &HardwarePart::VideoMemory);
     let picker = Select::options("hw-video", options)
         .appearance(SelectAppearance::Field)
-        .fill()
         .match_trigger_width()
         .label("Video memory")
         .placeholder("Default")

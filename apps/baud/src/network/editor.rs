@@ -19,14 +19,13 @@ const ATTACHED: &str = "Networks";
 const OTHERS: &str = "Add to the vApp";
 
 pub fn dialog(s: &State, f: &NicForm, k: &Kit, layer: &mut Vec<El>) {
-    let pad = crate::view::dialog_padding(k);
     let on = powered_on(s, &f.vm);
     if f.confirm_remove {
-        return confirm_remove(f, k, pad, layer);
+        return confirm_remove(f, k, layer);
     }
     // The pickers' listboxes go over the dialog, so they're added after it.
     let mut popups = Vec::new();
-    let body = form(f, on, k, &mut popups).px(pad).pb(pad);
+    let body = form(f, on, k, &mut popups);
 
     let mut lead = row().grow(1.0);
     if f.nic.is_some() && f.config.rules.can_add {
@@ -64,21 +63,19 @@ pub fn dialog(s: &State, f: &NicForm, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(420.0)
         .on_close(dialog::close)
+        .body_padded(true)
+        .body_scrollable(true)
         .child(body)
         .footer(buttons)
         .build(k, layer);
     layer.extend(popups);
 }
 
-fn confirm_remove(f: &NicForm, k: &Kit, pad: f32, layer: &mut Vec<El>) {
+fn confirm_remove(f: &NicForm, k: &Kit, layer: &mut Vec<El>) {
     let what = f.current().map(|n| match &n.network {
         Some(net) => format!("{} on {net}", n.name),
         None => n.name.clone(),
     });
-    let mut body = col().key("nic-remove-body").w_full().px(pad);
-    if let Apply::Failed(why) = &f.apply {
-        body = body.pb(pad).child(dialog::alert(why, k).key("nic-failure"));
-    }
     let busy = f.apply.running();
     let buttons = row()
         .key("nic-remove-buttons")
@@ -103,18 +100,19 @@ fn confirm_remove(f: &NicForm, k: &Kit, pad: f32, layer: &mut Vec<El>) {
                 .build(k)
                 .key("nic-remove-ok"),
         );
-    Dialog::new(
-        "nic",
-        format!("Remove {}?", what.unwrap_or_else(|| "this adapter".into())),
-    )
-    .description(format!("{} loses this connection.", f.vm_name))
-    .open(true)
-    .fit()
-    .width(400.0)
-    .on_close(dialog::close)
-    .child(body)
-    .footer(buttons)
-    .build(k, layer);
+    let title = format!("Remove {}?", what.unwrap_or_else(|| "this adapter".into()));
+    let mut d = Dialog::new("nic", title)
+        .description(format!("{} loses this connection.", f.vm_name))
+        .open(true)
+        .fit()
+        .width(400.0)
+        .on_close(dialog::close);
+    if let Apply::Failed(why) = &f.apply {
+        d = d
+            .body_padded(true)
+            .child(dialog::alert(why, k).key("nic-failure"));
+    }
+    d.footer(buttons).build(k, layer);
 }
 
 fn form(f: &NicForm, on: bool, k: &Kit, popups: &mut Vec<El>) -> El {
@@ -142,7 +140,6 @@ fn form(f: &NicForm, on: bool, k: &Kit, popups: &mut Vec<El>) -> El {
     }
     let mut picker = Select::options("nic-network", options)
         .appearance(SelectAppearance::Field)
-        .fill()
         .match_trigger_width()
         .label("Network")
         .current(Some(f.network.as_deref().unwrap_or_default()))
@@ -235,7 +232,6 @@ fn form(f: &NicForm, on: bool, k: &Kit, popups: &mut Vec<El>) -> El {
         let input = TextInput::new(&f.ip)
             .label("IP address")
             .placeholder("10.0.0.10")
-            .width(None)
             .invalid(ip_problem.is_some())
             .disabled(busy)
             .on_edit(|s: &mut State| &mut form_mut(s).ip)
@@ -271,7 +267,6 @@ fn form(f: &NicForm, on: bool, k: &Kit, popups: &mut Vec<El>) -> El {
         let locked = why.is_some();
         let picker = Select::new("nic-adapter", &f.config.rules.adapters)
             .appearance(SelectAppearance::Field)
-            .fill()
             .match_trigger_width()
             .label("Adapter type")
             .current(current.as_deref())

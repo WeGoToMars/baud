@@ -548,12 +548,12 @@ fn activity_cancel_stops_only_bauds_own_uploads() {
     let mut gate = Some(gate);
     let stopped = lab.finish(call, |lab| {
         let t = lab.rt().state.app.transfer(id);
-        if t.is_some_and(|t| t.state == TransferState::Cancelling) {
+        if t.is_some_and(|t| t.state == TransferState::Canceling) {
             gate.take();
         }
     });
     let stopped = answer(&stopped);
-    assert_eq!(stopped["state"], "cancelled", "{stopped}");
+    assert_eq!(stopped["state"], "canceled", "{stopped}");
 }
 
 /// What the platform or the window's dialog refuses on a vApp comes back before anyone is

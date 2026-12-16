@@ -18,7 +18,7 @@ pub(super) fn machines(s: &State, k: &Kit, now: SystemTime) -> El {
     }
     let cell_kit = k.clone();
     // A vApp's row and its machines share one tint, so what belongs to it reads as one block.
-    // It's the text colour, as the kit's stripe is, but more than twice as strong, so a block
+    // It's the text color, as the kit's stripe is, but more than twice as strong, so a block
     // stands out from striped rows in dark and light alike. Hover mixes toward the selection
     // as a stripe's does; a selected row keeps the selection.
     let style = TableStyle::from_kit(k);
@@ -268,7 +268,7 @@ fn starred(name: El, k: &Kit) -> El {
     r.child(name).child(star)
 }
 
-/// When a lease ends, coloured as it nears; "—" without one.
+/// When a lease ends, colored as it nears; "—" without one.
 fn lease_cell(at: Option<SystemTime>, k: &Kit, now: SystemTime) -> Cell {
     let Some(at) = at else {
         return Cell::text("—").muted();

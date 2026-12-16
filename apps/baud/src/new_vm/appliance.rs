@@ -169,7 +169,6 @@ fn property(f: &NewVmForm, p: &ApplianceProperty, k: &Kit, popups: &mut Vec<El>)
             let lists = id.clone();
             Select::options(&key, choices.iter().map(|c| SelectOption::new(c, c)))
                 .appearance(SelectAppearance::Field)
-                .fill()
                 .match_trigger_width()
                 .placement(rune_kit::Placement::BottomStart)
                 .label(&p.label)
@@ -192,7 +191,6 @@ fn property(f: &NewVmForm, p: &ApplianceProperty, k: &Kit, popups: &mut Vec<El>)
             let state = f.appliance.texts.get(&p.id).unwrap_or(&blank);
             let input = TextInput::new(state)
                 .label(&p.label)
-                .width(None)
                 .invalid(why.is_some())
                 .on_edit(move |s: &mut State| {
                     form_mut(s).appliance.texts.entry(id.clone()).or_default()

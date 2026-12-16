@@ -202,7 +202,7 @@ fn a_local_file_is_read_only_once_the_owner_allows_it() {
 /// nothing: baud reads the vApp's owner before deciding (nothing has shown desktop-lab yet, and
 /// an owner it doesn't know counts as someone else).
 #[test]
-fn a_long_create_runs_on_as_an_activity_until_cancelled() {
+fn a_long_create_runs_on_as_an_activity_until_canceled() {
     let mut lab = lab(Mode::Full, (640, 480));
     let dir = tempfile::tempdir().unwrap();
     let iso = iso_file(dir.path(), "install-lab.iso");
@@ -234,15 +234,15 @@ fn a_long_create_runs_on_as_an_activity_until_cancelled() {
     let n: u64 = id.trim_start_matches("transfer/").parse().unwrap();
     let call = lab.start("activity_cancel", json!({"id": id}));
     let mut gate = Some(gate);
-    let cancelled = lab.finish(call, |lab| {
+    let canceled = lab.finish(call, |lab| {
         let state = lab.rt().state.app.transfer(n).map(|t| t.state.clone());
-        if state == Some(TransferState::Cancelling)
+        if state == Some(TransferState::Canceling)
             && let Some(gate) = gate.take()
         {
             gate.open();
         }
     });
-    assert_eq!(answer(&cancelled)["state"], "cancelled");
+    assert_eq!(answer(&canceled)["state"], "canceled");
     let isos = json!({"connection": CONN, "query": "install-lab"});
     assert_eq!(answer(&lab.call("iso_list", isos))["total"], 0);
     assert_eq!(lab.mock.calls(Call::CreateVm), 0);

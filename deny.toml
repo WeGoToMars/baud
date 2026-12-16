@@ -1,4 +1,4 @@
-# `cargo deny check`: advisories, licences, bans and sources for what baud ships.
+# `cargo deny check`: advisories, licenses, bans and sources for what baud ships.
 
 [graph]
 targets = [
@@ -15,15 +15,17 @@ targets = [
 # `unmaintained = "all"` to see the ones under Rune.
 
 [licenses]
-# Only what the tree has. Copyleft (MPL included) is not allowed.
+# Only what the tree has. Copyleft (MPL included) is not allowed. OFL-1.1
+# covers only the Inter and IBM Plex Mono fonts that rune-text bundles: it
+# allows shipping them inside a program under any license.
 allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
-    "BSD-2-Clause",
     "BSD-3-Clause",
     "BSL-1.0",
     "ISC",
     "MIT",
+    "OFL-1.1",
     "Unicode-3.0",
     "Zlib",
 ]

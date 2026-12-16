@@ -12,8 +12,8 @@ use crate::State;
 use crate::format::{ago, local};
 use crate::view::{Section, skeleton};
 
-static CANCELLED_ICON: Icon = Icon {
-    name: "baud-task-cancelled",
+static CANCELED_ICON: Icon = Icon {
+    name: "baud-task-canceled",
     view: 16.0,
     body: r#"<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.8 12.2 12.2 3.8" stroke="currentColor" stroke-width="1.4"/>"#,
 };
@@ -84,7 +84,7 @@ fn entry(t: &TaskInfo, k: &Kit, now: SystemTime) -> El {
         TaskState::Queued => icon(&QUEUED_ICON, 14.0).color(k.c.text_faint),
         TaskState::Succeeded => icon(k.glyph.check, 14.0).color(k.c.success.icon),
         TaskState::Failed => icon(k.glyph.circle_x, 14.0).color(k.c.danger.icon),
-        TaskState::Cancelled => icon(&CANCELLED_ICON, 14.0).color(k.c.text_faint),
+        TaskState::Canceled => icon(&CANCELED_ICON, 14.0).color(k.c.text_faint),
         TaskState::Unknown => icon(k.glyph.dash, 14.0).color(k.c.text_faint),
     };
     let status = row()

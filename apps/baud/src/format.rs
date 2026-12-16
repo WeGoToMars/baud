@@ -76,8 +76,8 @@ fn date(at: LocalTime, now: LocalTime) -> String {
 pub fn transfer(t: &baud_engine::Transfer) -> String {
     use baud_engine::TransferState;
     match &t.state {
-        TransferState::Cancelling => "Cancelling…".into(),
-        TransferState::Cancelled => "Cancelled".into(),
+        TransferState::Canceling => "Canceling…".into(),
+        TransferState::Canceled => "Canceled".into(),
         TransferState::Done(_) => "Done".into(),
         TransferState::Failed(why) => why.clone(),
         TransferState::Running => {

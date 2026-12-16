@@ -332,7 +332,7 @@ pub(super) fn lead(p: &IsoPicker, k: &Kit) -> Option<El> {
     let button = Button::new("Upload ISO…")
         .variant(ButtonVariant::Neutral)
         .disabled(p.apply.running())
-        .on_press_tx(open_form)
+        .on_press(open_form)
         .build(k)
         .key("iso-upload");
     let mut lead = row()
@@ -400,7 +400,6 @@ fn form(p: &IsoPicker, f: &UploadForm, k: &Kit, popups: &mut Vec<El>) -> El {
     }
     let name = TextInput::new(&f.name)
         .label("Name")
-        .width(None)
         .on_edit(|s: &mut State| &mut form_mut(s).name)
         .on_change(|s: &mut State, _| form_mut(s).clash = None)
         .on_submit(|s: &mut State, _| start(s))
@@ -448,7 +447,6 @@ fn store_menu(p: &IsoPicker, f: &UploadForm, k: &Kit, popups: &mut Vec<El>) -> E
     });
     let menu = Select::options("iso-store", options)
         .appearance(SelectAppearance::Field)
-        .fill()
         .match_trigger_width()
         .placement(Placement::BottomStart)
         .label("Upload to")

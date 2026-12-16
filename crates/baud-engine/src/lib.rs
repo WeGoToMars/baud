@@ -68,7 +68,7 @@ pub enum Command {
     /// `true` lists every VM the user can see, `false` (the default) only their own.
     ShowAllVms(bool),
     /// Stops following the connection and drops its VMs and tasks at once. Its uploads and new
-    /// VMs are cancelled, and it logs out once they have cleaned up.
+    /// VMs are canceled, and it logs out once they have cleaned up.
     Disconnect(ConnectionId),
     DismissNotice(u64),
     /// Shows a notice that came from outside the engine (config problems, the keychain): a
@@ -143,7 +143,7 @@ struct Shared {
     logouts: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// Uploads and new VMs on their way, which their session's end cancels and lets clean up.
     jobs: transfers::Jobs,
-    /// How long a cancelled job gets to clean up before its session logs out.
+    /// How long a canceled job gets to clean up before its session logs out.
     cleanup_grace: Duration,
     /// Whether a window shows or an agent is connected ([`Command::Shown`]), for the feeds.
     shown: tokio::sync::watch::Sender<bool>,
@@ -290,7 +290,7 @@ impl Shared {
             let error = match or_ended(&session, caught(work)).await {
                 Some(Ok(())) => return,
                 Some(Err(e)) => e,
-                None => Error::Cancelled,
+                None => Error::Canceled,
             };
             reply.send(fail(error));
         });
@@ -359,7 +359,7 @@ impl Shared {
         op: Op,
         check: impl FnOnce(&mut VmRecord) -> Result<(), String>,
     ) -> Result<Ticket, String> {
-        let mut result = Err(Error::Cancelled.user_message());
+        let mut result = Err(Error::Canceled.user_message());
         self.update_live(session, |_, live| {
             result = live.reserve(vm, op, check);
             result.is_ok()
@@ -466,7 +466,7 @@ impl Engine {
         F: Future<Output = baud_core::Result<T>> + Send + 'static,
     {
         let Some(session) = self.shared.session(conn) else {
-            return later(&self.shared, done, Err(Error::Cancelled.user_message()));
+            return later(&self.shared, done, Err(Error::Canceled.user_message()));
         };
         let asked = call(session.provider().clone());
         let fail = |e: Error| Err(e.user_message());
@@ -491,7 +491,7 @@ impl Engine {
         F: Future<Output = baud_core::Result<T>> + Send + 'static,
     {
         let Some(session) = self.shared.session(vm.conn) else {
-            return later(&self.shared, done, Err(Error::Cancelled.user_message()));
+            return later(&self.shared, done, Err(Error::Canceled.user_message()));
         };
         let asked = call(session.provider().clone());
         let (sh, s) = (self.shared.clone(), session.clone());
@@ -644,7 +644,7 @@ impl Engine {
 
     /// Logs every connection out. Call on exit, off the UI thread: it can take a minute.
     ///
-    /// Uploads and new VMs are cancelled and get the cleanup grace to remove what they made
+    /// Uploads and new VMs are canceled and get the cleanup grace to remove what they made
     /// before their session logs out, as on a disconnect. Sign-ins on their way get
     /// `LOGIN_GRACE` to finish: refused now, they log out what they authenticated. Then it
     /// waits for every logout on its way (disconnects, replaced or refused sessions), each

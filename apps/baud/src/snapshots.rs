@@ -19,7 +19,7 @@ use rune_kit::{
 };
 
 use crate::view::{MORE, Section, skeleton};
-use crate::{Modal, Popup, State, Ui};
+use crate::{Menus, Modal, Popup, State, Ui};
 
 /// A memory module: the snapshot holds the machine's memory.
 static MEMORY: Icon = Icon {
@@ -123,27 +123,26 @@ pub fn plus(
         .build(k)
 }
 
-/// A snapshot's ⋯ menu keyed `key`, open while its popup is; `hover` shows its trigger only
-/// while the row is hovered or has focus.
-pub fn row_menu_shell(key: String, snap: &Snapshot, open: bool, hover: bool, k: &Kit) -> Menu {
-    let target = snap.r#ref.clone();
+/// A snapshot's ⋯ menu keyed `key` and tracked in `menus` as `Popup::Snapshot`. `hover` shows
+/// its trigger only while the row is hovered or has focus.
+pub fn row_menu_shell(key: String, snap: &Snapshot, menus: &Menus, hover: bool, k: &Kit) -> Menu {
+    let popup = Popup::Snapshot(snap.r#ref.clone());
+    let open = menus.is(&popup);
     let label = format!("Actions for {}", snap.name);
     let mut trigger = IconButton::new(&MORE)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .expanded(open)
         .label(label.clone())
-        .on_press(move |s: &mut State| s.ui.popup.toggle(Popup::Snapshot(target.clone())))
         .build(k);
     if hover && !open {
         trigger = trigger.group_opacity(0.0, 1.0);
     }
-    Menu::new(key)
+    let menu = Menu::new(key)
         .label(label)
         .trigger(trigger)
-        .open(open)
-        .placement(rune_kit::Placement::BottomEnd)
-        .on_close(|s: &mut State| s.ui.popup = Popup::None)
+        .placement(rune_kit::Placement::BottomEnd);
+    menus.bind(menu, popup, |s| &mut s.ui.menu)
 }
 
 /// `done` is how far along the pending revert or delete's task is, when it says.
@@ -159,7 +158,7 @@ fn body(
     k: &Kit,
     layer: &mut Vec<El>,
 ) -> El {
-    let popup = &ui.popup;
+    let menus = &ui.menu;
     let muted = |t: String| {
         text(t)
             .font(k.ty.small)
@@ -196,7 +195,7 @@ fn body(
                         depth,
                         list.len(),
                         features,
-                        popup,
+                        menus,
                         pending,
                         done,
                         now,
@@ -250,7 +249,7 @@ fn snapshot_row(
     depth: usize,
     count: usize,
     features: SnapshotFeatures,
-    popup: &Popup,
+    menus: &Menus,
     pending: Option<&SnapshotOp>,
     done: Option<f32>,
     now: SystemTime,
@@ -300,7 +299,6 @@ fn snapshot_row(
     }
     let busy_here =
         matches!(pending, Some(SnapshotOp::Revert(x) | SnapshotOp::Delete(x)) if x == &snap.r#ref);
-    let open = matches!(popup, Popup::Snapshot(open) if *open == snap.r#ref);
     let trailing = if busy_here {
         crate::progress::mark(done, 12.0, "Snapshot", k)
     } else {
@@ -309,7 +307,7 @@ fn snapshot_row(
             actions,
             snap,
             features,
-            open,
+            menus,
             pending.is_some(),
             k,
             layer,
@@ -333,7 +331,7 @@ fn row_menu(
     actions: Option<&ActionSet>,
     snap: &Snapshot,
     features: SnapshotFeatures,
-    open: bool,
+    menus: &Menus,
     busy: bool,
     k: &Kit,
     layer: &mut Vec<El>,
@@ -348,7 +346,6 @@ fn row_menu(
         let powers_off =
             revert && r.vm.power == PowerState::On && snap.includes_memory != Some(true);
         move |s: &mut State| {
-            s.ui.popup = Popup::None;
             s.ui.open(Modal::SnapshotConfirm(SnapConfirm {
                 target: crate::power::Target::of(&s.app, &row),
                 snapshot: snapshot.clone(),
@@ -369,7 +366,7 @@ fn row_menu(
         i
     };
     let key = format!("snapshot-menu/{}", snap.r#ref.id);
-    row_menu_shell(key, snap, open, true, k)
+    row_menu_shell(key, snap, menus, true, k)
         .item(item("Revert", "snapshot-revert", revert_why).on_select(confirm(true)))
         .item(item("Delete", "snapshot-delete", delete_why).on_select(confirm(false)))
         .build(k, layer)
@@ -427,7 +424,6 @@ pub fn open_take(s: &mut State, target: &ObjectRef, name: &str, memory: bool, qu
     let now = crate::format::local(SystemTime::now());
     let mut text = TextEdit::new(default_name(identifiers, now));
     text.set_selection(0, text.text.len());
-    s.ui.popup = Popup::None;
     s.ui.open(Modal::TakeSnapshot(TakeForm {
         vm: target.clone(),
         seen: s.app.seen(target),
@@ -471,29 +467,21 @@ fn form_mut(s: &mut State) -> &mut TakeForm {
 }
 
 pub fn take_dialog(f: &TakeForm, k: &Kit, layer: &mut Vec<El>) {
-    let pad = crate::view::dialog_padding(k);
     let problem = name_problem(f.identifiers, &f.name.text).filter(|_| !f.name.is_pristine());
     let input = TextInput::new(&f.name)
         .label("Name")
-        .width(None)
         .invalid(problem.is_some())
         .on_edit(|s: &mut State| &mut form_mut(s).name)
         .on_submit(|s: &mut State, _| take(s))
         .build(k)
         .key("snapshot-name");
-    let mut form = col()
-        .key("snapshot-form")
-        .w_full()
-        .px(pad)
-        .pb(pad)
-        .gap(14.0)
-        .child(
-            Field::new()
-                .label("Name")
-                .control(input)
-                .error_opt(problem)
-                .build(k),
-        );
+    let mut form = col().key("snapshot-form").w_full().gap(14.0).child(
+        Field::new()
+            .label("Name")
+            .control(input)
+            .error_opt(problem)
+            .build(k),
+    );
     if f.offer_memory {
         form = form.child(
             Switch::new(f.memory)
@@ -546,6 +534,8 @@ pub fn take_dialog(f: &TakeForm, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(400.0)
         .on_close(close)
+        .body_padded(true)
+        .body_scrollable(true)
         .child(form)
         .footer(buttons)
         .build(k, layer);
@@ -605,7 +595,7 @@ pub fn confirm_dialog(c: &SnapConfirm, k: &Kit, layer: &mut Vec<El>) {
         d = d.description(what);
     }
     if let Some(owner) = &c.target.owner {
-        d = d.child(owner.callout(k));
+        d = d.body_padded(true).child(owner.callout(k));
     }
     d.footer(buttons).build(k, layer);
 }

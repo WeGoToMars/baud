@@ -126,7 +126,7 @@ fn shown(notes: Option<&str>, k: &Kit) -> El {
         .missing_image(MissingImage::AltText)
         .on_link_tx(|_: &mut State, url: &str, tx: &mut Tx| {
             // Only web and mail links open; others do nothing.
-            let _ = tx.open_url(url);
+            let _ = tx.open_url_redacted(url);
         })
         .build(k)
         .key("notes")
@@ -213,7 +213,6 @@ fn editor(ed: &NotesEdit, theirs: Option<String>, k: &Kit) -> El {
             .label("Notes")
             .description("Markdown")
             .placeholder("Notes, in Markdown")
-            .width(None)
             .auto_grow(6, 20)
             .return_inserts_newline(true)
             .read_only(running)

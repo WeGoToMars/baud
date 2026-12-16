@@ -178,18 +178,18 @@ fn inflate(z: &mut Decompress, data: &[u8], want: usize) -> Result<Vec<u8>, Stop
 fn unpalette(idx: &[u8], palette: &[u8], w: usize, h: usize) -> Vec<u8> {
     let n = palette.len() / 3;
     let mut out = Vec::with_capacity(w * h * 3);
-    let colour = |i: usize| &palette[(i.min(n.saturating_sub(1))) * 3..][..3];
+    let color = |i: usize| &palette[(i.min(n.saturating_sub(1))) * 3..][..3];
     if n == 2 {
         let stride = w.div_ceil(8);
         for y in 0..h {
             for x in 0..w {
                 let bit = (idx[y * stride + x / 8] >> (7 - (x % 8))) & 1;
-                out.extend_from_slice(colour(bit as usize));
+                out.extend_from_slice(color(bit as usize));
             }
         }
     } else {
         for &i in &idx[..w * h] {
-            out.extend_from_slice(colour(i as usize));
+            out.extend_from_slice(color(i as usize));
         }
     }
     out

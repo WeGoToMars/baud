@@ -332,7 +332,7 @@ pub enum Phase {
     Importing,
     /// Creating the VM itself.
     Creating,
-    /// Removing what a failed or cancelled attempt left on the server.
+    /// Removing what a failed or canceled attempt left on the server.
     CleaningUp,
 }
 
@@ -361,7 +361,7 @@ pub struct Step {
 pub struct Progress(Arc<ProgressInner>);
 
 struct ProgressInner {
-    cancelled: AtomicBool,
+    canceled: AtomicBool,
     report: Box<dyn Fn(Step) + Send + Sync>,
     notes: std::sync::Mutex<Vec<String>>,
 }
@@ -369,7 +369,7 @@ struct ProgressInner {
 impl std::fmt::Debug for Progress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Progress")
-            .field("cancelled", &self.is_cancelled())
+            .field("canceled", &self.is_canceled())
             .finish_non_exhaustive()
     }
 }
@@ -378,7 +378,7 @@ impl Progress {
     /// `report` is called often (every chunk); keep it cheap and don't block in it.
     pub fn new(report: impl Fn(Step) + Send + Sync + 'static) -> Self {
         Self(Arc::new(ProgressInner {
-            cancelled: AtomicBool::new(false),
+            canceled: AtomicBool::new(false),
             report: Box::new(report),
             notes: std::sync::Mutex::default(),
         }))
@@ -394,13 +394,13 @@ impl Progress {
     }
 
     /// Asks the call to stop. It stops at its next check, removes what it made on the server,
-    /// and fails with [`Error::Cancelled`].
+    /// and fails with [`Error::Canceled`].
     pub fn cancel(&self) {
-        self.0.cancelled.store(true, Ordering::Release);
+        self.0.canceled.store(true, Ordering::Release);
     }
 
-    pub fn is_cancelled(&self) -> bool {
-        self.0.cancelled.load(Ordering::Acquire)
+    pub fn is_canceled(&self) -> bool {
+        self.0.canceled.load(Ordering::Acquire)
     }
 
     /// Something the user should know about a call that succeeded, e.g. a file it couldn't
@@ -417,10 +417,10 @@ impl Progress {
         std::mem::take(&mut self.0.notes.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// `Err(Error::Cancelled)` once cancelled.
+    /// `Err(Error::Canceled)` once canceled.
     pub fn check(&self) -> Result<()> {
-        if self.is_cancelled() {
-            Err(Error::Cancelled)
+        if self.is_canceled() {
+            Err(Error::Canceled)
         } else {
             Ok(())
         }
@@ -429,7 +429,7 @@ impl Progress {
 
 /// Creating VMs and uploading images.
 ///
-/// Every call here is long and owns its cleanup: when it fails or is cancelled, it removes what
+/// Every call here is long and owns its cleanup: when it fails or is canceled, it removes what
 /// it put on the server (a half-uploaded ISO, a staging template, a VM it couldn't finish) and
 /// says so in the error if that failed too. Calls check [`Progress::check`] between chunks.
 /// Images arrive unpacked: the engine unpacks a gzip-compressed one first.

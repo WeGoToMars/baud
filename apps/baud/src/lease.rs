@@ -1,4 +1,4 @@
-//! Lease end dates (Cloud Director): the inspector's rows next to Renew, the colour a lease end
+//! Lease end dates (Cloud Director): the inspector's rows next to Renew, the color a lease end
 //! takes as it nears, and the notice once one has less than a day left.
 
 use std::collections::HashSet;
@@ -32,8 +32,8 @@ struct Notice {
     held: bool,
 }
 
-/// The colour a lease end shows in: `normal`, the warning colour under a day, the error
-/// colour once run out.
+/// The color a lease end shows in: `normal`, the warning color under a day, the error
+/// color once run out.
 pub fn color(urgency: Urgency, k: &Kit, normal: Color) -> Color {
     match urgency {
         Urgency::Later => normal,

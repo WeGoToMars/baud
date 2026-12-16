@@ -12,7 +12,7 @@
 //! is sent again like a dropped connection).
 //!
 //! An upload VCD is still waiting for can't be deleted (500 "Unable to perform this action"),
-//! and cancelling its task doesn't end it: [`fill`] sends the rest as zeros so it can be.
+//! and canceling its task doesn't end it: [`fill`] sends the rest as zeros so it can be.
 
 use baud_core::tuning::{VCD_FILL_PART, VCD_PUT_RETRY, VCD_PUT_TRIES};
 use baud_core::{AuthError, Error, Result};
@@ -128,6 +128,6 @@ mod tests {
             message: String::new(),
             ctx
         }));
-        assert!(!retryable(&Error::Cancelled));
+        assert!(!retryable(&Error::Canceled));
     }
 }

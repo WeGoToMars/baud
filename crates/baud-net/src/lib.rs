@@ -28,7 +28,7 @@ use url::Url;
 
 pub use crate::session::SessionCell;
 
-/// Normalises `01:23:ab…` and `0123ab…` to 64 lowercase hex digits.
+/// Normalizes `01:23:ab…` and `0123ab…` to 64 lowercase hex digits.
 pub fn normalize_fingerprint(fp: &str) -> Option<String> {
     normalize_hex(fp, &SHA256)
 }
@@ -141,7 +141,7 @@ pub fn warn_cleanup<T>(result: Result<T>, operation: &str) {
     if let Err(e) = result
         && !matches!(
             e,
-            Error::Cancelled | Error::NotFound { .. } | Error::Auth(AuthError::SignedOut)
+            Error::Canceled | Error::NotFound { .. } | Error::Auth(AuthError::SignedOut)
         )
     {
         tracing::warn!(operation, "provider cleanup failed");

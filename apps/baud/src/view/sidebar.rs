@@ -125,7 +125,7 @@ fn activity_section(s: &State, k: &Kit) -> Option<El> {
 }
 
 /// A sidebar group under a small caps heading, set apart from the rows' 13 point titles.
-/// rune-kit's `SidebarSection` heading is 12 point medium in the rows' colour, too close to them.
+/// rune-kit's `SidebarSection` heading is 12 point medium in the rows' color, too close to them.
 fn sidebar_group(title: &str, key: &str, action: Option<El>, rows: Vec<El>, k: &Kit) -> El {
     let mut header = row()
         .key("section-header")
@@ -173,7 +173,7 @@ pub(crate) fn transfer(app: &AppState, t: &Transfer, k: &Kit) -> El {
         .subtitle(format!("{} · {conn}", format::transfer(t)));
     r = match &t.state {
         TransferState::Running => r.status(transfer_mark(t, k)),
-        TransferState::Cancelling => r.status(RowStatus::Busy),
+        TransferState::Canceling => r.status(RowStatus::Busy),
         TransferState::Failed(_) => r.subtitle_color(k.c.danger.fg).status(RowStatus::Attention),
         _ => r,
     };

@@ -160,7 +160,7 @@ impl VcdProvider {
         self.wait(&task, Phase::Creating, progress).await
     }
 
-    /// Powers the finished VM on. Once sent it isn't cancelled; a failure keeps the VM (it
+    /// Powers the finished VM on. Once sent it isn't canceled; a failure keeps the VM (it
     /// is whole, only stopped) and says so.
     async fn power_on(&self, vm_href: &str, progress: &Progress) -> Result<()> {
         let started = async {

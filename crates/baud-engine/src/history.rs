@@ -96,7 +96,7 @@ pub(crate) async fn follow_task(
                 Some(Ok(info)) => info,
                 problem => {
                     let msg = match problem {
-                        Some(Err(e)) if !matches!(e, baud_core::Error::Cancelled) => {
+                        Some(Err(e)) if !matches!(e, baud_core::Error::Canceled) => {
                             format!("{LOST} {}", e.user_message())
                         }
                         _ => LOST.into(),
@@ -124,9 +124,9 @@ pub(crate) async fn follow_task(
             last.error
                 .map_or_else(|| "The server gave no reason".into(), |e| e.message),
         ),
-        TaskState::Cancelled => Some(
+        TaskState::Canceled => Some(
             last.error
-                .map_or_else(|| "The task was cancelled".into(), |e| e.message),
+                .map_or_else(|| "The task was canceled".into(), |e| e.message),
         ),
         _ => Some(LOST.into()),
     }

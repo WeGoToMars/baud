@@ -12,7 +12,7 @@ use baud_rfb::{
     Connection, CursorShape, DisconnectReason, FrameSink, Framebuffer, InputEvent, InputPolicy,
     KeyCode, Rect, RfbEvent,
 };
-use rune::{ClipboardContent, Pixels};
+use rune::{ClipboardContent, Cursor, CursorImage, Pixels};
 use tokio::sync::watch;
 
 use crate::stats::{ConsoleStats, Meter, Protocol};
@@ -60,6 +60,8 @@ struct State {
     buttons: u8,
     /// The guest's pointer shape; `None` while hidden or not sent yet.
     cursor: Option<Arc<CursorShape>>,
+    /// `cursor` as the host's pointer draws it.
+    host_cursor: Option<CursorImage>,
     clipboard: ClipboardActivity,
     // Keep only the latest text. Rune wipes its buffer when replaced or disconnected.
     guest_text: Option<ClipboardContent>,
@@ -112,16 +114,9 @@ struct Shared {
     owner_input: AtomicU64,
     /// Whether to fit the guest's resolution to the view, and the view's size.
     fit: watch::Sender<Fit>,
-    /// The view's relative pointer: whether it holds the pointer captured, and the motion not
-    /// sent yet (less than a guest pixel). Here, as views are rebuilt all the time.
-    capture: Mutex<PointerCapture>,
-}
-
-/// See [`Shared::capture`].
-#[derive(Default)]
-pub(crate) struct PointerCapture {
-    pub(crate) on: bool,
-    pub(crate) rest: [f32; 2],
+    /// The view's relative motion not sent yet: less than a guest pixel. Here, as views are
+    /// rebuilt all the time.
+    motion_rest: Mutex<[f32; 2]>,
 }
 
 /// What [`ConsoleSession::fit_guest`] and [`ConsoleSession::set_view_size`] asked for.
@@ -161,6 +156,7 @@ impl Shared {
                 pointer: None,
                 buttons: 0,
                 cursor: None,
+                host_cursor: None,
                 clipboard: ClipboardActivity::default(),
                 guest_text: None,
             }),
@@ -174,7 +170,7 @@ impl Shared {
             typing: Mutex::new(None),
             owner_input: AtomicU64::new(0),
             fit: watch::channel(Fit::default()).0,
-            capture: Mutex::default(),
+            motion_rest: Mutex::default(),
         }
     }
 
@@ -423,7 +419,8 @@ impl ConsoleSession {
         self.shared.protocol
     }
 
-    /// Calls `f` when status, size, LEDs, typing progress or clipboard activity change.
+    /// Calls `f` when status, size, LEDs, the guest's pointer shape, typing progress or clipboard
+    /// activity change.
     /// Use `move || handle.update(|_, _| {})` to rebuild the view.
     pub fn on_change(&self, f: impl Fn() + Send + Sync + 'static) {
         *self.shared.notify.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
@@ -494,12 +491,20 @@ impl ConsoleSession {
         conn.as_ref().is_some_and(|c| c.set_clipboard(text))
     }
 
-    /// The view's relative pointer state ([`Shared::capture`]).
-    pub(crate) fn pointer_capture(&self) -> MutexGuard<'_, PointerCapture> {
+    /// The view's relative motion not sent yet ([`Shared::motion_rest`]).
+    pub(crate) fn motion_rest(&self) -> MutexGuard<'_, [f32; 2]> {
         self.shared
-            .capture
+            .motion_rest
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The guest's pointer shape as a host pointer, one guest pixel per point, while the guest
+    /// follows absolute positions. `None` until the guest sends one, or while it hides it.
+    pub fn cursor(&self) -> Option<Cursor> {
+        let st = self.shared.state();
+        let followed = st.absolute_pointer != Some(false);
+        st.host_cursor.filter(|_| followed).map(Cursor::Image)
     }
 
     /// A read-only handle on this session's screen and status, for views that must never send
@@ -557,8 +562,9 @@ impl ConsoleMonitor {
 
     /// A copy of the current frame, `None` before the first. With `include_pointer`, the guest's
     /// pointer is drawn in at the last position sent to the guest, unless the guest takes no
-    /// absolute positions or hides it. The live view never shows it. One copy of the frame per
-    /// call; the connection doesn't wait for it.
+    /// absolute positions or hides it. The live view shows it as the host's pointer instead
+    /// ([`ConsoleSession::cursor`]). One copy of the frame per call; the connection doesn't
+    /// wait for it.
     pub fn capture(&self, include_pointer: bool) -> Option<Capture> {
         let pointer = include_pointer.then(|| self.shared.state().drawn_pointer());
         let (width, height, mut rgba) = self.shared.pixels.to_rgba()?;
@@ -581,7 +587,7 @@ impl ConsoleMonitor {
 }
 
 /// Receives decoded output on the tokio task: copy pixels, hand them to Rune, done.
-struct Sink {
+pub(crate) struct Sink {
     shared: Arc<Shared>,
 }
 
@@ -645,10 +651,11 @@ impl FrameSink for Sink {
             RfbEvent::Leds(l) => std::mem::replace(&mut st.leds, l) != l,
             RfbEvent::AbsolutePointer(a) => st.absolute_pointer.replace(a) != Some(a),
             RfbEvent::GuestResizable(b) => std::mem::replace(&mut st.guest_resizable, b) != b,
-            // Only captures draw the guest's pointer; the view stays as it is.
+            // Captures draw it, and the view shows it as the host's pointer.
             RfbEvent::Cursor(c) => {
+                st.host_cursor = c.as_deref().and_then(host_cursor);
                 st.cursor = c;
-                false
+                true
             }
             RfbEvent::Clipboard(cut) => {
                 if self.shared.policy != InputPolicy::Full {
@@ -700,15 +707,31 @@ impl FrameSink for Sink {
     }
 }
 
+/// `shape` as Rune draws a pointer: straight alpha, one pixel per point.
+fn host_cursor(shape: &CursorShape) -> Option<CursorImage> {
+    let mut rgba = shape.rgba.clone();
+    for p in rgba.as_chunks_mut::<4>().0 {
+        let a = u16::from(p[3]);
+        // A color above its alpha isn't premultiplied: clamp it, as `CursorShape::draw` does.
+        for c in &mut p[..3] {
+            *c = (u16::from(*c).min(a) * 255 + a / 2)
+                .checked_div(a)
+                .unwrap_or(0) as u8;
+        }
+    }
+    let hot = [shape.hotspot.0.into(), shape.hotspot.1.into()];
+    CursorImage::rgba(shape.width.into(), shape.height.into(), &rgba, hot, 1.0)
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     use super::*;
     use crate::stats::Protocol;
 
     /// A session with no connection behind it, on its own runtime, fed through its sink: a
     /// black `w` × `h` screen.
-    fn connected(
+    pub(crate) fn connected(
         input: InputPolicy,
         (w, h): (u16, u16),
     ) -> (tokio::runtime::Runtime, ConsoleSession, Sink) {
@@ -776,6 +799,35 @@ mod tests {
         // Hidden.
         sink.event(RfbEvent::Cursor(None));
         assert_eq!(white(&m, true), []);
+    }
+
+    #[test]
+    fn the_view_shows_the_guest_pointer_shape_while_it_follows_ours() {
+        let (_rt, session, mut sink) = connected(InputPolicy::Full, (4, 3));
+        assert_eq!(session.cursor(), None, "none sent yet");
+        // Half-transparent red, premultiplied, and a pixel whose color is above its alpha.
+        let shape = |rgba: Vec<u8>| {
+            let (width, height, hotspot) = (2, 1, (1, 0));
+            Arc::new(CursorShape {
+                width,
+                height,
+                hotspot,
+                rgba,
+            })
+        };
+        sink.event(RfbEvent::Cursor(Some(shape(vec![
+            128, 0, 0, 128, 200, 9, 9, 100,
+        ]))));
+        let straight = vec![255, 0, 0, 128, 255, 23, 23, 100];
+        let expected = CursorImage::rgba(2, 1, &straight, [1, 0], 1.0).map(Cursor::Image);
+        assert!(expected.is_some());
+        assert_eq!(session.cursor(), expected);
+        sink.event(RfbEvent::AbsolutePointer(false));
+        assert_eq!(session.cursor(), None, "its pointer isn't under ours");
+        sink.event(RfbEvent::AbsolutePointer(true));
+        assert_eq!(session.cursor(), expected);
+        sink.event(RfbEvent::Cursor(None));
+        assert_eq!(session.cursor(), None, "hidden");
     }
 
     #[test]

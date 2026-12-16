@@ -32,7 +32,7 @@ async fn read(
     guard: Guard,
 ) -> Result<BootConfig, String> {
     let read = Read::start(shared, provider, vm, Facet::Boot, |r| guard.admits(r))
-        .ok_or_else(|| Error::Cancelled.user_message())?;
+        .ok_or_else(|| Error::Canceled.user_message())?;
     let config = get(provider, vm).await;
     let answer = config
         .as_ref()

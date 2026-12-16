@@ -80,7 +80,7 @@ pub(super) fn running(t: &TaskJson) -> bool {
 pub(super) fn failed(t: &TaskJson) -> bool {
     matches!(
         convert::task_state(&t.status),
-        TaskState::Failed | TaskState::Cancelled
+        TaskState::Failed | TaskState::Canceled
     )
 }
 
@@ -162,9 +162,9 @@ impl VcdProvider {
     }
 
     /// Removes an entity this call made, which may still be uploading. Its tasks are
-    /// cancelled, but an upload VCD still waits for bytes keeps waiting (live, past
+    /// canceled, but an upload VCD still waits for bytes keeps waiting (live, past
     /// [`VCD_CANCEL_SETTLE`]) and can't be deleted, so the rest is sent as zeros (up to
-    /// [`VCD_FILL_LIMIT`]); VCD then drops the cancelled entity. What's left is deleted. Gone, at
+    /// [`VCD_FILL_LIMIT`]); VCD then drops the canceled entity. What's left is deleted. Gone, at
     /// any point, counts as done.
     pub(super) async fn remove(&self, href: &str, progress: &Progress) -> Result<()> {
         let Some(entity) = self.leftover(href).await? else {
@@ -172,8 +172,8 @@ impl VcdProvider {
         };
         for t in tasks(&entity).iter().filter(|t| running(t)) {
             let path = format!("{}/action/cancel", t.href);
-            let cancelled = self.client().post_empty(&path, "cancel task").await;
-            baud_net::warn_cleanup(cancelled, "cancel Cloud Director upload");
+            let canceled = self.client().post_empty(&path, "cancel task").await;
+            baud_net::warn_cleanup(canceled, "cancel Cloud Director upload");
         }
         let Some(entity) = self.settle(href, VCD_CANCEL_SETTLE).await? else {
             return Ok(());
@@ -245,8 +245,8 @@ impl VcdProvider {
         if left.is_empty() {
             return err;
         }
-        let first = if matches!(err, Error::Cancelled) {
-            "Cancelled.".to_owned()
+        let first = if matches!(err, Error::Canceled) {
+            "Canceled.".to_owned()
         } else {
             format!("{}.", err.user_message().trim_end_matches('.'))
         };

@@ -123,6 +123,7 @@ fn places(s: &State, k: &Kit) -> El {
     let find = TextInput::new(&s.mcp.window.find)
         .label("Find a machine")
         .placeholder("Find a machine")
+        .width(Some(280.0))
         .on_edit(|s: &mut State| &mut s.mcp.window.find)
         .build(k)
         .key("permissions-find");

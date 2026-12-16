@@ -293,7 +293,6 @@ pub fn dialog(p: &IsoPicker, k: &Kit, layer: &mut Vec<El>) {
         .placeholder("Search")
         .leading_icon(k.glyph.search)
         .clear_button()
-        .width(None)
         .on_edit(|s: &mut State| &mut picker_mut(s).search)
         .on_change(|s: &mut State, _| {
             // Keep a highlight on what the search shows.

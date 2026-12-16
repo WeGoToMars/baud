@@ -10,7 +10,7 @@ use super::{CLEANUP_GRACE, RECORDING_QUIT_WAIT};
 /// How long quitting waits for cleanup and sign-out before Rune ends the process anyway. It is
 /// the sum of each step's own limit, so a hung server or keychain can't make quitting take
 /// longer. Recordings finish their files first. The engine's shutdown then lets sign-ins
-/// finish, gives cancelled uploads and new VMs [`CLEANUP_GRACE`] to remove what they made, logs
+/// finish, gives canceled uploads and new VMs [`CLEANUP_GRACE`] to remove what they made, logs
 /// out, and stops its runtime.
 pub const QUIT_CLEANUP: Duration = RECORDING_QUIT_WAIT
     .saturating_add(LOGIN_GRACE)
@@ -33,7 +33,7 @@ pub const ENGINE_THREADS: usize = 2;
 
 /// `baud.log` moves to `baud.log.1` once it would grow past this.
 pub const LOG_FILE_BYTES: u64 = 5 * 1024 * 1024;
-/// A lease that ends within this time gets a notice and the urgent colour.
+/// A lease that ends within this time gets a notice and the urgent color.
 pub const LEASE_NOTICE: Duration = Duration::from_secs(24 * 3600);
 /// How far back finished tasks are listed in Activity.
 pub const ACTIVITY_SPAN: Duration = Duration::from_secs(24 * 3600);

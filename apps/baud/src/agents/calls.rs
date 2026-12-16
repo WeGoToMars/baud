@@ -7,10 +7,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rune::{Align, Cursor, El, Pixels, ScrollSpec, SurfaceFit, col, el, row, text};
+use rune::{Align, Cursor, El, Pixels, ScrollSpec, SurfaceFit, col, el, icon, row, text};
 use rune_kit::shell::{RowStatus, SidebarRow};
 use rune_kit::{
-    Button, ButtonVariant, Collapsible, ImageZoom, Kit, Link, Menu, MenuItem, Preview, TextInput,
+    Button, ButtonVariant, Collapsible, ControlSize, DescriptionList, ImageZoom, Kit, Link, Menu,
+    MenuItem, Preview, TextInput,
 };
 
 use crate::State;
@@ -29,6 +30,7 @@ pub fn tab(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let search = TextInput::new(&s.mcp.window.search)
         .label("Search calls")
         .placeholder("Action, machine, client or status")
+        .width(Some(280.0))
         .on_edit(|s: &mut State| &mut s.mcp.window.search)
         .build(k)
         .key("calls-search");
@@ -145,7 +147,7 @@ fn list_row(c: &Call, selected: bool, k: &Kit) -> El {
         .selected(selected)
         .on_select(move |s: &mut State, _| {
             s.mcp.window.selected = Some(id);
-            s.mcp.window.call_menu = None;
+            s.mcp.window.call_menu.close();
         });
     r = match c.status {
         Status::Running if c.took.is_none() => r.status(RowStatus::Busy),
@@ -180,12 +182,12 @@ fn details(s: &State, c: &Call, k: &Kit, layer: &mut Vec<El>) -> El {
         ),
         ("Took", c.took.map_or("still running".into(), |_| took(c))),
     ];
-    let fact = |(name, value): (&str, String)| {
-        row()
-            .gap(8.0)
-            .child(text(name).font(k.ty.small).color(k.c.text_muted).w(80.0))
-            .child(text(value).font(k.ty.small).wrap().selectable(true))
-    };
+    let facts = DescriptionList::new()
+        .control_size(ControlSize::Mini)
+        .label_width(80.0)
+        .column_gap(8.0)
+        .row_gap(12.0)
+        .items(facts);
     let block = |title: &str, body: &str| {
         col()
             .gap(4.0)
@@ -204,7 +206,7 @@ fn details(s: &State, c: &Call, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(12.0)
         .scroll(ScrollSpec::default())
         .child(text(c.action.clone()).font(k.ty.body_medium))
-        .children(facts.into_iter().map(fact));
+        .child(facts.build(k));
     if c.took.is_none() {
         let stop = Button::new("Stop")
             .variant(ButtonVariant::Danger)
@@ -256,7 +258,10 @@ impl Picture {
         self.pixels = match &png {
             // An image that doesn't decode shows as an empty frame, once.
             Some(png) => {
-                let (w, h, rgba) = rgba(png).unwrap_or((1, 1, vec![0; 4]));
+                let (w, h, rgba) = match rune::image::png_rgba8(png) {
+                    Ok(shot) => (shot.width(), shot.height(), shot.into_raw()),
+                    Err(_) => (1, 1, vec![0; 4]),
+                };
                 Pixels::from_rgba(w, h, rgba)
             }
             None => Pixels::default(),
@@ -264,17 +269,6 @@ impl Picture {
         self.png = png;
         true
     }
-}
-
-/// A screenshot as `console::png` writes it, 8-bit RGBA, decoded.
-fn rgba(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
-        .read_info()
-        .ok()?;
-    let mut rgba = vec![0; reader.output_buffer_size()?];
-    let frame = reader.next_frame(&mut rgba).ok()?;
-    rgba.truncate(frame.buffer_size());
-    (frame.color_type == png::ColorType::Rgba).then_some((frame.width, frame.height, rgba))
 }
 
 /// The window's poll: holds the screenshots of the call whose details show, and steps the
@@ -323,7 +317,7 @@ fn picture(s: &State, i: usize, title: &str, k: &Kit) -> Option<El> {
 
 /// The screenshot the owner clicked, over the window at full size, as rune-kit previews an
 /// image: it zooms and pans, and Escape or a click beside it closes it.
-pub fn full_size(s: &State, k: &Kit, window: (f32, f32), reduced_motion: bool) -> Option<El> {
+pub fn full_size(s: &State, k: &Kit, reduced_motion: bool) -> Option<El> {
     let shots = &s.mcp.window.shots;
     let p = &shots.pictures[shots.full?];
     p.png.as_ref()?;
@@ -331,8 +325,9 @@ pub fn full_size(s: &State, k: &Kit, window: (f32, f32), reduced_motion: bool) -
     let image = el().key("call-shot-full").pixels(&p.pixels);
     let natural = [w as f32, h as f32];
     let preview = Preview::new(|s: &mut State| &mut s.mcp.window.shots.zoom, natural, image)
+        .focus_return(format!("call-shot/{}", shots.full?))
         .on_close(|s: &mut State, _| s.mcp.window.shots.full = None);
-    Some(preview.build(&shots.zoom, k, [window.0, window.1], reduced_motion))
+    Some(preview.build_auto(&shots.zoom, k, reduced_motion))
 }
 
 /// Allow from now on ▾, while the call would be blocked or asked about now, and Block ▾, while
@@ -382,23 +377,20 @@ fn rule_menu(
         _ => vec![call.key],
     };
     let (name, label, verb) = match value {
-        Value::Allow => ("call-allow", "Allow from now on ▾", "Allows"),
-        _ => ("call-block", "Block ▾", "Blocks"),
+        Value::Allow => ("call-allow", "Allow from now on", "Allows"),
+        _ => ("call-block", "Block", "Blocks"),
     };
     let named: Vec<String> = keys
         .iter()
         .map(|&k| format!("\"{}\"", key_label(k)))
         .collect();
     let does = format!("{verb} {} from now on", named.join(" and "));
-    let open = s.mcp.window.call_menu == Some(value);
+    let (chevron, size) = (k.glyph.chevron_down, k.text_size(16.0));
     let trigger = Button::new(label)
+        .trailing_with(move |c| icon(chevron, size).color(c))
         .variant(match value {
             Value::Allow => ButtonVariant::Neutral,
             _ => ButtonVariant::Ghost,
-        })
-        .on_press(move |s: &mut State| {
-            let open = s.mcp.window.call_menu == Some(value);
-            s.mcp.window.call_menu = (!open).then_some(value);
         })
         .build(k);
     let conn = s.app.connection(call.conn).map_or("", |c| c.name.as_str());
@@ -414,11 +406,9 @@ fn rule_menu(
         Scope::Connection(call.conn),
     ));
     reaches.push(("Everywhere", "Everywhere".into(), Scope::All));
-    let mut menu = Menu::new(name)
-        .label(label.trim_end_matches(" ▾"))
-        .trigger(trigger)
-        .open(open)
-        .on_close(|s: &mut State| s.mcp.window.call_menu = None);
+    let menu = Menu::new(name).label(label).trigger(trigger);
+    let open = &s.mcp.window.call_menu;
+    let mut menu = open.bind(menu, value, |s| &mut s.mcp.window.call_menu);
     for (reach, label, scope) in reaches {
         let mut after = s.mcp.settings.policy.clone();
         for &key in &keys {
@@ -432,7 +422,6 @@ fn rule_menu(
         };
         let keys = keys.clone();
         menu = menu.item(item.on_select(move |s: &mut State| {
-            s.mcp.window.call_menu = None;
             let p = &mut s.mcp.settings.policy;
             for &key in &keys {
                 p.put(key, scope.clone(), Some(value), None);

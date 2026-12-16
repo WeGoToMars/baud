@@ -307,7 +307,9 @@ pub fn dialog(f: &Form, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(400.0)
         .on_close(dialog::close)
-        .child(dialog::body(body.key(format!("{key}-form")), k))
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(body.key(format!("{key}-form")))
         .footer(buttons)
         .build(k, layer);
     layer.extend(popups);
@@ -317,11 +319,10 @@ fn rename(name: &TextEdit, description: &TextEdit, k: &Kit) -> El {
     let edited = |s: &mut State, _: &mut rune::Tx| form_mut(s).apply.edited();
     let name = TextInput::new(name)
         .label("Name")
-        .width(None)
         .invalid(name.text.trim().is_empty())
-        .on_edit(|s: &mut State| match &mut form_mut(s).kind {
-            Kind::Rename { name, .. } => name,
-            _ => unreachable!("the Rename dialog's field"),
+        .on_edit_opt(|s: &mut State| match kind_mut(s)? {
+            Kind::Rename { name, .. } => Some(name),
+            _ => None,
         })
         .on_change(edited)
         .on_submit(|s: &mut State, _| submit(s))
@@ -332,13 +333,12 @@ fn rename(name: &TextEdit, description: &TextEdit, k: &Kit) -> El {
         (count > DESCRIPTION_MAX).then(|| format!("{count} of {DESCRIPTION_MAX} characters"));
     let description = TextArea::new(description)
         .label("Description")
-        .width(None)
         .auto_grow(3, 8)
         .return_inserts_newline(true)
         .invalid(over.is_some())
-        .on_edit(|s: &mut State| match &mut form_mut(s).kind {
-            Kind::Rename { description, .. } => description,
-            _ => unreachable!("the Rename dialog's field"),
+        .on_edit_opt(|s: &mut State| match kind_mut(s)? {
+            Kind::Rename { description, .. } => Some(description),
+            _ => None,
         })
         .on_change(edited)
         .build(k)
@@ -391,7 +391,7 @@ fn leases(
             .suffix("days")
             .width(None)
             .invalid(over)
-            .on_edit(edit)
+            .on_edit_opt(edit)
             .on_change(|s: &mut State, _| form_mut(s).apply.edited())
             .build(k)
             .key(key.to_owned());
@@ -433,20 +433,20 @@ fn at_most(max: Duration) -> String {
     }
 }
 
-/// Where a Lease lengths field keeps what's typed in it.
-type Lens = fn(&mut State) -> &mut NumberFieldState;
+/// Where a Lease lengths field keeps what's typed in it while the dialog is open.
+type Lens = fn(&mut State) -> Option<&mut NumberFieldState>;
 
-fn runtime_mut(s: &mut State) -> &mut NumberFieldState {
-    match &mut form_mut(s).kind {
-        Kind::Leases { runtime, .. } => runtime,
-        _ => unreachable!("the Lease lengths dialog's field"),
+fn runtime_mut(s: &mut State) -> Option<&mut NumberFieldState> {
+    match kind_mut(s)? {
+        Kind::Leases { runtime, .. } => Some(runtime),
+        _ => None,
     }
 }
 
-fn storage_mut(s: &mut State) -> &mut NumberFieldState {
-    match &mut form_mut(s).kind {
-        Kind::Leases { storage, .. } => storage,
-        _ => unreachable!("the Lease lengths dialog's field"),
+fn storage_mut(s: &mut State) -> Option<&mut NumberFieldState> {
+    match kind_mut(s)? {
+        Kind::Leases { storage, .. } => Some(storage),
+        _ => None,
     }
 }
 
@@ -476,7 +476,6 @@ fn owner(f: &Form, users: &[OrgUser], picker: &ComboboxState, k: &Kit, popups: &
         .current(current)
         .search_placeholder("Search users…")
         .empty_message("No user matches")
-        .fill()
         .match_trigger_width()
         .on_choose(|s: &mut State, id: &str, _| {
             let f = form_mut(s);

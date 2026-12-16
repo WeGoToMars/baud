@@ -795,10 +795,10 @@ fn quitting_stops_the_agent_server_and_its_calls_before_sign_out_finishes() {
     assert!(provider.is_logged_out());
 }
 
-/// An action's hop runs on the UI thread with the app's state; one whose call was cancelled
+/// An action's hop runs on the UI thread with the app's state; one whose call was canceled
 /// while it was queued never runs.
 #[test]
-fn a_hop_runs_on_the_ui_thread_unless_its_call_was_cancelled() {
+fn a_hop_runs_on_the_ui_thread_unless_its_call_was_canceled() {
     let mut rt = rt(None, SIZE);
     rt.state.ui.type_delay_ms = 123;
     let (_feed, feed) = watch::channel(Arc::new(AppState::default()));
@@ -832,7 +832,7 @@ fn a_hop_runs_on_the_ui_thread_unless_its_call_was_cancelled() {
     assert_eq!(tokio.block_on(second).unwrap(), Ok(123));
     assert!(
         !skipped.load(Ordering::SeqCst),
-        "the cancelled hop didn't run"
+        "the canceled hop didn't run"
     );
 }
 
@@ -1054,7 +1054,7 @@ const BUTTONS: [(&str, u32, u32, u32, u32); 6] = [
 /// For the evaluation set: `BAUD_MCP_MODE` names agents' mode as the connections file
 /// does (full unless set); `BAUD_MCP_ANSWER` is how the owner answers each ask, `approve` or
 /// `deny:` and a reason (unset, asks wait); `BAUD_MCP_UPLOADING` names an ISO whose upload to
-/// Uploads runs, held until it's cancelled; and the calls, as Calls shows them, go to the file
+/// Uploads runs, held until it's canceled; and the calls, as Calls shows them, go to the file
 /// `BAUD_MCP_CALLS` at the end, which `<BAUD_MCP_CALLS>.stop` brings early.
 #[test]
 #[ignore = "serves real clients; run by hand"]
@@ -1100,12 +1100,12 @@ fn serve_buttons_to_real_clients() {
     eprintln!("serving the buttons on 127.0.0.1:{} for {secs} s", s.port);
     let (mut seen, mut down) = (0, false);
     let mut each = |rt: &mut rune::Runtime<crate::State>| {
-        // A cancelled upload goes on to clean up.
-        let cancelling = |&(n, _): &(u64, _)| {
+        // A canceled upload goes on to clean up.
+        let canceling = |&(n, _): &(u64, _)| {
             let t = rt.state.app.transfer(n);
-            t.is_some_and(|t| t.state == baud_engine::TransferState::Cancelling)
+            t.is_some_and(|t| t.state == baud_engine::TransferState::Canceling)
         };
-        if held.as_ref().is_some_and(cancelling) {
+        if held.as_ref().is_some_and(canceling) {
             held.take().unwrap().1.open();
         }
         match owner.as_deref().map(|a| a.strip_prefix("deny:")) {

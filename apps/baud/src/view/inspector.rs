@@ -37,7 +37,7 @@ pub(super) fn inspector(
         .connection(vm.r#ref.conn)
         .map_or("", |c| c.name.as_str());
 
-    // Coloured as the table's dot.
+    // Colored as the table's dot.
     let mut badges = row().key("badges").gap(6.0).flex_wrap().child(
         Badge::new(vm.power.label())
             .variant(match vm.power {
@@ -78,7 +78,7 @@ pub(super) fn inspector(
     ];
     let controls = match app.permission_error(&vm.r#ref) {
         Some(why) => permissions_failed(&vm.r#ref, why, k),
-        None => crate::power::controls(r, &s.app, &s.ui.popup, k, layer),
+        None => crate::power::controls(r, &s.app, &s.ui.menu, k, layer),
     };
 
     let mut out = col()

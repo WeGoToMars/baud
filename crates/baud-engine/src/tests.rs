@@ -113,7 +113,7 @@ fn ask_answers_a_panic_and_a_lost_session_with_an_error() {
             engine.dispatch(Command::Disconnect(conn));
         }
         let why = done.recv_timeout(WAIT).expect("an answer").unwrap_err();
-        assert_eq!(why == Error::Cancelled.user_message(), gone, "{why}");
+        assert_eq!(why == Error::Canceled.user_message(), gone, "{why}");
     }
 }
 
@@ -194,7 +194,7 @@ async fn interrupted_watches_keep_following_the_task() {
 
     // A watch that ends early, or gives up (minutes of failed polls, or an error that lasts),
     // keeps what was known and reports that the outcome is unknown.
-    for watch_error in [None, Some(Error::Cancelled)] {
+    for watch_error in [None, Some(Error::Canceled)] {
         let items = std::iter::once(Ok(polled.clone())).chain(watch_error.map(Err));
         let watch = futures::stream::iter(items).boxed();
         let mut recorded = Vec::new();
@@ -211,7 +211,7 @@ async fn interrupted_watches_keep_following_the_task() {
 
     // An error after the task finished isn't read.
     polled.state = TaskState::Succeeded;
-    let watch = futures::stream::iter([Ok(polled), Err(Error::Cancelled)]).boxed();
+    let watch = futures::stream::iter([Ok(polled), Err(Error::Canceled)]).boxed();
     assert!(follow_task(submitted, Some(watch), |_| {}).await.is_none());
 }
 
@@ -402,7 +402,7 @@ fn a_sign_in_finishing_after_its_connection_was_removed_logs_out() {
     release.send(()).unwrap();
     assert!(matches!(
         done.recv_timeout(WAIT).unwrap(),
-        Err(Error::Cancelled)
+        Err(Error::Canceled)
     ));
     wait_logged_out(&mock);
     assert!(engine.snapshot().connection(conn).is_none());
@@ -676,7 +676,7 @@ fn shutdown_logs_out_a_sign_in_that_authenticates_during_it() {
     release.send(()).unwrap();
     quitting.join().unwrap();
     assert!(mock.is_logged_out());
-    assert!(matches!(done.try_recv(), Ok(Err(Error::Cancelled))));
+    assert!(matches!(done.try_recv(), Ok(Err(Error::Canceled))));
 }
 
 fn local_image(kind: baud_core::ImageKind, bytes: u64) -> baud_core::LocalImage {
@@ -733,7 +733,7 @@ fn disconnect_lets_a_running_upload_clean_up_before_it_signs_out() {
     wait_for(&rx, |s| {
         s.connection(conn).is_none()
             && s.transfer(id)
-                .is_some_and(|t| t.state == TransferState::Cancelling)
+                .is_some_and(|t| t.state == TransferState::Canceling)
     });
     upload.open();
     assert!(
@@ -743,7 +743,7 @@ fn disconnect_lets_a_running_upload_clean_up_before_it_signs_out() {
     let t = engine.snapshot().transfer(id).cloned().unwrap();
     assert_eq!(
         (t.state, t.step.map(|s| s.phase)),
-        (TransferState::Cancelled, Some(Phase::CleaningUp))
+        (TransferState::Canceled, Some(Phase::CleaningUp))
     );
     logout.open();
     until("signed out", || mock.is_logged_out());
@@ -815,7 +815,7 @@ fn disconnecting_stops_a_conversion_on_its_way() {
     engine.dispatch(Command::Disconnect(conn));
     more.send(()).unwrap();
     let s = wait_for(&rx, |s| s.transfer(id).is_some_and(|t| !t.is_running()));
-    assert_eq!(s.transfer(id).unwrap().state, TransferState::Cancelled);
+    assert_eq!(s.transfer(id).unwrap().state, TransferState::Canceled);
     drop(more);
     let _ = writer.join();
 }
@@ -1038,7 +1038,7 @@ fn a_change_for_a_vm_that_left_the_list_isnt_sent() {
             wait_for(&rx, |s| row(s, &pve).is_some());
             REPLACED.to_owned()
         } else {
-            Error::Cancelled.user_message()
+            Error::Canceled.user_message()
         };
         gate.open();
         let s = wait_for(&rx, |s| !s.notices.is_empty());

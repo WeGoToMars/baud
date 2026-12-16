@@ -84,7 +84,7 @@ async fn two_calls_use_one_approval_once() {
 }
 
 /// Stopping the server or resetting the token withdraws every ask, and their waiting calls
-/// end; so does the agent cancelling its call.
+/// end; so does the agent canceling its call.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn withdrawn_asks_end_their_calls() {
     let (asks, changed) = watched(Duration::from_secs(30));
@@ -110,13 +110,13 @@ async fn withdrawn_asks_end_their_calls() {
     assert!(asks.list().is_empty());
     while changed.try_recv().is_ok() {}
 
-    // Cancelled: the call's wait is dropped. The ask stays while the same call waits on it
+    // Canceled: the call's wait is dropped. The ask stays while the same call waits on it
     // again, and goes with the last.
     let call = || {
         let asks = asks.clone();
         tokio::spawn(async move { asks.wait(power_off(&vm("qemu/100", Some(7)))).await })
     };
-    let cancelled = call();
+    let canceled = call();
     changed
         .recv_timeout(Duration::from_secs(5))
         .expect("the ask shows");
@@ -129,8 +129,8 @@ async fn withdrawn_asks_end_their_calls() {
         );
         tokio::task::yield_now().await;
     }
-    cancelled.abort();
-    assert!(cancelled.await.unwrap_err().is_cancelled());
+    canceled.abort();
+    assert!(canceled.await.unwrap_err().is_cancelled());
     assert_eq!(asks.list().len(), 1, "another call still waits on it");
     again.abort();
     assert!(again.await.unwrap_err().is_cancelled());

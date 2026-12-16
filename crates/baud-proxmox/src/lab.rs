@@ -511,10 +511,10 @@ async fn leftovers(p: &ProxmoxProvider, node: &str, prefix: &str) -> Result<Vec<
 }
 
 /// `Provisioning` on the lab node, all named `baud-test-<unix time>…`: an ISO upload (and a
-/// refused second one of the same name), a cancelled upload, blank VMs with the ISO and with
+/// refused second one of the same name), a canceled upload, blank VMs with the ISO and with
 /// EFI, and VMs from a raw disk, a qcow2 disk, a sparse and a stream-optimized VMDK and an OVA.
 /// Those need PVE 8.4+ with an import store: from 8.4 the test wants one and checks the VMs, and
-/// creates cancelled while their disk is copied in and while it is uploaded; below, it wants
+/// creates canceled while their disk is copied in and while it is uploaded; below, it wants
 /// none and every one of those creates refused for that. The OVA also needs a file storage
 /// with `images` content to unpack it on; without one it wants the OVA refused for that.
 /// `BAUD_PVE_POWER=1` also starts the raw-disk VM (it has no NIC). At the end it deletes all of
@@ -602,10 +602,7 @@ async fn provisioning() {
             if let Ok(i) = &r {
                 isos.push(i.clone());
             }
-            assert!(
-                matches!(r, Err(Error::Cancelled)),
-                "cancelled upload: {r:?}"
-            );
+            assert!(matches!(r, Err(Error::Canceled)), "canceled upload: {r:?}");
 
             let converting = Arc::new(AtomicBool::new(false));
             let mut create = async |label: &str, spec: NewVm| {
@@ -755,9 +752,9 @@ async fn provisioning() {
                 ),
             ] {
                 let new = spec(&what.replace(' ', "-"), source);
-                let (name, cancelling) = (new.name.clone(), progress(what, Some(at)));
-                match prov.create_vm(new, cancelling).await {
-                    Err(Error::Cancelled) => {}
+                let (name, canceling) = (new.name.clone(), progress(what, Some(at)));
+                match prov.create_vm(new, canceling).await {
+                    Err(Error::Canceled) => {}
                     Err(e) => return Err(e),
                     Ok(vm) => {
                         vms.push((vm, name));

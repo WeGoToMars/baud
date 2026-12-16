@@ -10,7 +10,7 @@ use baud_core::{AuthError, Error, Result};
 /// error or logout ends the cell and leaves its last session available for logout.
 pub struct SessionCell<T> {
     state: Mutex<State<T>>,
-    /// Serialises logins with each other and with logout.
+    /// Serializes logins with each other and with logout.
     login: tokio::sync::Mutex<()>,
 }
 

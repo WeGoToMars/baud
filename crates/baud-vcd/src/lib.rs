@@ -152,7 +152,7 @@ fn ctx(op: &'static str) -> ErrorCtx {
 fn task_failed(task: TaskInfo) -> Error {
     let message = task.error.map(|e| e.message).filter(|m| !m.is_empty());
     let message = message.unwrap_or_else(|| match task.state {
-        TaskState::Cancelled => "The task was cancelled".into(),
+        TaskState::Canceled => "The task was canceled".into(),
         _ => "Cloud Director gave no reason".into(),
     });
     Error::TaskFailed {

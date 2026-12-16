@@ -167,12 +167,12 @@ impl Bridge {
         .await?;
         let answer = tokio::select! {
             answer = tokio::time::timeout(wait, rx) => answer,
-            () = self.cancelled() => return Err(bridge::cancelled()),
+            () = self.canceled() => return Err(bridge::canceled()),
         };
         match answer {
             Ok(Ok(answer)) => answer.map_err(ToolError),
             // No engine: baud is closing.
-            Ok(Err(_)) => Err(bridge::cancelled()),
+            Ok(Err(_)) => Err(bridge::canceled()),
             Err(_) => Err(ToolError(format!(
                 "no answer within {} s; call again",
                 wait.as_secs()
@@ -523,7 +523,7 @@ pub struct CancelParams {
 
 /// Stops one of this app's uploads or new machines as the Activity list's ✕ does
 /// (`CancelTransfer`, which cleans up on the server), then waits for it to stop. A server's
-/// task is never cancelled: that's a person's to do.
+/// task is never canceled: that's a person's to do.
 pub async fn activity_cancel(b: &Bridge, p: CancelParams) -> Result<Value, ToolError> {
     let ours = p.id.strip_prefix("transfer/").and_then(|n| n.parse().ok());
     let Some(id) = ours else {
@@ -570,10 +570,10 @@ pub(super) fn transfer(
 ) -> Value {
     let (state, error) = match &t.state {
         TransferState::Running => ("running", None),
-        TransferState::Cancelling => ("cancelling", None),
+        TransferState::Canceling => ("canceling", None),
         TransferState::Done(_) => ("done", None),
         TransferState::Failed(why) => ("failed", Some(cut(why))),
-        TransferState::Cancelled => ("cancelled", None),
+        TransferState::Canceled => ("canceled", None),
     };
     let mut out = json!({
         "id": format!("transfer/{}", t.id),

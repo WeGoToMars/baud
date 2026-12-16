@@ -14,7 +14,7 @@
 //!   `import-metadata`. PVE unpacks the OVA's disks on a file storage with `images` content, the
 //!   import storage or `import-working-storage`; a node without one is refused before the
 //!   upload. A loose OVF can't be uploaded, so it's refused.
-//! - Staged files are removed once the VM has its disks. A failed or cancelled call destroys the
+//! - Staged files are removed once the VM has its disks. A failed or canceled call destroys the
 //!   VM it made and removes what it uploaded.
 
 mod job;

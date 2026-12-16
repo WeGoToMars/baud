@@ -29,7 +29,7 @@ fn vm(rt: &crate::testing::Rt, id: &str) -> ObjectRef {
 }
 
 /// A call that waits, for the owner or for a machine, gives back its place among the running
-/// calls, and cancelling it ends the wait: eight waiting calls don't hold up a ninth.
+/// calls, and canceling it ends the wait: eight waiting calls don't hold up a ninth.
 #[test]
 fn calls_that_wait_leave_room_for_others() {
     let (mut rt, agents) = lab(WAIT);

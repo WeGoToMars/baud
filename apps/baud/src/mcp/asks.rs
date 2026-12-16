@@ -202,7 +202,7 @@ impl Asks {
     }
 
     /// Waits for the answer to `ask`'s call, joining an ask already made for it. An answer
-    /// already given is used at once. Dropping the wait (the agent cancelled the call)
+    /// already given is used at once. Dropping the wait (the agent canceled the call)
     /// withdraws the ask unless another call waits on it too.
     pub async fn wait(&self, ask: Ask) -> Outcome {
         let deadline = tokio::time::Instant::now() + self.wait;
@@ -355,7 +355,7 @@ impl Asks {
         }
     }
 
-    /// Withdraws ask `id`: the owner stopped its call, or the agent cancelled it. Its waiting
+    /// Withdraws ask `id`: the owner stopped its call, or the agent canceled it. Its waiting
     /// calls end with [`Outcome::Withdrawn`].
     pub fn withdraw(&self, id: &str) {
         self.remove(|r| r.ask.id == id);
@@ -377,7 +377,7 @@ impl Asks {
     }
 }
 
-/// The ask a call waits on; dropped mid-wait, the call was cancelled.
+/// The ask a call waits on; dropped mid-wait, the call was canceled.
 struct Waiting<'a> {
     asks: &'a Asks,
     on: Option<(String, watch::Receiver<AskState>)>,

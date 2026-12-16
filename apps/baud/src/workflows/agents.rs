@@ -470,7 +470,7 @@ fn permissions_picks_the_mode_and_yolo_lasts_until_baud_quits() {
 
 /// An ask waits behind another dialog, and the sidebar counts it meanwhile. Later puts it off
 /// to Agents, where Stop ends the call and tells the agent. With Agents in front a new ask
-/// shows only there, and the agent cancelling its call withdraws it.
+/// shows only there, and the agent canceling its call withdraws it.
 #[test]
 fn an_ask_waits_its_turn_moves_to_agents_and_ends_with_stop_or_cancel() {
     let mut lab = Lab::new(WAIT, "");

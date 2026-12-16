@@ -987,7 +987,7 @@ async fn properties(p: &VcdProvider, vm: &ObjectRef) -> Result<Vec<(String, Stri
 
 /// `Provisioning` with throwaway objects named `baud-test-<timestamp>…`, the steps
 /// `BAUD_VCD_PROVISION` lists: `iso` (uploaded in 128 KiB ranges and listed), `cancel` (an
-/// upload cancelled after its first range leaves nothing), `blank` (EFI, with that ISO),
+/// upload canceled after its first range leaves nothing), `blank` (EFI, with that ISO),
 /// `space` (a blank VM named `<prefix> with space`: the name New VM promises against what the
 /// site made), `disk` (a 64 MB raw disk grown to 1 GB), `disk-cancel`, `ova` (a stream-optimized
 /// VMDK, sent unconverted), `ova-qcow2` (a qcow2 disk, converted on the way), `stuck` (an
@@ -1103,9 +1103,9 @@ async fn provisioning() {
                         let up = upload(format!("{prefix}-cancel.iso"));
                         let cancel_at = Some((Phase::Uploading, 128 << 10));
                         let r = prov.upload_iso(up, progress("cancel", cancel_at)).await;
-                        assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+                        assert!(matches!(r, Err(Error::Canceled)), "{r:?}");
                         let left = records(p, "media", &format!("{prefix}-cancel*")).await?;
-                        assert!(left.is_empty(), "the cancelled upload left its media");
+                        assert!(left.is_empty(), "the canceled upload left its media");
                     }
                     "blank" => {
                         let source = VmSource::Blank {
@@ -1176,11 +1176,11 @@ async fn provisioning() {
                                 progress(step, Some((Phase::Uploading, 1))),
                             )
                             .await;
-                        assert!(matches!(r, Err(Error::Cancelled)), "{:?}", r.map(drop));
+                        assert!(matches!(r, Err(Error::Canceled)), "{:?}", r.map(drop));
                         let pattern = format!("{prefix}-disk-cancel*");
                         for kind in ["vAppTemplate", "vApp"] {
                             let left = records(p, kind, &pattern).await?;
-                            assert!(left.is_empty(), "the cancelled create left a {kind}");
+                            assert!(left.is_empty(), "the canceled create left a {kind}");
                         }
                     }
                     "ova" | "ova-qcow2" => {
@@ -1331,7 +1331,7 @@ async fn unfed_upload(
     Ok(href.to_owned())
 }
 
-/// An upload that never got a byte: VCD keeps waiting even with its task cancelled and refuses
+/// An upload that never got a byte: VCD keeps waiting even with its task canceled and refuses
 /// to delete it, so cleanup finishes it with zeros first.
 async fn stuck(p: &VcdProvider, store: &baud_core::ImageStore, name: &str) -> Result<()> {
     let href = &unfed_upload(p, store, name).await?;
@@ -1351,7 +1351,7 @@ async fn stuck(p: &VcdProvider, store: &baud_core::ImageStore, name: &str) -> Re
 /// The Activity list, with `BAUD_VCD_TASKS=1`: an ISO upload that is never fed, so its task
 /// waits, listed as the user's and cancellable, and its cancel accepted (the server keeps such a
 /// task waiting anyway); then a scratch VM's power-on and a memory snapshot, each read while it
-/// runs and cancelled if the server allows it. Every task listed is the user's. The upload and
+/// runs and canceled if the server allows it. Every task listed is the user's. The upload and
 /// the VM are removed, and a query shows neither left.
 #[tokio::test]
 #[ignore = "needs a Cloud Director lab"]
@@ -1390,8 +1390,8 @@ async fn tasks() {
                     quiesce: false,
                 };
                 let snap = snaps.create(vm, spec).await?;
-                let cancelled = lab::cancel_if_allowed(p, snap, mine, "memory snapshot").await?;
-                println!("  the snapshot cancelled: {cancelled}");
+                let canceled = lab::cancel_if_allowed(p, snap, mine, "memory snapshot").await?;
+                println!("  the snapshot canceled: {canceled}");
                 Ok(())
             })
             .await
@@ -1464,7 +1464,7 @@ async fn leftovers() {
 /// `Groups` facet, each read back with `get`, and the controls its state rules out refused
 /// before anything is sent; then deleted through it, and gone from the listing. While it runs,
 /// a third VM joins it (on the org network `BAUD_VCD_NETWORK` names, if any) and is deleted
-/// alone, and a fourth is cancelled once added, which removes only that VM. Power off runs once
+/// alone, and a fourth is canceled once added, which removes only that VM. Power off runs once
 /// with one VM on and the other suspended. New VM's vApp choices are only counted, since
 /// others' are among them. The owner change gives the vApp to the user themselves: never to
 /// anyone else.
@@ -1806,16 +1806,16 @@ async fn vapp_controls(p: &VcdProvider, group: &ObjectRef, prefix: &str) -> Resu
     if three.machines.len() != 3 || !running().await? || after.0 != before.0 {
         return Err(fail("adding -c changed the vApp"));
     }
-    // A create cancelled once its VM is in removes that VM alone.
+    // A create canceled once its VM is in removes that VM alone.
     let cancel = progress("add -d", Some((Phase::Creating, 100)));
     let r = prov.create_vm(join("d"), cancel).await;
-    if !matches!(r, Err(Error::Cancelled)) {
-        return Err(fail(format!("the cancelled add ended {:?}", r.map(drop))));
+    if !matches!(r, Err(Error::Canceled)) {
+        return Err(fail(format!("the canceled add ended {:?}", r.map(drop))));
     }
     let left = records(p, "vm", &format!("{prefix}-d")).await?.len();
-    let d = show("after the cancelled add").await?;
+    let d = show("after the canceled add").await?;
     if left > 0 || d.machines.len() != 3 || !running().await? {
-        return Err(fail("the cancelled add left its VM or changed the vApp"));
+        return Err(fail("the canceled add left its VM or changed the vApp"));
     }
     // Deleting one VM of a grown vApp deletes only that VM.
     wait(p, prov.delete_vm(&c).await?, "delete -c").await?;

@@ -142,7 +142,7 @@ impl Console {
     }
 
     /// A console already connected, for headless scenes and tests.
-    #[cfg(any(test, debug_assertions, feature = "tooling"))]
+    #[cfg(any(test, feature = "tooling"))]
     pub fn preview(vm: ObjectRef, name: String, session: ConsoleSession) -> Console {
         let mut c = Console {
             link: Link::Open(session),
@@ -304,8 +304,8 @@ pub fn close(s: &mut State) {
 
 /// Closes the menu and dialog that belong to the console at `place`: it's closing or moving.
 pub fn leaving(s: &mut State, place: Place) {
-    if matches!(s.ui.popup, Popup::ConsoleMenu(p, _) if p == place) {
-        s.ui.popup = Popup::None;
+    if matches!(s.ui.menu.which(), Some(Popup::ConsoleMenu(p, _)) if *p == place) {
+        s.ui.menu.close();
     }
     if matches!(&s.ui.modal, Modal::TypeText(t) if t.place == place) {
         s.ui.modal = Modal::None;

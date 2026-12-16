@@ -144,7 +144,7 @@ fn uploads_the_selected_file_to_a_catalog_then_inserts_and_ejects_it() {
 }
 
 #[test]
-fn cancelling_one_activity_row_leaves_the_other_upload_running() {
+fn canceling_one_activity_row_leaves_the_other_upload_running() {
     let dir = tempfile::tempdir().unwrap();
     let cancel = iso_file(dir.path(), "cancel-me.iso");
     let keep = iso_file(dir.path(), "keep-me.iso");
@@ -206,12 +206,12 @@ fn cancelling_one_activity_row_leaves_the_other_upload_running() {
         })
     };
     rt.wait_for("the first upload to cancel", |ui| {
-        says(ui, &first_row, "Cancelling")
+        says(ui, &first_row, "Canceling")
     });
-    assert!(!says(&rt, &second_row, "Cancelling"));
+    assert!(!says(&rt, &second_row, "Canceling"));
     first.open();
-    rt.wait_for("the first upload to finish cancelling", |ui| {
-        says(ui, &first_row, "Cancelled")
+    rt.wait_for("the first upload to finish canceling", |ui| {
+        says(ui, &first_row, "Canceled")
     });
     second.open();
     rt.wait_for("the other upload to finish", |ui| {

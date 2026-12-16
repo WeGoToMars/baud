@@ -25,7 +25,7 @@ use rune_kit::{Kit, Link, MenuEntry, SegmentedControl, context_menu};
 use crate::mcp::asks::AskState;
 use crate::mcp::permit::mode_label;
 use crate::mcp::policy::{Mode, Scope, Value};
-use crate::{Exit, Modal, State};
+use crate::{Exit, Modal, OpenMenu, State};
 
 pub use machine::section;
 pub use permissions::Shown;
@@ -50,8 +50,8 @@ pub struct Window {
     pub details: bool,
     /// The ask whose Deny is being written, and its reason.
     pub deny: Option<(String, TextEdit)>,
-    /// The ask whose Allow ▾ menu is open.
-    pub menu: Option<String>,
+    /// The Allow ▾ menu of an ask, by the ask's id.
+    pub menu: OpenMenu<String>,
     /// Asks the owner put off in the main window: they wait in the Agents window.
     pub later: HashSet<String>,
     /// Setup's port, as typed.
@@ -59,11 +59,11 @@ pub struct Window {
     /// The agent Setup shows the setup for: Claude Code at each launch.
     agent: setup::Snippet,
     /// Setup's field: that agent's setup, its token masked.
-    setup: TextEdit,
+    pub setup: TextEdit,
     /// When Setup's copy button turns back from its check, on the window's clock.
     copied: Option<f64>,
-    /// The selected call's open menu: Allow from now on ▾ or Block ▾.
-    pub call_menu: Option<Value>,
+    /// The selected call's menus: Allow from now on ▾ and Block ▾.
+    pub call_menu: OpenMenu<Value>,
     /// Where Permissions looks.
     pub shown: Shown,
     /// Permissions lists only the rows set where it looks.
@@ -136,7 +136,7 @@ pub fn spec() -> SharedWindowSpec<State> {
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = crate::view::kit(cx, cx.system_dark());
-    // Text given no colour (headings, values, the clients) takes the kit's: Rune draws it white
+    // Text given no color (headings, values, the clients) takes the kit's: Rune draws it white
     // otherwise, which a light theme can't show.
     cx.foreground(k.c.text_base);
     let mut layer = Vec::new();
@@ -148,8 +148,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let body = match tab {
         Tab::Calls => {
             let calls = calls::tab(s, &k, &mut layer);
-            let (size, still) = (cx.window_size(), cx.is_reduced_motion());
-            layer.extend(calls::full_size(s, &k, size, still));
+            layer.extend(calls::full_size(s, &k, cx.is_reduced_motion()));
             calls
         }
         Tab::Permissions => permissions::tab(s, &k),
@@ -165,7 +164,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     rune_kit::root(base, layer)
 }
 
-/// The tabs, centred, and the server's state with a link that turns it on or off: an empty
+/// The tabs, centered, and the server's state with a link that turns it on or off: an empty
 /// side as wide as that one keeps the tabs in the middle. Near the window's narrowest the
 /// state keeps its words and the empty side gives way, so the tabs move left a little.
 fn header(s: &State, tabs: El, k: &Kit) -> El {

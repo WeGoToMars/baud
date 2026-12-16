@@ -55,7 +55,7 @@ pub(crate) const FALLBACK_MAX_CPUS: u32 = 128;
 pub(crate) const FALLBACK_MAX_MEMORY_MIB: u64 = 6 * 1024 * 1024;
 /// VM names longer than this are refused by vCenter.
 const MAX_NAME: usize = 80;
-/// `searchCaseInsensitive` covers other spellings where the host honours it.
+/// `searchCaseInsensitive` covers other spellings where the host honors it.
 const ISO_PATTERNS: &[&str] = &["*.iso", "*.ISO"];
 const GIB: u64 = 1 << 30;
 
@@ -81,7 +81,7 @@ fn with_cleanup(e: Error, cleanup: Result<()>, what: &str, warnings: &[String]) 
             cleanup.user_message()
         );
     }
-    if !warnings.is_empty() && !matches!(e, Error::Cancelled) {
+    if !warnings.is_empty() && !matches!(e, Error::Canceled) {
         notes.push_str(&format!("; vSphere warned: {}", warnings.join("; ")));
     }
     if notes.is_empty() {
@@ -417,7 +417,7 @@ impl Provisioning for VsphereProvider {
     }
 
     /// `PUT` to the datastore's `/folder` URL under `baud-uploads/`, then moved to its name,
-    /// refusing to replace a file that's already there. A failed or cancelled upload is deleted.
+    /// refusing to replace a file that's already there. A failed or canceled upload is deleted.
     async fn upload_iso(&self, upload: Upload, progress: Progress) -> Result<IsoImage> {
         let inner = &self.inner;
         let op = "upload iso";
@@ -556,10 +556,10 @@ impl Provisioning for VsphereProvider {
                     .await?
             }
         };
-        if progress.is_cancelled() {
+        if progress.is_canceled() {
             progress.report(Phase::CleaningUp, 0, None);
             let cleanup = destroy_if_present(inner, &vm).await;
-            return Err(with_cleanup(Error::Cancelled, cleanup, &name, &[]));
+            return Err(with_cleanup(Error::Canceled, cleanup, &name, &[]));
         }
         if spec.power_on {
             progress.report(Phase::Creating, 1, Some(1));

@@ -28,7 +28,7 @@ pub struct Agents {
     tokio: tokio::runtime::Runtime,
 }
 
-/// An agent's call in flight; cancelling `ct` is the agent cancelling it.
+/// An agent's call in flight; canceling `ct` is the agent canceling it.
 pub struct Agent {
     result: JoinHandle<CallToolResult>,
     pub ct: CancellationToken,

@@ -1,6 +1,6 @@
 //! The "Add connection" dialog: one form for Cloud Director, vSphere (vCenter or ESXi) and
 //! Proxmox VE. The form only edits text; [`ConnectForm::validate`] turns it into a [`Draft`]
-//! (a normalised endpoint plus the secret) or per-field errors, and is pure so it's tested
+//! (a normalized endpoint plus the secret) or per-field errors, and is pure so it's tested
 //! without a window. Secrets live in the form's `TextEdit`s only until submit, which wipes them.
 
 use std::sync::Arc;
@@ -277,7 +277,6 @@ pub fn dialog(f: &ConnectForm, k: &Kit, layer: &mut Vec<El>) {
         TextInput::new(edit)
             .label(label)
             .placeholder(placeholder)
-            .width(None)
             .invalid(id.is_some_and(|id| f.error(id).is_some()))
     };
     let field = |label: &str, help: Option<&str>, id: Option<FieldId>, control: El| {
@@ -472,7 +471,9 @@ pub fn dialog(f: &ConnectForm, k: &Kit, layer: &mut Vec<El>) {
         .width(460.0)
         .close_disabled(committing)
         .on_close(close)
-        .child(dialog::body(form, k))
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(form)
         .footer(buttons)
         .build(k, layer);
 }
@@ -496,7 +497,6 @@ pub fn where_to_compare(kind: PlatformKind) -> &'static str {
 /// fingerprint to compare with what the server's own tools show, and a button that pins it
 /// and connects.
 fn trust_dialog(prompt: &TrustPrompt, k: &Kit, layer: &mut Vec<El>) {
-    let pad = crate::view::dialog_padding(k);
     let shown = baud_net::display_fingerprint(&prompt.fingerprint);
     // 32 pairs in two rows of 16, so it reads like `pvenode` or openssl output and never wraps
     // mid-pair.
@@ -512,8 +512,6 @@ fn trust_dialog(prompt: &TrustPrompt, k: &Kit, layer: &mut Vec<El>) {
         .key("connect-trust")
         .w_full()
         .gap(12.0)
-        .px(pad)
-        .pb(pad)
         .child(para(match prompt.renewing() {
             true => format!(
                 "The certificate of {} has changed since you trusted it. The new one's SHA-256 fingerprint is:",
@@ -559,6 +557,8 @@ fn trust_dialog(prompt: &TrustPrompt, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(460.0)
         .on_close(close)
+        .body_padded(true)
+        .body_scrollable(true)
         .child(body)
         .footer(buttons)
         .build(k, layer);

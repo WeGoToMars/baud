@@ -25,9 +25,9 @@
 //!   (`links=true`): the user's own first, others' with their owner. Others' are offered too
 //!   where the server grants `recompose`, as a shared org does.
 //! - Every step's task is waited for. A failure or a cancel removes what the call made (media,
-//!   template, vApp, or the VM added to a vApp, never that vApp or its other VMs), cancelling
+//!   template, vApp, or the VM added to a vApp, never that vApp or its other VMs), canceling
 //!   the server's task first when one still runs. An upload VCD is still waiting for can't be
-//!   deleted and outlives a cancelled task, so cleanup sends the missing bytes as zeros (up to
+//!   deleted and outlives a canceled task, so cleanup sends the missing bytes as zeros (up to
 //!   `VCD_FILL_LIMIT`) and then deletes it.
 //! - Deleting a VM: VCD deletes only what is powered off *and* undeployed, and a VM can be off
 //!   but still deployed, so such a VM (or its vApp) is undeployed first; that undeploy is
@@ -367,7 +367,7 @@ impl Provisioning for VcdProvider {
 #[cfg(all(test, feature = "lab"))]
 impl VcdProvider {
     /// Removes a throwaway media, template or vApp the way a failed call does: its running
-    /// tasks cancelled first.
+    /// tasks canceled first.
     pub(crate) async fn remove_leftover(&self, href: &str) -> Result<()> {
         self.remove(href, &Progress::ignore()).await
     }

@@ -58,7 +58,8 @@ fn command(w: &mut Runtime<State>, c: char) {
 /// Each agent picked in Setup copies its setup with the real token and the server's address,
 /// and the field shows the same with the token masked: nothing in the window shows the token.
 /// Its button turns into a check, which turns back, moving, after a while or when another
-/// agent is picked. ⌘C in the field copies the real setup too, never the mask.
+/// agent is picked. ⌘C in the field copies the real setup too, never the mask, and leaves the
+/// selection as it was.
 #[test]
 fn each_agent_copies_its_setup_and_the_field_masks_the_token() {
     let [port, _] = free_ports();
@@ -101,6 +102,10 @@ fn each_agent_copies_its_setup_and_the_field_masks_the_token() {
         w.click("setup-command");
         command(w, 'a');
         command(w, 'c');
+        w.frame(0.0);
+        let edit = &w.state.mcp.window.setup;
+        let selected = (edit.anchor.min(edit.focus), edit.anchor.max(edit.focus));
+        assert_eq!(selected, (0, edit.text.len()), "the selection stays");
     });
     assert_eq!(*clipboard.text().unwrap(), copied[4], "the real setup");
     assert_eq!(lab.in_agents(|w| called(w, "copy/Json")), "Copied");

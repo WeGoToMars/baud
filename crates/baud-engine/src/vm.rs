@@ -136,7 +136,7 @@ impl Guard {
         match core.live_mut(session).and_then(|(_, live)| live.record(vm)) {
             Some(r) if self.admits(r) => Ok(r.id),
             Some(_) => Err(crate::REPLACED.into()),
-            None => Err(baud_core::Error::Cancelled.user_message()),
+            None => Err(baud_core::Error::Canceled.user_message()),
         }
     }
 }
@@ -416,7 +416,7 @@ impl Live {
         let id = self.next_seq();
         let record = self
             .record_mut(vm)
-            .ok_or_else(|| baud_core::Error::Cancelled.user_message())?;
+            .ok_or_else(|| baud_core::Error::Canceled.user_message())?;
         check(record)?;
         record.hold(Slot::Op(op), Some(id));
         Ok(id)

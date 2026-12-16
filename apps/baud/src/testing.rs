@@ -116,9 +116,7 @@ pub(crate) use modal;
 
 /// Seconds from the window's clock to its next wake, if one is armed.
 pub fn next_wake(rt: &mut Runtime<State>) -> Option<f64> {
-    let mut now = 0.0;
-    rt.update(|_, tx| now = tx.clock());
-    Some(rt.wake_deadline()? - now)
+    rt.next_wake().map(|d| d.as_secs_f64())
 }
 
 /// Draws a frame every 50 ms for `secs` of real time, as a window does while something on it

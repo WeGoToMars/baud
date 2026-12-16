@@ -190,7 +190,7 @@ pub fn os_label(t: GuestType, ostype: &str) -> String {
     if let (GuestType::Qemu, Some((_, label, _))) = (t, known) {
         return (*label).into();
     }
-    // LXC: `alpine`, `debian`, `ubuntu`, `centos`, `archlinux`, … → capitalised.
+    // LXC: `alpine`, `debian`, `ubuntu`, `centos`, `archlinux`, … → capitalized.
     let mut c = ostype.chars();
     c.next()
         .map(|f| f.to_uppercase().chain(c).collect())
@@ -482,7 +482,7 @@ fn exit_state(exit: Option<&str>) -> (TaskState, Option<RemoteError>) {
         None | Some("RUNNING") => (TaskState::Running, None),
         Some("OK") => (TaskState::Succeeded, None),
         Some(w) if w.starts_with("WARNINGS") => (TaskState::Succeeded, None),
-        Some(m) if m.contains("interrupted by signal") => (TaskState::Cancelled, None),
+        Some(m) if m.contains("interrupted by signal") => (TaskState::Canceled, None),
         Some(m) => (
             TaskState::Failed,
             Some(RemoteError {

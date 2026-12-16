@@ -117,7 +117,7 @@ fn rejects_bad_profiles() {
                     "user_file is no longer read",
                 ),
                 (
-                    "user = \"u\"\ncolour = \"red\"",
+                    "user = \"u\"\ncolor = \"red\"",
                     "unsupported profile fields",
                 ),
                 ("user = \"u\"\nfingerprint = \"ab\"", "SHA-256"),
@@ -516,7 +516,7 @@ fn live_console(
 
 /// Against the PVE lab, through `config` the way the app uses it: certificate check, a
 /// wrong pin refused, a pinned token login with a file secret, saving to (and reading back
-/// from) `BAUD_CONFIG_FILE`, the guest list, and a console that honours the pin.
+/// from) `BAUD_CONFIG_FILE`, the guest list, and a console that honors the pin.
 ///
 /// `BAUD_CONFIG_FILE=<temp file> cargo test -p baud live_proxmox -- --ignored --nocapture`,
 /// with `BAUD_PVE_URL` to go through a tunnel. Credentials come from the file `BAUD_PVE_ENV`

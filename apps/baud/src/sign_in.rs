@@ -154,8 +154,8 @@ fn finished(s: &mut State, attempt: Attempt, name: &str, result: Result<Option<S
                 ));
             }
         }
-        // Cancelled: given up or superseded, so there's nothing to show.
-        Err(Error::Cancelled) => {}
+        // Canceled: given up or superseded, so there's nothing to show.
+        Err(Error::Canceled) => {}
         Err(e) => {
             if let Modal::SignIn(f) = &mut s.ui.modal
                 && ours
@@ -170,8 +170,7 @@ pub fn dialog(s: &State, f: &SignIn, k: &Kit, layer: &mut Vec<El>) {
     let Some(p) = s.profiles.iter().find(|p| p.id == f.conn) else {
         return;
     };
-    let pad = crate::view::dialog_padding(k);
-    let mut form = col().key("sign-in-form").w_full().px(pad).pb(pad).gap(14.0);
+    let mut form = col().key("sign-in-form").w_full().gap(14.0);
     form = form.child(
         text(p.user.clone())
             .key("sign-in-user")
@@ -187,7 +186,6 @@ pub fn dialog(s: &State, f: &SignIn, k: &Kit, layer: &mut Vec<El>) {
             .control(
                 TextInput::new(&f.password)
                     .label(label)
-                    .width(None)
                     .secure()
                     .on_edit(|s: &mut State| &mut form_mut(s).password)
                     .on_change(|s: &mut State, _| form_mut(s).apply.edited())
@@ -243,6 +241,8 @@ pub fn dialog(s: &State, f: &SignIn, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(400.0)
         .on_close(close)
+        .body_padded(true)
+        .body_scrollable(true)
         .child(form)
         .footer(buttons)
         .build(k, layer);

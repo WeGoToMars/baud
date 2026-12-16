@@ -224,7 +224,7 @@ mod tests {
             r = send(&route, &t, &meter, "upload") => r,
             () = cancel => unreachable!(),
         };
-        assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+        assert!(matches!(r, Err(Error::Canceled)), "{r:?}");
         let took = started.elapsed();
         assert!(took < Duration::from_secs(60), "stopped after {took:?}");
         assert!(meter.done() < 64 << 20);

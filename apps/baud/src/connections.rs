@@ -87,7 +87,7 @@ struct Attempt {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     SigningIn,
-    Cancelled,
+    Canceled,
     Committing,
 }
 
@@ -108,7 +108,7 @@ impl PendingAdd {
         if *phase == Phase::Committing {
             return false;
         }
-        *phase = Phase::Cancelled;
+        *phase = Phase::Canceled;
         true
     }
 
@@ -116,9 +116,9 @@ impl PendingAdd {
         *self.phase.lock().unwrap_or_else(|e| e.into_inner()) == Phase::Committing
     }
 
-    fn check_cancelled(&self) -> Result<(), AddError> {
-        if *self.phase.lock().unwrap_or_else(|e| e.into_inner()) == Phase::Cancelled {
-            return Err(AddError::Cancelled);
+    fn check_canceled(&self) -> Result<(), AddError> {
+        if *self.phase.lock().unwrap_or_else(|e| e.into_inner()) == Phase::Canceled {
+            return Err(AddError::Canceled);
         }
         Ok(())
     }
@@ -136,14 +136,14 @@ impl PendingAdd {
 enum AddError {
     Trust(Box<TrustPrompt>),
     Failed(String),
-    Cancelled,
+    Canceled,
 }
 
 impl From<Error> for AddError {
     fn from(error: Error) -> Self {
         match error {
             // The attempt was refused or superseded: nothing to tell the user.
-            Error::Cancelled => Self::Cancelled,
+            Error::Canceled => Self::Canceled,
             error => Self::Failed(error.user_message()),
         }
     }
@@ -307,7 +307,7 @@ fn launch(s: &mut State, attempt: Attempt) {
     let request = pending.clone();
     let repaint = post.clone();
     let login = async move {
-        request.check_cancelled()?;
+        request.check_canceled()?;
         if attempt.profile.wants_trust_check()
             && let CertCheck::Untrusted { fingerprint } =
                 baud_net::check_certificate(&attempt.profile.endpoint).await?
@@ -318,7 +318,7 @@ fn launch(s: &mut State, attempt: Attempt) {
                 then: Then::Add(attempt),
             })));
         }
-        request.check_cancelled()?;
+        request.check_canceled()?;
         let Attempt { profile, secret } = attempt;
         let provider = config::connect_with(profile.clone(), secret.clone()).await?;
         let vcenter = config::managing_vcenter(provider.as_ref());
@@ -338,7 +338,7 @@ fn launch(s: &mut State, attempt: Attempt) {
         };
         Ok((provider, then))
     };
-    // Asked once the login worked: a dialog cancelled by then refuses it, and the engine logs
+    // Asked once the login worked: a dialog canceled by then refuses it, and the engine logs
     // the session out. From here on Cancel and every other way to dismiss the dialog are off
     // until it's registered and saved; repaint so the saving state shows at once.
     let request = pending.clone();
@@ -399,7 +399,7 @@ fn finished(s: &mut State, pending: &Arc<PendingAdd>, result: Result<Connected, 
         }
         Err(AddError::Trust(prompt)) => form.step = Step::Trust(prompt),
         Err(AddError::Failed(why)) => form.step = Step::Editing(Some(why)),
-        Err(AddError::Cancelled) => {}
+        Err(AddError::Canceled) => {}
     }
 }
 
@@ -564,12 +564,12 @@ mod tests {
             login,
             move || request.begin_commit(),
             move |r: Result<(), AddError>| {
-                let _ = tx.send(matches!(r, Err(AddError::Cancelled)));
+                let _ = tx.send(matches!(r, Err(AddError::Canceled)));
             },
         );
         assert!(
             rx.recv_timeout(crate::testing::WAIT).unwrap(),
-            "refused as cancelled"
+            "refused as canceled"
         );
         engine.shutdown();
         assert!(provider.is_logged_out());

@@ -1,4 +1,4 @@
-//! Synthetic server streams modelled after recorded VMware MKS and RFB sessions.
+//! Synthetic server streams modeled after recorded VMware MKS and RFB sessions.
 
 use super::*;
 use crate::input::buttons;
@@ -680,7 +680,7 @@ fn vmware_cursor_images_are_decoded() {
         events(&mut c),
         [RfbEvent::AbsolutePointer(true), want, RfbEvent::Leds(4)]
     );
-    // Kind 0: AND and XOR images in our pixel format (B, G, R, X). AND 0 draws the XOR colour;
+    // Kind 0: AND and XOR images in our pixel format (B, G, R, X). AND 0 draws the XOR color;
     // AND 1s keep the screen: clear with XOR 0, inverting otherwise, drawn black.
     let mut and_xor = rect(0, 1, 4, 1, vmware::WMV_CURSOR);
     and_xor.extend([0, 3]);

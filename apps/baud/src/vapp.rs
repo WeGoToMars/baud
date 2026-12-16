@@ -20,7 +20,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 use crate::power::{self, EVERYDAY, MORE, Power, START};
 use crate::view::skeleton::{self, loading};
 use crate::view::{fact, facts};
-use crate::{Confirm, Modal, Popup, State};
+use crate::{Confirm, Modal, State};
 
 pub use forms::{Form, dialog};
 
@@ -283,10 +283,7 @@ fn item(d: &GroupDetail, busy: bool, (action, key, label, about, go): Entry) -> 
     }
     let item = item
         .disabled(denied.is_some() || busy)
-        .on_select(move |s: &mut State| {
-            s.ui.popup = Popup::None;
-            go(s, &group);
-        });
+        .on_select(move |s: &mut State| go(s, &group));
     Some(item)
 }
 
@@ -319,9 +316,8 @@ fn more(
         Place::View | Place::Card => &MORE,
     };
     let ops = power::pick(offers, ops);
-    let open = s.ui.popup == Popup::PowerMore(g.r#ref.clone());
     let help = "More actions";
-    let menu = power::more_shell("vapp-more", &g.r#ref, open, help, k);
+    let menu = power::more_shell("vapp-more", &g.r#ref, &s.ui.menu, help, k);
     let mut menu = power.items(menu, &ops, |op| match op {
         PowerOp::Off => "Unsaved work is lost",
         PowerOp::Reset => "Unsaved work is lost",
@@ -509,9 +505,8 @@ fn snapshot_row(
         return line;
     };
     let [_, revert, remove] = SNAPSHOT.map(|e| item(d, busy, e));
-    let open = s.ui.popup == Popup::Snapshot(snap.r#ref.clone());
     let key = "vapp-snapshot-menu".into();
-    let mut menu = crate::snapshots::row_menu_shell(key, snap, open, false, k);
+    let mut menu = crate::snapshots::row_menu_shell(key, snap, &s.ui.menu, false, k);
     for i in [revert, remove].into_iter().flatten() {
         menu = menu.item(i);
     }

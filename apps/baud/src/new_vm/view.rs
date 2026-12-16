@@ -62,7 +62,6 @@ pub(super) fn picker(
     let list = f.lists.get(key).copied().unwrap_or_default();
     let mut select = Select::options(key, options)
         .appearance(SelectAppearance::Field)
-        .fill()
         .match_trigger_width()
         .placement(rune_kit::Placement::BottomStart)
         .label(label)
@@ -110,7 +109,9 @@ pub fn dialog(s: &State, f: &NewVmForm, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .width(DIALOG_WIDTH)
         .on_close(dialog::close)
-        .child(dialog::body(body, k))
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(body)
         .footer(buttons)
         .build(k, layer);
     layer.extend(popups);
@@ -153,7 +154,6 @@ fn head(s: &State, f: &NewVmForm, k: &Kit, popups: &mut Vec<El>) -> El {
     let name = TextInput::new(&f.name)
         .label("Name")
         .placeholder("my-vm")
-        .width(None)
         .invalid(matches!(note, Some(Err(_))))
         .on_edit(|s: &mut State| &mut form_mut(s).name)
         .on_change(|s: &mut State, _| form_mut(s).apply.edited())

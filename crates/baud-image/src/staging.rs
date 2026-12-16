@@ -1,6 +1,6 @@
 //! One job's local work on its images: a private scratch folder, and the steps that fill it
 //! (unpacking gzip, copying a disk out of an OVA, converting to a stream-optimized VMDK), each
-//! on a blocking thread, reporting progress and stopping when cancelled.
+//! on a blocking thread, reporting progress and stopping when canceled.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -112,7 +112,7 @@ impl Staging {
     }
 
     /// Copies `len` bytes at `offset` of `src` (an OVA member) here, reporting
-    /// [`Phase::Preparing`] and stopping when cancelled. Leaves nothing when it fails.
+    /// [`Phase::Preparing`] and stopping when canceled. Leaves nothing when it fails.
     async fn extract(
         &self,
         src: &Path,

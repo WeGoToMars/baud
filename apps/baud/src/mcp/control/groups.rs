@@ -367,6 +367,6 @@ where
             "baud is still reading {what}; call again."
         ))),
         // No engine to ask: baud is closing.
-        Some(Err(_)) => Err(bridge::cancelled()),
+        Some(Err(_)) => Err(bridge::canceled()),
     }
 }

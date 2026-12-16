@@ -7,7 +7,7 @@ use rune::{El, Icon, Tx, col, el, row, text};
 use rune_kit::{Kit, Menu, MenuItem, Placement};
 
 use super::capture::Note;
-use super::menu::{self, MenuButton};
+use super::menu::MenuButton;
 use super::{Console, Place, ToolMenu, at, at_mut, open_type_text};
 use crate::{Popup, State};
 
@@ -35,7 +35,6 @@ fn current<'a>(
 }
 
 fn send(s: &mut State, place: Place, tx: &mut Tx) {
-    menu::done(s, tx);
     let Some(session) = at(s, place).and_then(Console::session).cloned() else {
         return;
     };
@@ -62,7 +61,6 @@ fn send(s: &mut State, place: Place, tx: &mut Tx) {
 }
 
 fn copy(s: &mut State, place: Place, tx: &mut Tx) {
-    menu::done(s, tx);
     let Some(session) = at(s, place).and_then(Console::session).cloned() else {
         return;
     };
@@ -86,7 +84,10 @@ fn copy(s: &mut State, place: Place, tx: &mut Tx) {
 
 /// Reports the result of a pending send and refreshes elapsed times while the menu is open.
 pub fn poll(s: &mut State, place: Place, now: Instant, tx: &mut Tx) -> bool {
-    let open = s.ui.popup == Popup::ConsoleMenu(place, ToolMenu::Clipboard) && tx.window_visible();
+    let open =
+        s.ui.menu
+            .is(&Popup::ConsoleMenu(place, ToolMenu::Clipboard))
+            && tx.window_visible();
     let mut changed = false;
     let mut wake = None;
     if let Some(c) = at_mut(s, place) {

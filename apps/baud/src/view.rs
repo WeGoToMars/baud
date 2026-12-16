@@ -42,8 +42,9 @@ pub(crate) static MORE: Icon = Icon {
 
 /// The kit a window draws with, `dark` or light, with stronger muted text, icons and borders
 /// while the system asks for more contrast (macOS Increase Contrast, a Windows contrast theme).
+/// Text fields and pickers fill their column unless they're given a width.
 pub fn kit(cx: &Cx<State>, dark: bool) -> Kit {
-    let k = Kit::neutral(dark);
+    let k = Kit::neutral(dark).with_fill_fields(true);
     if cx.system_increased_contrast() {
         k.increased_contrast()
     } else {
@@ -61,7 +62,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(c) = &s.ui.console {
         // As in a pop-out window: keys on the left, the view's controls on the right. The name
         // follows the keys and gives way first, so a long one truncates instead of running
-        // under the controls (the kit's centred title spans the whole band and would).
+        // under the controls (the kit's centered title spans the whole band and would).
         let tools = crate::console::toolbar(s, Place::Main, &k, &mut layer);
         for tool in tools.keys {
             toolbar = toolbar.leading(tool);
@@ -100,7 +101,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             toolbar = toolbar.leading(scope);
         }
         // After Mine and Everyone's, giving way first, as the console's name does: the kit's
-        // centred title would run under them in a narrow window. With no room for a few
+        // centered title would run under them in a narrow window. With no room for a few
         // letters it goes, as a sliver of one would read as noise; it keeps its place, so
         // hiding it doesn't move what it gave way to.
         let room = cx.layout_with("machines-title", |r| r[2] >= 40.0);
@@ -140,7 +141,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     );
 
     let main = match &s.ui.console {
-        Some(c) => crate::console::pane(c, s.ui.console_stats, s.ui.console_fit, &k),
+        Some(c) => {
+            let locked = cx.pointer_locked();
+            crate::console::pane(c, s.ui.console_stats, s.ui.console_fit, locked, &k)
+        }
         None => machines(s, &k, now),
     };
     // A window that has just narrowed or widened shows the sidebar as `fit_sidebar` will leave
@@ -433,7 +437,7 @@ fn confirm_dialog(c: &Confirm, app: &AppState, k: &Kit, layer: &mut Vec<El>) {
         _ => None,
     };
     if let Some(owner) = owner {
-        dialog = dialog.child(owner.callout(k));
+        dialog = dialog.body_padded(true).child(owner.callout(k));
     }
     dialog
         .open(true)
@@ -456,8 +460,8 @@ fn tools_text(replaces: Option<&str>) -> String {
     }
 }
 
-/// The padding the kit's `Dialog` gives its header (it leaves the body to us), so a dialog's
-/// content lines up with its title under any theme's metrics.
+/// The padding the kit's `Dialog` gives its header, for a body that lines up with its title
+/// but isn't padded all around as `Dialog::body_padded` pads it.
 pub fn dialog_padding(k: &Kit) -> f32 {
     k.metrics
         .dialog

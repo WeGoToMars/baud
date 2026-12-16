@@ -67,7 +67,7 @@ pub fn tab(s: &State, k: &Kit) -> El {
     let have = from_file.is_some() || s.mcp.token().is_some();
     let copy = Button::new("Copy token")
         .disabled(!have)
-        .on_press_tx(|s: &mut State, tx| _ = copy_snippet(s, tx, Snippet::Token));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| _ = copy_snippet(s, tx, Snippet::Token));
     let reset = Button::new("Reset token")
         .variant(ButtonVariant::Danger)
         .disabled(from_file.is_some())
@@ -132,17 +132,13 @@ fn agent(s: &State, have: bool, k: &Kit) -> El {
     });
     let field = TextArea::new(&edit)
         .label("Setup to copy")
-        .width(None)
         .auto_grow(1, 12)
         .read_only(true)
         .spellcheck(false)
         .on_edit(field)
+        // The field shows the mask, so copy the real setup as the button does. Rune copies
+        // nothing more once the hook has written to the clipboard.
         .on_input_copy(|s: &mut State, _, tx| {
-            // What the hook returns is copied as is, not as a secret the clipboard drops, and
-            // with nothing returned Rune copies the selection: the mask. So copy as the button
-            // does, and leave nothing selected for Rune to copy after it.
-            let edit = field(s);
-            edit.set_caret(edit.focus);
             copy_agent(s, tx);
             None
         })
@@ -160,7 +156,7 @@ fn agent(s: &State, have: bool, k: &Kit) -> El {
     })
     .label(label)
     .disabled(!have)
-    .on_press_tx(|s: &mut State, tx| copy_agent(s, tx))
+    .on_press(|s: &mut State, tx: &mut rune::Tx| copy_agent(s, tx))
     .build(k)
     .key(format!("copy/{:?}", w.agent));
     let hint = AGENTS[picked].2;

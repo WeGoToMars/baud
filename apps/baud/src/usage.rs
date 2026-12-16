@@ -4,7 +4,7 @@
 //! While the section is open and on screen the engine keeps its usage fresh
 //! (`Command::WatchUsage`): current values every 20 seconds while it runs, plus the platform's
 //! history. Closing the section, scrolling it out of view, hiding the inspector, selecting
-//! another machine or the window going out of sight (minimised, hidden, covered) moves the watch
+//! another machine or the window going out of sight (minimized, hidden, covered) moves the watch
 //! on or ends it.
 
 use std::time::SystemTime;
@@ -269,9 +269,6 @@ fn chart(
     let plot = LineChart::new(key.clone())
         .label(format!("{name} usage, {}", range.label()))
         .labels(times)
-        // Five fit at every inspector width, also unfitted: after a window rest Rune lays the
-        // axis out without the plot's width until the pane is resized.
-        .max_x_labels(5)
         .series_colored(name, values, c.icon_accent)
         .range(0.0, 100.0)
         .height(PLOT_HEIGHT)
@@ -296,9 +293,17 @@ fn disk(v: &UsageView, k: &Kit) -> Option<El> {
     Some(meter(k, "usage-disk", "Disk", words, fraction))
 }
 
-/// A name and value over a bar, for a reading without history.
+/// A name and value over a bar, for a reading without history. The bar is a meter that reads
+/// out the value as shown.
 fn meter(k: &Kit, key: &str, name: &str, words: String, fraction: Option<f64>) -> El {
     let c = &k.c;
+    let bar = fraction.map(|f| {
+        Progress::new(Some(f.clamp(0.0, 1.0) as f32))
+            .value_text(words.clone())
+            .build(k)
+            .role("meter")
+            .label(format!("{name} used"))
+    });
     let head = row()
         .w_full()
         .gap(8.0)
@@ -311,15 +316,12 @@ fn meter(k: &Kit, key: &str, name: &str, words: String, fraction: Option<f64>) -
                 .color(c.text_base)
                 .single_line(),
         );
-    let mut out = col().key(key.to_owned()).w_full().gap(6.0).child(head);
-    if let Some(f) = fraction {
-        out = out.child(
-            Progress::new(Some(f.clamp(0.0, 1.0) as f32))
-                .build(k)
-                .label(format!("{name} used")),
-        );
-    }
-    out
+    col()
+        .key(key.to_owned())
+        .w_full()
+        .gap(6.0)
+        .child(head)
+        .children(bar)
 }
 
 #[cfg(test)]
@@ -348,6 +350,33 @@ mod tests {
         };
         assert!(watched((SIZE.0, 2000.0)), "on screen: watched");
         assert!(!watched((SIZE.0, 320.0)), "below the fold: not watched");
+    }
+
+    /// The disk reading shows its words over a bar, a meter named for what it measures.
+    #[test]
+    fn the_disk_reading_is_a_meter() {
+        let mut rt = rt(None, (SIZE.0, 2000.0));
+        crate::scenes::fill_usage(&mut rt.state);
+        rt.state
+            .ui
+            .sections
+            .insert(crate::view::Section::Details, true);
+        rt.invalidate();
+        for _ in 0..3 {
+            rt.frame(1.0);
+        }
+        let words = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("usage-disk-value"));
+        assert!(
+            words
+                .and_then(|e| e.text)
+                .is_some_and(|w| w.contains(" of ")),
+            "38 GB of 64 GB"
+        );
+        let meter = rt.find_all_by_role_in("usage-disk", "meter", "Disk used");
+        assert_eq!(meter.len(), 1);
     }
 
     /// A running machine whose usage read came back with nothing says so, and the window comes

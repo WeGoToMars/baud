@@ -14,7 +14,7 @@ use http_body::{Frame, SizeHint};
 use tokio::io::{AsyncRead, AsyncSeekExt, ReadBuf};
 
 /// Drives an upload whose bodies count on `meter`, failing it once the meter's progress is
-/// cancelled or when nothing moves for [`UPLOAD_STALL`]. A [`FileBody`] sees a cancel only when
+/// canceled or when nothing moves for [`UPLOAD_STALL`]. A [`FileBody`] sees a cancel only when
 /// asked for more, which never happens while a stalled server isn't reading.
 pub async fn guarded<T>(send: impl Future<Output = Result<T>>, meter: &Meter) -> Result<T> {
     let progress = meter.progress();
@@ -24,7 +24,7 @@ pub async fn guarded<T>(send: impl Future<Output = Result<T>>, meter: &Meter) ->
     loop {
         tokio::select! {
             r = &mut send => return match r {
-                Err(_) if progress.is_cancelled() => Err(Error::Cancelled),
+                Err(_) if progress.is_canceled() => Err(Error::Canceled),
                 r => r,
             },
             _ = tick.tick() => {
@@ -84,7 +84,7 @@ impl Meter {
 }
 
 /// `len` bytes of a file from `offset`, as an `http_body::Body` of exact size. It fails the
-/// request (with an error reading "cancelled") once the meter's progress is cancelled.
+/// request (with an error reading "canceled") once the meter's progress is canceled.
 ///
 /// ```text
 /// let body = FileBody::open(&path, 0, len, meter.clone()).await?;
@@ -151,8 +151,8 @@ impl http_body::Body for FileBody {
         if this.remaining == 0 {
             return Poll::Ready(None);
         }
-        if this.meter.progress.is_cancelled() {
-            return Poll::Ready(Some(Err(std::io::Error::other("cancelled"))));
+        if this.meter.progress.is_canceled() {
+            return Poll::Ready(Some(Err(std::io::Error::other("canceled"))));
         }
         let want = this.remaining.min(IO_CHUNK as u64) as usize;
         if this.buf.len() != want {
@@ -248,7 +248,7 @@ mod tests {
             &meter,
         )
         .await;
-        assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+        assert!(matches!(r, Err(Error::Canceled)), "{r:?}");
 
         let meter = Meter::new(Progress::ignore(), Phase::Uploading, None);
         let started = tokio::time::Instant::now();

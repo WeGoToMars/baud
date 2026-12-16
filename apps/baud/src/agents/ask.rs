@@ -9,7 +9,7 @@
 use std::time::Instant;
 
 use baud_engine::{Command, NoticeKind};
-use rune::{El, TextEdit, col, row, text};
+use rune::{El, TextEdit, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Callout, Dialog, Kit, Menu, MenuItem, TextInput};
 
 use crate::State;
@@ -115,6 +115,7 @@ fn answers(s: &State, ask: &Ask, k: &Kit, layer: &mut Vec<El>) -> El {
         let input = TextInput::new(reason)
             .label("Why")
             .placeholder("Optional, the agent sees it")
+            .width(Some(280.0))
             .on_edit(|s: &mut State| &mut s.mcp.window.deny.get_or_insert_default().1)
             .on_submit(deny_with_reason)
             .build(k)
@@ -124,7 +125,7 @@ fn answers(s: &State, ask: &Ask, k: &Kit, layer: &mut Vec<El>) -> El {
             .on_press(|s: &mut State| s.mcp.window.deny = None);
         let deny = Button::new("Deny")
             .variant(ButtonVariant::Danger)
-            .on_press_tx(deny_with_reason);
+            .on_press(deny_with_reason);
         return buttons
             .child(input)
             .child(cancel.build(k).key("ask-cancel"))
@@ -160,13 +161,9 @@ fn answers(s: &State, ask: &Ask, k: &Kit, layer: &mut Vec<El>) -> El {
 /// Allow ▾: Allow rules for the keys that asked, on this VM, this connection or everywhere.
 /// Each item names what it allows.
 fn allow_menu(s: &State, ask: &Ask, k: &Kit, layer: &mut Vec<El>) -> El {
-    let open = s.mcp.window.menu.as_ref() == Some(&ask.id);
-    let id = ask.id.clone();
-    let trigger = Button::new("Allow ▾")
-        .on_press(move |s: &mut State| {
-            let open = s.mcp.window.menu.as_ref() == Some(&id);
-            s.mcp.window.menu = (!open).then(|| id.clone());
-        })
+    let (chevron, size) = (k.glyph.chevron_down, k.text_size(16.0));
+    let trigger = Button::new("Allow")
+        .trailing_with(move |c| icon(chevron, size).color(c))
         .build(k);
     let keys: Vec<_> = (ask.keys.iter())
         .map(|&key| format!("\"{}\"", key_label(key)))
@@ -181,11 +178,11 @@ fn allow_menu(s: &State, ask: &Ask, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     reaches.push((Reach::Connection, format!("On {conn}")));
     reaches.push((Reach::Everywhere, "Everywhere".into()));
-    let mut menu = Menu::new(format!("ask-allow/{}", ask.id))
+    let menu = Menu::new(format!("ask-allow/{}", ask.id))
         .label("Allow")
-        .trigger(trigger)
-        .open(open)
-        .on_close(|s: &mut State| s.mcp.window.menu = None);
+        .trigger(trigger);
+    let open = &s.mcp.window.menu;
+    let mut menu = open.bind(menu, ask.id.clone(), |s| &mut s.mcp.window.menu);
     for (reach, label) in reaches {
         let item = MenuItem::new(label)
             .key(format!("allow/{reach:?}"))
@@ -215,7 +212,6 @@ fn deny_with_reason(s: &mut State, _: &mut rune::Tx) {
 /// the answer: Denied, or else Done, as it ended without an error and runs nothing itself.
 pub fn give(s: &mut State, id: &str, answer: Answer) {
     s.mcp.window.deny = None;
-    s.mcp.window.menu = None;
     let status = match answer {
         Answer::Deny(_) => Status::Denied,
         _ => Status::Done,

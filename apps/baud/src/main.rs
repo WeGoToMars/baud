@@ -1,8 +1,8 @@
 //! baud: one native window for all your virtual machines.
 //!
 //! The window only draws [`AppState`] snapshots and sends [`Command`]s; everything else lives
-//! in `baud-engine`. `cargo run -p baud` opens the window; `-- --snap out.png --scene demo`
-//! renders it headless.
+//! in `baud-engine`. `cargo run -p baud` opens the window; with `--features tooling`,
+//! `-- --snap out.png --scene demo` renders it headless.
 
 // Release builds on Windows are GUI apps: no console window opens beside baud.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -19,7 +19,7 @@ mod connections;
 mod console;
 mod console_window;
 mod dialog;
-#[cfg(any(test, debug_assertions, feature = "tooling"))]
+#[cfg(any(test, feature = "tooling"))]
 mod fake_console;
 mod favorites;
 mod ffmpeg;
@@ -38,7 +38,7 @@ mod new_vm;
 mod power;
 mod progress;
 mod rows;
-#[cfg(any(test, debug_assertions, feature = "tooling"))]
+#[cfg(any(test, feature = "tooling"))]
 mod scenes;
 mod sign_in;
 mod snapshots;
@@ -58,7 +58,7 @@ use baud_core::{Action, DenyReason, ObjectRef, Verdict};
 use baud_engine::{AppState, Command, Engine, Facet};
 use rows::Filter;
 use rune::{App, AppHandle, AppSpec, Chrome, CloseResponse, QuitCleanup, QuitResponse, Tx};
-pub use ui::{Confirm, Exit, Modal, Popup, Ui};
+pub use ui::{Confirm, Exit, Menus, Modal, OpenMenu, Popup, Ui};
 
 use baud_core::tuning::{
     ABOUT_STALE, GUEST_STATUS_STALE, HISTORY_STALE, MINUTE_TICK, NETWORK_STALE, PERMISSIONS_FRESH,
@@ -252,7 +252,7 @@ fn poll_at(s: &mut State, now: Instant, wall: SystemTime, tx: &mut Tx) -> bool {
         | console::record::poll(s, tx)
         | guest::poll(s, now, tx)
         | media::poll(s, tx);
-    // Minimised, hidden or covered: no re-reads, no minute tick and no usage watch while no one
+    // Minimized, hidden or covered: no re-reads, no minute tick and no usage watch while no one
     // looks. Showing wakes `poll` once, which reads what has gone stale and restarts the watch.
     if !tx.window_visible() {
         usage::stop(s);
@@ -408,7 +408,7 @@ fn app(
         min_size: Some((900.0, 520.0)),
         on_key: Some(view::on_key),
         poll: Some(poll),
-        #[cfg(any(test, debug_assertions, feature = "tooling"))]
+        #[cfg(any(test, feature = "tooling"))]
         scenes: scenes::ALL,
         ..AppSpec::new(
             "baud",
@@ -420,7 +420,7 @@ fn app(
     let on_change = app.handle();
     let windows = app.handle();
     // rune-kit's SplitView draws a 48 point title band; with the toolbar inside the framed
-    // pane (8 points down) the traffic lights centre on it at y = 8 + 17.
+    // pane (8 points down) the traffic lights center on it at y = 8 + 17.
     app.chrome(Chrome {
         full_size_content: true,
         traffic_lights: Some((16.0, 25.0)),
@@ -470,6 +470,7 @@ fn app(
     .menu_item(agents::menu_item())
     .menu_item(logging::open_folder_item())
     .on_open_url(links::on_open_url)
+    .on_reopen(reopened)
     .on_close_request(close_requested)
     .on_quit_request(quit_requested)
     .on_quit(on_quit)
@@ -497,7 +498,7 @@ fn quit_cleanup(s: &mut State, done: QuitCleanup, _: &mut Tx) {
 }
 
 /// Stops the agent server and the recordings, takes the engine, and returns the sign-out: the
-/// recordings finish their files, cancelled uploads clean up, and every connection logs out. It
+/// recordings finish their files, canceled uploads clean up, and every connection logs out. It
 /// blocks, so it runs off the UI thread unless the session is ending.
 fn sign_out(s: &mut State) -> impl FnOnce() + Send + use<> {
     mcp::stop(s);
@@ -517,8 +518,8 @@ fn main() {
     // Wayland's app_id and X11's WM_CLASS: names the desktop file, so docks match the window.
     rune::set_app_id("io.github.wegotomars.baud");
     if !rune::is_headless() {
-        // One baud per user: launching it again brings the running one's window forward
-        // (Rune's default reopen). A run on another connections file (labs) runs beside it.
+        // One baud per user: launching it again opens the running one's main window
+        // (`reopened`). A run on another connections file (labs) runs beside it.
         let own_file = std::env::var_os("BAUD_CONFIG_FILE").is_some_and(|p| !p.is_empty());
         if !own_file && !rune::single_instance("baud") {
             eprintln!("baud: already running; this launch went to it");
@@ -564,6 +565,16 @@ fn launch_app() -> App<State> {
     })
 }
 
+/// A Dock click or a second launch brings the main window forward, also when a console window
+/// or the picture in picture is in front of it.
+fn reopened(s: &mut State, _: bool, _: &mut Tx) -> bool {
+    let Some(app) = &s.ui.console_windows.app else {
+        return false;
+    };
+    app.open();
+    true
+}
+
 /// The close button, ⌘W, Alt+F4.
 fn close_requested(s: &mut State, _: &mut Tx) -> CloseResponse {
     if ask_before_quit(s) {
@@ -583,7 +594,7 @@ fn quit_requested(s: &mut State, _: &mut Tx) -> QuitResponse {
 }
 
 /// Whether a close or quit request waits to ask: running uploads and new VMs would be
-/// cancelled.
+/// canceled.
 fn ask_before_quit(s: &mut State) -> bool {
     let running = s.app.running_transfers();
     let ask = running > 0 && s.engine.is_some();
@@ -593,22 +604,33 @@ fn ask_before_quit(s: &mut State) -> bool {
     ask
 }
 
-/// SIGTERM or Ctrl-C quits without asking, signing out first.
+/// SIGTERM, SIGHUP (its terminal closing) or Ctrl-C quits without asking, signing out first. On
+/// Windows, Ctrl-C or closing the console window does the same; only a debug build has one.
 async fn close_on_signal(handle: AppHandle<State>) {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
-        let Ok(mut term) = signal(SignalKind::terminate()) else {
+        let (Ok(mut term), Ok(mut hup)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::hangup()),
+        ) else {
             return;
         };
         tokio::select! {
             _ = term.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
+            _ = hup.recv() => {}
+            Ok(()) = tokio::signal::ctrl_c() => {}
         }
     }
-    #[cfg(not(unix))]
-    if tokio::signal::ctrl_c().await.is_err() {
-        return;
+    #[cfg(windows)]
+    {
+        let Ok(mut close) = tokio::signal::windows::ctrl_close() else {
+            return;
+        };
+        tokio::select! {
+            _ = close.recv() => {}
+            Ok(()) = tokio::signal::ctrl_c() => {}
+        }
     }
     handle.quit();
 }

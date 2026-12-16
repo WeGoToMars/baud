@@ -216,7 +216,7 @@ pub(crate) fn logout(
     let task = shared.runtime.spawn(async move {
         futures::future::join_all(jobs).await;
         match tokio::time::timeout(LOGOUT_TIMEOUT, provider.logout()).await {
-            Ok(Ok(()) | Err(baud_core::Error::Cancelled)) => {}
+            Ok(Ok(()) | Err(baud_core::Error::Canceled)) => {}
             Ok(Err(_)) => tracing::warn!("provider logout failed"),
             Err(_) => tracing::warn!("provider logout timed out"),
         }
@@ -226,7 +226,7 @@ pub(crate) fn logout(
 
 impl Detached {
     /// Stops the feed and, unless the provider is `keep` (the same provider registered again),
-    /// queues logout once the cancelled session jobs have cleaned up.
+    /// queues logout once the canceled session jobs have cleaned up.
     pub(crate) fn finish(self, shared: &Shared, keep: Option<&Arc<dyn Provider>>) -> bool {
         if let Some(feed) = self.feed {
             feed.abort();
@@ -598,7 +598,7 @@ impl Engine {
     }
 
     /// Runs `task` as shutdown runs a sign-in: it gets `LOGIN_GRACE` to finish, and so to log
-    /// out what it signed in to, before it's cancelled.
+    /// out what it signed in to, before it's canceled.
     pub fn spawn_sign_in(&self, task: impl Future<Output = ()> + Send + 'static) {
         track(&self.shared.logins, self.runtime.spawn(task));
     }
@@ -610,10 +610,10 @@ impl Engine {
     /// `login` authenticates and returns the provider and a follow-up, such as saving the
     /// profile, that runs once the engine owns the provider: a shutdown meanwhile still logs it
     /// out. `commit` is asked, once the login succeeded, whether the caller still wants it (a
-    /// dialog may have been cancelled); then nothing can cancel it any more. A refused or
+    /// dialog may have been canceled); then nothing can cancel it any more. A refused or
     /// superseded attempt (disconnecting `conn`, a newer attempt, abandoning it, `commit`
     /// saying no) is logged out, its follow-up doesn't run, and `done` gets
-    /// `Error::Cancelled`, whatever the login itself returned.
+    /// `Error::Canceled`, whatever the login itself returned.
     pub fn try_connect_with<T, E, F>(
         &self,
         conn: ConnectionId,
@@ -665,7 +665,7 @@ impl Engine {
                         return done(Ok(then.await));
                     }
                     logout(&shared, provider, Vec::new());
-                    Error::Cancelled.into()
+                    Error::Canceled.into()
                 }
                 Err(e) => e,
             };
@@ -676,14 +676,14 @@ impl Engine {
                 current = ended;
                 changed
             });
-            done(Err(if current { e } else { Error::Cancelled.into() }));
+            done(Err(if current { e } else { Error::Canceled.into() }));
         });
         track(&self.shared.logins, task);
         ticket
     }
 
     /// Gives up sign-in attempt `ticket` to `conn` (its dialog closed): if it still succeeds,
-    /// it's logged out and its `done` gets `Error::Cancelled`.
+    /// it's logged out and its `done` gets `Error::Canceled`.
     pub fn abandon_sign_in(&self, conn: ConnectionId, ticket: u64) {
         self.shared
             .transition(|core| core.end_login(conn, ticket, didnt_finish()).1);

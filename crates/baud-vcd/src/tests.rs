@@ -857,7 +857,7 @@ async fn a_delete_survives_a_failed_read_of_its_undeploy() {
 
 /// Notes are the VM's description: `get_vm` reads them from the VM itself (the query record
 /// has none), and `set_notes` sends `reconfigureVm` with only the name and the new description.
-/// Edit follows the `reconfigureVm` link: without it, it's greyed out and a save is refused
+/// Edit follows the `reconfigureVm` link: without it, it's grayed out and a save is refused
 /// before anything is sent.
 #[tokio::test]
 async fn notes_are_the_vms_description() {
@@ -932,7 +932,7 @@ async fn notes_are_the_vms_description() {
     may.store(0, SeqCst);
     assert!(
         matches!(edit().await, baud_core::Verdict::Denied(_)),
-        "Edit greyed out without the link"
+        "Edit grayed out without the link"
     );
     let refused = p.set_notes(&vm, "x").await;
     assert!(
@@ -1060,14 +1060,14 @@ async fn places_offer_only_the_vapps_that_take_more_vms() {
 
 /// The vApp New VM adds a VM to, "lab": one VM, the `recompose` link, and "VM Network" on the
 /// org network "Blue_Team". A recompose adds the VM "web" (2 CPUs, 2 GB); the site keeps its
-/// body, refuses to reconfigure the VM, and with `stall` runs the recompose until cancelled.
+/// body, refuses to reconfigure the VM, and with `stall` runs the recompose until canceled.
 /// Uploads go to one catalog as the template `vappTemplate-t`.
 #[derive(Default)]
 struct JoinSite {
     body: Mutex<String>,
     added: AtomicBool,
     stall: Option<Progress>,
-    cancelled: AtomicBool,
+    canceled: AtomicBool,
 }
 
 const ADDED: &str = "77777777-0000-4000-8000-000000000003";
@@ -1113,11 +1113,11 @@ fn join_site(log: &Log, site: Arc<JoinSite>) -> Server {
                 reply(202, task("recompose", "running"))
             }
             ("POST", "api/task/recompose/action/cancel") => {
-                site.cancelled.store(true, SeqCst);
+                site.canceled.store(true, SeqCst);
                 reply(204, json!({}))
             }
             ("GET", "api/task/recompose") if site.stall.is_some() => {
-                let ended = site.cancelled.load(SeqCst);
+                let ended = site.canceled.load(SeqCst);
                 ok(task("recompose", if ended { "canceled" } else { "running" }))
             }
             ("GET", _) if p.starts_with("api/task/") => ok(task("t", "success")),
@@ -1280,7 +1280,7 @@ async fn a_cancel_during_the_recompose_removes_only_its_vm() {
     let log = Log::default();
     let p = provider(join_site(&log, site.clone()).url.clone()).await;
     let made = p.create_vm(joining(&p), progress).await;
-    assert!(matches!(made, Err(Error::Cancelled)), "{made:?}");
+    assert!(matches!(made, Err(Error::Canceled)), "{made:?}");
     let sent: Vec<String> = (log.take().into_iter())
         .filter(|r| !r.starts_with("GET ") && !r.contains("/sessions"))
         .collect();

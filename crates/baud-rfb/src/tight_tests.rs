@@ -121,8 +121,8 @@ fn basic_copy_filter_across_two_rects_on_one_stream() {
     let mut z = Compress::new(Compression::default(), true);
     let mut t = Tight::default();
     let mut fb = Framebuffer::new(4, 4);
-    for (i, colour) in [[1u8, 2, 3], [7, 8, 9]].into_iter().enumerate() {
-        let raw: Vec<u8> = std::iter::repeat_n(colour, 8).flatten().collect(); // 4x2
+    for (i, color) in [[1u8, 2, 3], [7, 8, 9]].into_iter().enumerate() {
+        let raw: Vec<u8> = std::iter::repeat_n(color, 8).flatten().collect(); // 4x2
         let data = deflate(&mut z, &raw);
         let mut msg = vec![0x00]; // stream 0, no filter byte => copy
         msg.extend(compact(data.len()));
@@ -134,8 +134,8 @@ fn basic_copy_filter_across_two_rects_on_one_stream() {
 }
 
 #[test]
-fn basic_two_colour_palette() {
-    // 9x2: row 0 alternates, row 1 all second colour. 2 bytes per row, 4 bytes total (< 12: raw).
+fn basic_two_color_palette() {
+    // 9x2: row 0 alternates, row 1 all second color. 2 bytes per row, 4 bytes total (< 12: raw).
     let msg = [
         0x40,
         0x01,

@@ -334,7 +334,7 @@ fn server_init(width: u16, height: u16) -> Vec<u8> {
     let mut m = Vec::new();
     m.extend(width.to_be_bytes());
     m.extend(height.to_be_bytes());
-    // 32 bpp, depth 24, little endian, true colour, R<<16 G<<8 B: what the client asks for.
+    // 32 bpp, depth 24, little endian, true color, R<<16 G<<8 B: what the client asks for.
     m.extend([32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]);
     m.extend((name.len() as u32).to_be_bytes());
     m.extend(name);

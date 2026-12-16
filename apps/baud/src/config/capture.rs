@@ -35,7 +35,7 @@ pub enum VideoSize {
     /// The guest's resolution when the recording starts.
     #[default]
     Native,
-    /// Width and height, even numbers (H.264's 4:2:0 colour wants them).
+    /// Width and height, even numbers (H.264's 4:2:0 color wants them).
     Fixed(u32, u32),
 }
 

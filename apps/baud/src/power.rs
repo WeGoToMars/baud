@@ -24,7 +24,7 @@ use rune_kit::{
     Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem,
 };
 
-use crate::{Confirm, Modal, Popup, State};
+use crate::{Confirm, Menus, Modal, Popup, State};
 
 /// What turns the machine on, preferred over Open console when the console can't open.
 pub const START: [PowerOp; 2] = [PowerOp::On, PowerOp::Resume];
@@ -145,9 +145,7 @@ impl Owner {
         } else {
             Callout::danger()
         };
-        let callout = tone.description(format!("Owned by {}", self.name)).build(k);
-        let pad = crate::view::dialog_padding(k);
-        col().w_full().px(pad).pb(pad).child(callout)
+        tone.description(format!("Owned by {}", self.name)).build(k)
     }
 }
 
@@ -187,8 +185,8 @@ pub fn confirm_delete(s: &mut State, r: &VmRow) {
     s.ui.open(Modal::Confirm(Confirm::Delete { target, vapp }));
 }
 
-/// The whole block. The "More" and Power on menus open as `popup` says, into `layer`.
-pub fn controls(r: &VmRow, app: &AppState, popup: &Popup, k: &Kit, layer: &mut Vec<El>) -> El {
+/// The whole block. The "More" and Power on menus open as `menus` says, into `layer`.
+pub fn controls(r: &VmRow, app: &AppState, menus: &Menus, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(actions) = app.actions(&r.vm.r#ref) else {
         return crate::view::skeleton::loading(
             "actions",
@@ -214,7 +212,6 @@ pub fn controls(r: &VmRow, app: &AppState, popup: &Popup, k: &Kit, layer: &mut V
     let busy = pending.is_some()
         || r.vm.power == PowerState::Transitioning
         || app.busy(&r.vm.r#ref, Op::Group);
-    let open = |menu: fn(ObjectRef) -> Popup| *popup == menu(r.vm.r#ref.clone());
     let offers = offers(actions);
     let pick = |ops: &[PowerOp]| pick(&offers, ops);
     let vm = r.clone();
@@ -244,7 +241,7 @@ pub fn controls(r: &VmRow, app: &AppState, popup: &Popup, k: &Kit, layer: &mut V
             ButtonVariant::Submit
         };
         let action = power.button(offer, variant, k);
-        match start_menu(r, actions, offer, open(Popup::Start), busy, k, layer) {
+        match start_menu(r, actions, offer, menus, busy, k, layer) {
             Some(menu) => row()
                 .key("power-start")
                 .w_full()
@@ -267,7 +264,7 @@ pub fn controls(r: &VmRow, app: &AppState, popup: &Popup, k: &Kit, layer: &mut V
     let more = pick(&MORE);
     let delete = offer(actions.verdict(Action::Delete));
     let more = (!more.is_empty() || delete.is_some())
-        .then(|| more_menu(r, &power, &more, delete, open(Popup::PowerMore), k, layer));
+        .then(|| more_menu(r, &power, &more, delete, menus, k, layer));
     arrange("actions", top, everyday, more)
 }
 
@@ -375,36 +372,31 @@ impl Power {
                 item = item.description(about);
             }
             let run = self.run.clone();
-            let item =
-                item.disabled(o.denied.is_some() || self.busy)
-                    .on_select(move |s: &mut State| {
-                        s.ui.popup = Popup::None;
-                        run(s, op);
-                    });
+            let item = item
+                .disabled(o.denied.is_some() || self.busy)
+                .on_select(move |s: &mut State| run(s, op));
             menu = menu.item(item);
         }
         menu
     }
 }
 
-/// The ⋯ menu of `obj`, a machine or a vApp, keyed `key`: open while `Popup::PowerMore(obj)`
-/// is, which its trigger toggles. `help` names what's in it.
-pub fn more_shell(key: &str, obj: &ObjectRef, open: bool, help: &str, k: &Kit) -> Menu {
-    let obj = obj.clone();
+/// The ⋯ menu of `obj`, a machine or a vApp, keyed `key` and tracked in `menus` as
+/// `Popup::PowerMore(obj)`. `help` names what's in it.
+pub fn more_shell(key: &str, obj: &ObjectRef, menus: &Menus, help: &str, k: &Kit) -> Menu {
+    let popup = Popup::PowerMore(obj.clone());
     let trigger = IconButton::new(&crate::view::MORE)
         .variant(IconButtonVariant::Neutral)
         .control_size(ControlSize::Small)
-        .expanded(open)
+        .expanded(menus.is(&popup))
         .label("More actions")
         .help(help)
-        .on_press(move |s: &mut State| s.ui.popup.toggle(Popup::PowerMore(obj.clone())))
         .build(k);
-    Menu::new(key)
+    let menu = Menu::new(key)
         .label("More actions")
         .trigger(trigger)
-        .open(open)
-        .placement(rune_kit::Placement::BottomEnd)
-        .on_close(|s: &mut State| s.ui.popup = Popup::None)
+        .placement(rune_kit::Placement::BottomEnd);
+    menus.bind(menu, popup, |s| &mut s.ui.menu)
 }
 
 fn more_menu(
@@ -412,7 +404,7 @@ fn more_menu(
     power: &Power,
     more: &[&Offer],
     delete: Option<Option<String>>,
-    open: bool,
+    menus: &Menus,
     k: &Kit,
     layer: &mut Vec<El>,
 ) -> El {
@@ -422,7 +414,7 @@ fn more_menu(
         (true, _) => "Delete",
     };
     let busy = power.busy;
-    let menu = more_shell("power-more", &r.vm.r#ref, open, help, k);
+    let menu = more_shell("power-more", &r.vm.r#ref, menus, help, k);
     let mut menu = power.items(menu, more, |op| match op {
         PowerOp::Off => "Cut power without shutting the guest down",
         PowerOp::Reset => "Restart without shutting the guest down",
@@ -443,10 +435,7 @@ fn more_menu(
                 .danger(true)
                 .description(about)
                 .disabled(denied.is_some() || busy)
-                .on_select(move |s: &mut State| {
-                    s.ui.popup = Popup::None;
-                    confirm_delete(s, &row);
-                }),
+                .on_select(move |s: &mut State| confirm_delete(s, &row)),
         );
     }
     menu.build(k, layer)
@@ -476,7 +465,7 @@ fn start_menu(
     r: &VmRow,
     actions: &ActionSet,
     start: &Offer,
-    open: bool,
+    menus: &Menus,
     busy: bool,
     k: &Kit,
     layer: &mut Vec<El>,
@@ -485,31 +474,30 @@ fn start_menu(
         return None;
     }
     let setup = Some(actions.verdict(Action::BootIntoSetup));
-    let vm = r.vm.r#ref.clone();
+    let popup = Popup::Start(r.vm.r#ref.clone());
     let trigger = IconButton::new(k.glyph.chevron_down)
         .variant(IconButtonVariant::Submit)
         .control_size(ControlSize::Small)
-        .expanded(open)
+        .expanded(menus.is(&popup) && !busy)
         .disabled(busy)
         .label("More ways to power on")
         .help("Power on and open the console, or into firmware setup")
-        .on_press(move |s: &mut State| s.ui.popup.toggle(Popup::Start(vm.clone())))
         .build(k);
     let row = r.clone();
-    let mut menu = Menu::new("power-start")
+    let menu = Menu::new("power-start")
         .label("More ways to power on")
         .trigger(trigger)
-        .open(open && !busy)
-        .placement(rune_kit::Placement::BottomEnd)
-        .on_close(|s: &mut State| s.ui.popup = Popup::None)
-        .item(
-            MenuItem::new("Power on and open console")
-                .key("power/OnConsole")
-                .on_select(move |s: &mut State| {
-                    s.ui.popup = Popup::None;
-                    start_with_console(s, &row, false);
-                }),
-        );
+        .placement(rune_kit::Placement::BottomEnd);
+    // A menu bound to nothing stays closed while the machine is busy.
+    let menu = match busy {
+        true => menu,
+        false => menus.bind(menu, popup, |s| &mut s.ui.menu),
+    };
+    let mut menu = menu.item(
+        MenuItem::new("Power on and open console")
+            .key("power/OnConsole")
+            .on_select(move |s: &mut State| start_with_console(s, &row, false)),
+    );
     match setup {
         None | Some(Verdict::Denied(DenyReason::NotSupported)) => {}
         Some(verdict) => {
@@ -520,10 +508,8 @@ fn start_menu(
             if let Verdict::Denied(reason) = &verdict {
                 item = item.description(reason.message());
             }
-            menu = menu.item(item.on_select(move |s: &mut State| {
-                s.ui.popup = Popup::None;
-                start_with_console(s, &row, true);
-            }));
+            menu =
+                menu.item(item.on_select(move |s: &mut State| start_with_console(s, &row, true)));
         }
     }
     Some(menu.build(k, layer))

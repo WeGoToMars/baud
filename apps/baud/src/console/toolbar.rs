@@ -1,14 +1,14 @@
 //! A console's toolbar controls: keys for the guest, and the view's own.
 
 use baud_console::{ConsoleSession, KeyCode, key_for_code};
-use rune::{El, Icon, Tx, row, text};
+use rune::{El, Icon, row, text};
 use rune_kit::{
     Badge, BadgeVariant, Button, ButtonVariant, IconButton, IconButtonVariant, Kit, MenuItem,
     glyphs,
 };
 
 use super::clipboard;
-use super::menu::{self, MenuButton};
+use super::menu::MenuButton;
 use super::{
     Console, Place, ToolMenu, at, at_mut, capture, close, open_type_text, toggle_fit, toggle_stats,
 };
@@ -102,7 +102,9 @@ pub fn toolbar(s: &State, place: Place, k: &Kit, layer: &mut Vec<El>) -> Tools {
                     .label("Open in a new window")
                     .help(if free { "Open in a new window" } else { full })
                     .disabled(!free)
-                    .on_press_tx(|s: &mut State, tx| console_window::pop_out(s, tx, Place::Main))
+                    .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                        console_window::pop_out(s, tx, Place::Main)
+                    })
                     .build(k)
                     .key("console-pop-out"),
             );
@@ -152,7 +154,7 @@ fn pip_button(place: Place, enabled: bool, k: &Kit) -> El {
             "Close a console window first"
         })
         .disabled(!enabled)
-        .on_press_tx(move |s: &mut State, tx| console_window::pip(s, tx, place))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| console_window::pip(s, tx, place))
         .build(k)
         .key("console-pip")
 }
@@ -224,10 +226,7 @@ fn keys_buttons(s: &State, c: &Console, place: Place, k: &Kit, layer: &mut Vec<E
             menu.item(
                 MenuItem::new(label)
                     .key(format!("console-keys/{label}"))
-                    .on_select_tx(move |s: &mut State, tx: &mut Tx| {
-                        send_keys(s, place, names);
-                        menu::done(s, tx);
-                    }),
+                    .on_select(move |s: &mut State| send_keys(s, place, names)),
             )
         })
     };
@@ -290,26 +289,19 @@ fn view_options(s: &State, c: &Console, place: Place, k: &Kit, layer: &mut Vec<E
         .checked(s.ui.console_fit)
         .disabled(!able)
         .help(help)
-        .on_select_tx(|s, tx| {
-            toggle_fit(s);
-            menu::done(s, tx);
-        });
+        .on_select(toggle_fit);
     let stats = MenuItem::new("Show connection stats")
         .key("console-stats-toggle")
         .checked(s.ui.console_stats)
-        .on_select_tx(|s, tx| {
-            toggle_stats(s);
-            menu::done(s, tx);
-        });
+        .on_select(toggle_stats);
     let all_keys = MenuItem::new("Send all keys to the machine")
         .key("console-all-keys-toggle")
         .checked(c.all_keys)
         .help(ALL_KEYS_HELP)
-        .on_select_tx(move |s, tx| {
+        .on_select(move |s| {
             if let Some(c) = at_mut(s, place) {
                 c.all_keys = !c.all_keys;
             }
-            menu::done(s, tx);
         });
     let items = |menu: rune_kit::Menu| menu.item(fit).item(stats).item(all_keys);
     more.build(s, items, k, layer)

@@ -1,4 +1,4 @@
-//! About baud: the logo, the version, whether a newer release is out, the licence and the
+//! About baud: the logo, the version, whether a newer release is out, the license and the
 //! switch for vmrc:// links (`crate::link_handler`). It is one shared window. On macOS it opens
 //! from the app menu. baud has no menu bar on Windows and Linux, so there it opens from the foot
 //! of the sidebar. `crate::about` is something else: a machine's About section.
@@ -73,7 +73,7 @@ pub fn entry(k: &Kit) -> El {
     let link = Link::new("About baud")
         .variant(LinkVariant::Muted)
         .font(k.ty.small)
-        .on_press_tx(open);
+        .on_press(open);
     row().px(8.0).child(link.build(k).key("about-baud"))
 }
 
@@ -93,10 +93,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
 /// The window, for [`open`] and the scenes.
 fn spec() -> SharedWindowSpec<State> {
     SharedWindowSpec::new(KEY, "About baud", (300.0, 350.0), view)
-        .options(WindowOptions {
-            resizable: false,
-            ..WindowOptions::default()
-        })
+        .options(WindowOptions::default().resizable(false))
         .on_close(|s: &mut State, _| {
             let w = &mut s.ui.about;
             w.handle = None;
@@ -106,7 +103,7 @@ fn spec() -> SharedWindowSpec<State> {
 
 /// The `about` scene (`--window about-baud`): a newer release is out, and VMware Remote
 /// Console opens vmrc:// links.
-#[cfg(any(test, debug_assertions, feature = "tooling"))]
+#[cfg(any(test, feature = "tooling"))]
 pub fn scene(s: &mut State) {
     s.ui.about.logo = logo();
     s.ui.about.update = Update::Available("0.2.0".into(), String::new());
@@ -117,13 +114,9 @@ pub fn scene(s: &mut State) {
 
 /// The app icon's pixels.
 fn logo() -> Option<Pixels> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(ICON))
-        .read_info()
-        .ok()?;
-    let mut rgba = vec![0; reader.output_buffer_size()?];
-    let frame = reader.next_frame(&mut rgba).ok()?;
-    let rgba8 = (frame.color_type, frame.bit_depth) == (png::ColorType::Rgba, png::BitDepth::Eight);
-    rgba8.then(|| Pixels::from_rgba(frame.width, frame.height, rgba))
+    let icon = rune::image::png_rgba8(ICON).ok()?;
+    let (w, h) = icon.dimensions();
+    Some(Pixels::from_rgba(w, h, icon.into_raw()))
 }
 
 /// What GitHub says of a release.
@@ -221,7 +214,7 @@ fn update(update: &Update, k: &Kit) -> El {
             let page = page.clone();
             let button = Button::new("Open release page")
                 .variant(ButtonVariant::Submit)
-                .on_press_tx(move |_: &mut State, tx| _ = tx.open_url(&page));
+                .on_press(move |_: &mut State, tx: &mut rune::Tx| _ = tx.open_url(&page));
             line(format!("baud {version} is available!"))
                 .gap(8.0)
                 .child(button.build(k).key("about-release"))
