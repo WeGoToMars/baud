@@ -23,6 +23,10 @@ Native desktop VM manager for **VMware Cloud Director**, **Proxmox VE**, and **v
 - [Proxmox VE](docs/PVE.md) (8.x)
 - [vSphere](docs/vSphere.md) (7.0+, vCenter and standalone ESXi)
 
+## Installing
+
+Download a release for macOS, Windows or Linux, or install it with Nix: see [INSTALL.md](INSTALL.md).
+
 ## Building and running
 
 Requires Rust `1.99+` (edition 2024) and a C toolchain; `ffmpeg` is optional for video recording.
