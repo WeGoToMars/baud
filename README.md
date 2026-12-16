@@ -23,6 +23,10 @@ Native desktop VM manager for **VMware Cloud Director**, **Proxmox VE**, and **v
 - [Proxmox VE](docs/PVE.md) (8.x)
 - [vSphere](docs/vSphere.md) (7.0+, vCenter and standalone ESXi)
 
+## Installing
+
+Download a release for macOS, Windows or Linux, or install it with Nix: see [INSTALL.md](INSTALL.md).
+
 ## Building and running
 
 Requires Rust `1.99+` (edition 2024) and a C toolchain; `ffmpeg` is optional for video recording.
@@ -33,39 +37,6 @@ cargo run -p baud -- demo       # run with built-in offline demo (debug builds)
 cargo build --release -p baud   # build release binary
 cargo test --workspace          # run tests
 ```
-
-### Nix and NixOS
-
-The flake builds baud from source for x86_64 and aarch64 Linux. Pin a release by its tag:
-
-```sh
-nix run github:WeGoToMars/baud/v0.3.0          # run a release
-nix profile add github:WeGoToMars/baud/v0.3.0  # install it
-```
-
-In a NixOS flake:
-
-```nix
-inputs.baud.url = "github:WeGoToMars/baud/v0.3.0";
-
-# in a module
-environment.systemPackages = [ inputs.baud.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-```
-
-The package builds with the flake's own nixpkgs. To build it with yours instead, add `inputs.baud.overlays.default` to `nixpkgs.overlays` and install `pkgs.baud`; your nixpkgs then needs the Rust version above.
-
-From a checkout, `nix build` leaves baud in `result/bin/baud`, and `nix develop` opens a shell for the cargo commands above, with Rust and, on Linux, the libraries baud loads.
-
-### Alpine and other musl-based Linux
-
-There are no prebuilt musl packages; building from source is best effort. Install Rust (with `rustup`) and `build-base`, build with musl linked dynamically (baud opens its graphics and windowing libraries at run time), and install those libraries:
-
-```sh
-RUSTFLAGS="-C target-feature=-crt-static" cargo build --release --locked -p baud
-apk add libgcc vulkan-loader mesa-vulkan-intel libx11 libxcb libxkbcommon-x11 wayland-libs-client
-```
-
-Replace `mesa-vulkan-intel` with your GPU's driver: `mesa-vulkan-ati` for AMD, `mesa-vulkan-nouveau` for NVIDIA, or `mesa-vulkan-swrast` without a GPU. Saving passwords needs a keyring such as GNOME Keyring or KWallet, and the file picker needs `xdg-desktop-portal`.
 
 ## Configuration
 
