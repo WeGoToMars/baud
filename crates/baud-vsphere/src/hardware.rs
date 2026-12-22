@@ -234,7 +234,7 @@ mod tests {
 <propSet><name>config.hardware</name><val xsi:type="VirtualHardware"><numCPU>2</numCPU><numCoresPerSocket>2</numCoresPerSocket><memoryMB>8192</memoryMB>
 <device xsi:type="ParaVirtualSCSIController"><key>1000</key><deviceInfo><label>SCSI controller 0</label></deviceInfo><busNumber>0</busNumber></device>
 <device xsi:type="VirtualAHCIController"><key>15000</key><busNumber>0</busNumber></device>
-<device xsi:type="VirtualDisk"><key>2000</key><deviceInfo><label>Hard disk 1</label></deviceInfo><backing xsi:type="VirtualDiskFlatVer2BackingInfo"><fileName>[datastore1] esx/esx.vmdk</fileName><diskMode>persistent</diskMode></backing><controllerKey>1000</controllerKey><unitNumber>0</unitNumber><capacityInKB>33554432</capacityInKB><capacityInBytes>34359738368</capacityInBytes></device>
+<device xsi:type="VirtualDisk"><key>2000</key><deviceInfo><label>Hard disk 1</label></deviceInfo><backing xsi:type="VirtualDiskFlatVer2BackingInfo"><fileName>[datastore1] esx/esx.vmdk</fileName><diskMode>persistent</diskMode></backing><controllerKey>1000</controllerKey><unitNumber>0</unitNumber><capacityInKB>33554432</capacityInKB><capacityInBytes>34359738368</capacityInBytes><shares><shares>1000</shares><level>normal</level></shares><storageIOAllocation><limit>-1</limit><shares><shares>1000</shares><level>normal</level></shares><reservation>0</reservation></storageIOAllocation></device>
 <device xsi:type="VirtualDisk"><key>16000</key><deviceInfo><label>Hard disk 2</label></deviceInfo><backing xsi:type="VirtualDiskFlatVer2BackingInfo"><fileName>[nfs] esx/esx_1.vmdk</fileName></backing><controllerKey>15000</controllerKey><unitNumber>1</unitNumber><capacityInKB>1048576</capacityInKB></device>
 <device xsi:type="VirtualCdrom"><key>16001</key><controllerKey>15000</controllerKey><unitNumber>0</unitNumber></device>
 </val></propSet>
@@ -289,7 +289,7 @@ mod tests {
             "{spec}"
         );
         assert!(
-            spec.contains("<capacityInKB>67108864</capacityInKB>"),
+            spec.contains("<capacityInKB>67108864</capacityInKB>") && !spec.contains("shares"),
             "{spec}"
         );
         assert!(
