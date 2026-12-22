@@ -120,7 +120,7 @@ pub(super) fn stage(path: &Path, text: &str) -> Result<tempfile::NamedTempFile, 
     let write_error =
         |e: std::io::Error| format!("Couldn't write the connections file ({})", e.kind());
     std::fs::create_dir_all(dir).map_err(write_error)?;
-    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(write_error)?;
+    let mut file = temp_in(dir).map_err(write_error)?;
     file.write_all(text.as_bytes()).map_err(write_error)?;
     file.as_file().sync_all().map_err(write_error)?;
     Ok(file)
@@ -129,9 +129,22 @@ pub(super) fn stage(path: &Path, text: &str) -> Result<tempfile::NamedTempFile, 
 /// Puts a staged file in place: through a symlink, in the file it points to.
 pub(super) fn replace(file: tempfile::NamedTempFile, path: &Path) -> Result<(), String> {
     let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    file.persist(path)
-        .map_err(|e| format!("Couldn't replace the connections file ({})", e.error.kind()))?;
-    Ok(())
+    // Not `NamedTempFile::persist`: on Windows that fails while anything has the file open.
+    std::fs::rename(file.into_temp_path(), path)
+        .map_err(|e| format!("Couldn't replace the connections file ({})", e.kind()))
+}
+
+/// A new temp file in `dir`, only its owner's to read on Unix.
+fn temp_in(dir: &Path) -> std::io::Result<tempfile::NamedTempFile> {
+    let named = tempfile::Builder::new();
+    // Windows would mark it temporary, and it becomes the connections file: backups skip those.
+    #[cfg(windows)]
+    return named.make_in(dir, |p| {
+        let mut new = std::fs::File::options();
+        new.read(true).write(true).create_new(true).open(p)
+    });
+    #[cfg(not(windows))]
+    named.tempfile_in(dir)
 }
 
 /// Sets `key = value` in `table`, keeping a comment after the old value.

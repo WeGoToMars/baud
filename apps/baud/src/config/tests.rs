@@ -860,3 +860,33 @@ fn live_vsphere_profile() {
         );
     }
 }
+
+/// A save goes through while another program reads the file, over and over, and leaves it a
+/// normal file: Windows can refuse to replace an open one.
+#[test]
+fn a_save_goes_through_while_the_file_is_read() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    std::fs::write(&path, "").unwrap();
+    let done = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                _ = std::fs::read(&path);
+            }
+        });
+        let saves = (0..100).map(|n| replace(stage(&path, &format!("# {n}\n"))?, &path));
+        let result: Result<(), String> = saves.collect();
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(result, Ok(()));
+    });
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# 99\n");
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const TEMPORARY: u32 = 0x100;
+        let attributes = std::fs::metadata(&path).unwrap().file_attributes();
+        assert_eq!(attributes & TEMPORARY, 0);
+    }
+}
