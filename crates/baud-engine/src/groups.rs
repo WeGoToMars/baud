@@ -55,6 +55,8 @@ impl GroupView {
 
 /// A change confirmed for a group's machines, refused once the platform lists others.
 const MACHINES_CHANGED: &str = "This vApp's VMs changed. Check the vApp and try again.";
+/// A delete confirmed without the machines it deletes.
+const MACHINES_UNKNOWN: &str = "This vApp's VMs haven't been read yet. Try again.";
 
 /// Which machines `d` lists, as its [`Seen::record`]: a group is the one it was while it has
 /// the same machines, since its platform (Cloud Director) never gives an id out again.
@@ -282,6 +284,9 @@ pub(crate) fn change(
     let work = move |reply: Reply<Result<(), String>>| async move {
         let result = async {
             let groups = s.groups().ok_or_else(|| no_groups().user_message())?;
+            if seen.record.is_none() && change == GroupChange::Delete {
+                return Err(MACHINES_UNKNOWN.to_owned());
+            }
             if let Some(was) = seen.record {
                 let now = groups.get(&group).await.map_err(|e| e.user_message())?;
                 if machines(&now) != was {
@@ -388,7 +393,7 @@ impl AppState {
     pub(crate) fn group_seen(&self, group: &ObjectRef) -> Seen {
         Seen {
             record: self.group_detail(group).and_then(Cached::ok).map(machines),
-            identity: None,
+            ..Seen::default()
         }
     }
 

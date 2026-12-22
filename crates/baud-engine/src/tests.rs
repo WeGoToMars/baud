@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use baud_core::mock::{Call, Gate, MockProvider};
 use baud_core::{
-    Change, ChangeHint, ImageKind, ObjectKind, Phase, PowerState, TaskInfo, TaskState, UsageRange,
+    Change, ChangeHint, GroupChange, ImageKind, ObjectKind, Phase, PowerState, TaskInfo, TaskState,
+    UsageRange,
 };
 use futures::StreamExt;
 
@@ -1073,4 +1074,77 @@ fn connections_take_a_new_name_and_order() {
     let core = &mut *engine.shared.core();
     core.register(provider, Some(before[0].1.clone()), None);
     assert_eq!(core.app.connection(a).unwrap().name, "Lab");
+}
+
+/// Where the platform gives ids out again, a change that can't be undone goes only to the exact
+/// VM it was confirmed for: not to one made again under the id, nor to one it couldn't tell,
+/// then or now.
+#[test]
+fn a_delete_only_goes_to_the_vm_it_was_confirmed_for() {
+    for (known_then, known_now, again) in [
+        (true, true, true),
+        (false, true, false),
+        (true, false, false),
+        (false, false, false),
+        (true, true, false),
+    ] {
+        let (engine, _rx, mock, conn) = demo();
+        mock.reuse_ids();
+        let pve = ObjectRef::new(conn, ObjectKind::Vm, "vm-pve-test");
+        if !known_then {
+            mock.hide_identity(&pve);
+        }
+        load_permissions(&engine, &pve);
+        let seen = engine.snapshot().seen(&pve);
+        match (known_now, again) {
+            (false, _) => mock.hide_identity(&pve),
+            (true, true) => {
+                let vm = mock.take_vm(&pve).unwrap();
+                mock.set_vm(vm);
+            }
+            (true, false) if !known_then => mock.show_identity(&pve),
+            _ => {}
+        }
+        let (tx, done) = mpsc::channel();
+        engine.delete_vm(pve.clone(), seen, move |r| _ = tx.send(r));
+        let heard = done.recv_timeout(WAIT).unwrap();
+        let same = known_then && known_now && !again;
+        assert_eq!(
+            heard.is_ok(),
+            same,
+            "{known_then} {known_now} {again}: {heard:?}"
+        );
+        assert_eq!(mock.calls(Call::DeleteVm) > 0, same);
+    }
+}
+
+/// Deleting a vApp from its confirmation deletes the machines it named, or nothing.
+#[test]
+fn a_vapp_delete_is_refused_once_it_has_other_machines() {
+    let (engine, rx, mock, _) = demo();
+    let first = (engine.snapshot().vms().iter())
+        .find(|r| r.vm.group.is_some())
+        .unwrap()
+        .vm
+        .clone();
+    let group = first.group.clone().unwrap().r#ref;
+    let delete = |seen| {
+        let before = engine.snapshot().notices.len();
+        let command = Command::ChangeGroup(group.clone(), GroupChange::Delete, seen);
+        engine.dispatch(command);
+        let s = wait_for(&rx, |s| s.notices.len() > before);
+        s.notices.last().unwrap().text.clone()
+    };
+    let why = delete(Seen::default());
+    assert!(why.contains("haven't been read"), "{why}");
+    engine.dispatch(Command::LoadGroup(group.clone()));
+    until("the vApp's details", || {
+        engine.snapshot().seen(&group).record.is_some()
+    });
+    let seen = engine.snapshot().seen(&group);
+    let mut added = first.clone();
+    added.r#ref = ObjectRef::new(first.r#ref.conn, ObjectKind::Vm, "vm-added-since");
+    mock.set_vm(added);
+    let why = delete(seen);
+    assert!(why.contains("VMs changed"), "{why}");
 }

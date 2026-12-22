@@ -13,7 +13,7 @@ use std::time::{Instant, SystemTime};
 
 use baud_core::tuning::GROUP_FRESH;
 use baud_core::{Action, GroupChange, GroupDetail, ObjectRef, PowerOp, PowerState, VmGroup};
-use baud_engine::{AppState, Command, Op, VmRow};
+use baud_engine::{AppState, Command, Op, Seen, VmRow};
 use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 
@@ -362,7 +362,11 @@ fn run(s: &mut State, group: &ObjectRef, op: PowerOp) {
     if op.is_destructive() {
         confirm(s, group, GroupChange::Power(op));
     } else {
-        s.dispatch(Command::ChangeGroup(group.clone(), GroupChange::Power(op)));
+        s.dispatch(Command::ChangeGroup(
+            group.clone(),
+            GroupChange::Power(op),
+            Seen::default(),
+        ));
     }
 }
 
@@ -376,10 +380,12 @@ pub fn confirm(s: &mut State, group: &ObjectRef, change: GroupChange) {
         return;
     };
     let owner = members(app, group).find_map(|r| crate::power::Owner::of(&r.vm));
+    let seen = app.seen(group);
     let group = group.clone();
     s.ui.open(Modal::Confirm(Confirm::Group {
         group,
         change,
+        seen,
         title,
         about: what,
         owner,

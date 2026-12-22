@@ -34,7 +34,7 @@ pub mod tuning;
 mod vm;
 pub mod vmrc;
 
-pub use actions::{Action, ActionSet, DenyReason, Verdict};
+pub use actions::{Action, ActionSet, DenyReason, Revision, Verdict};
 pub use appliance::{
     Appliance, ApplianceHardware, ApplianceProperty, ApplianceSize, ApplianceVm, PropertyKind,
     PropertyValues, property_id,

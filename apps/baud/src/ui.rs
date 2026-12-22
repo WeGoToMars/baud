@@ -268,6 +268,8 @@ pub enum Confirm {
     Group {
         group: ObjectRef,
         change: baud_core::GroupChange,
+        /// The machines it had when the dialog opened.
+        seen: baud_engine::Seen,
         title: String,
         about: String,
         owner: Option<power::Owner>,

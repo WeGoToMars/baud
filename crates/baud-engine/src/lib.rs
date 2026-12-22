@@ -97,8 +97,9 @@ pub enum Command {
     /// Runs a control on the whole group ([`Engine::change_group`] for dialogs). Until its task
     /// ends each of the group's machines shows busy (`VmView::busy(Op::Group)`, and a power
     /// operation as its pending power) and refuses changes of its own; then they and the group
-    /// are read again. A failure becomes a notice.
-    ChangeGroup(ObjectRef, baud_core::GroupChange),
+    /// are read again. A failure becomes a notice. It's refused once the group has other
+    /// machines than `Seen` names.
+    ChangeGroup(ObjectRef, baud_core::GroupChange, Seen),
     /// Shows the connection under a new name. Saving it is up to the app.
     RenameConnection(ConnectionId, String),
     /// Lists the connections in this order; any it leaves out follow, as they were.
@@ -498,7 +499,7 @@ impl Engine {
         let fail = |e: Error| Err(e.user_message());
         self.shared
             .spawn_for_reply(&session, done, fail, |reply| async move {
-                let answer = match change::same_machine(&sh, &s, &vm, seen).await {
+                let answer = match change::same_machine(&sh, &s, &vm, seen, false).await {
                     Ok(()) => asked.await.map_err(|e| e.user_message()),
                     Err(why) => Err(why),
                 };
@@ -520,6 +521,7 @@ impl Engine {
         let how = How {
             op: Op::Reconfigure,
             seen,
+            lasting: false,
             needs: |s| s.hardware().is_none().then(no_hardware),
             notice: None,
         };
@@ -571,6 +573,7 @@ impl Engine {
         let how = How {
             op: Op::Media,
             seen,
+            lasting: false,
             needs: |s| s.guest().is_none().then(no_tools_install),
             notice: Some(self.shared.named("Install VMware Tools on", &vm)),
         };
@@ -595,6 +598,7 @@ impl Engine {
         let how = How {
             op: Op::Renew,
             seen,
+            lasting: false,
             needs: |s| s.leases().is_none().then(no_leases),
             notice: Some(self.shared.named("Renew lease of", &vm)),
         };
@@ -716,8 +720,8 @@ fn dispatch(shared: &Arc<Shared>, command: Command) {
         Command::Notify(kind, text) => shared.update(|s| s.notify(kind, text)),
         Command::LoadMoreHistory(vm) => read_history(shared, vm, true),
         Command::LoadGroup(group) => groups::request(shared, group),
-        Command::ChangeGroup(group, change) => {
-            groups::change(shared, group, Seen::default(), change, true, |_| {})
+        Command::ChangeGroup(group, change, seen) => {
+            groups::change(shared, group, seen, change, true, |_| {})
         }
         Command::RenameConnection(conn, name) => shared.update(|s| s.rename(conn, name)),
         Command::ArrangeConnections(order) => shared.update(|s| s.arrange(&order)),
@@ -775,6 +779,7 @@ fn change_media(
     let how = How {
         op: Op::Media,
         seen,
+        lasting: false,
         needs: |s| s.media().is_none().then(no_media),
         notice,
     };

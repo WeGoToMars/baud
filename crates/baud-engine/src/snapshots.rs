@@ -54,6 +54,7 @@ fn apply(
     let how = How {
         op: Op::Snapshot,
         seen,
+        lasting: !matches!(op, SnapshotOp::Create(_)),
         needs: |s| s.snapshots().is_none().then(no_snapshots),
         notice: Some(shared.named(what, &vm)),
     };

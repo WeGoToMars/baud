@@ -356,6 +356,7 @@ impl Provider for MockProvider {
             };
             let mut set = ActionSet {
                 identity: self.identity(obj),
+                revision: self.revision(obj),
                 deletes_group: vm.group.clone().filter(alone).map(|g| g.name),
                 ..ActionSet::default()
             };

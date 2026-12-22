@@ -33,6 +33,7 @@ impl Engine {
         let how = How {
             op: Op::Delete,
             seen,
+            lasting: true,
             needs: |s| s.provisioning().is_none().then(unsupported),
             notice: Some(self.shared.named("Delete", &vm)),
         };

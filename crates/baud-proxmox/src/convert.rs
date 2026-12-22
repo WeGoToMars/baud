@@ -1,13 +1,14 @@
 //! PVE JSON → the platform-neutral model. Pure functions, tested against replies captured
 //! from the lab node (`fixtures/`).
 
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use baud_core::{
     Action, ActionSet, ConnectionId, DELETE_NEEDS_OFF, DenyReason, Error, ErrorCtx,
-    GuestAgentState, ObjectKind, ObjectRef, OsFamily, PowerOp, PowerState, RemoteError, Snapshot,
-    TaskInfo, TaskRef, TaskState, Verdict, VmGroup, VmSummary,
+    GuestAgentState, ObjectKind, ObjectRef, OsFamily, PowerOp, PowerState, RemoteError, Revision,
+    Snapshot, TaskInfo, TaskRef, TaskState, Verdict, VmGroup, VmSummary,
 };
 
 use crate::model::{
@@ -203,6 +204,15 @@ pub fn ctime_from_meta(meta: &str) -> Option<SystemTime> {
         .find_map(|kv| kv.strip_prefix("ctime="))
         .and_then(|s| s.parse::<u64>().ok())
         .map(|s| SystemTime::UNIX_EPOCH + Duration::from_secs(s))
+}
+
+/// The guest's state for a change that can't be undone: the start of the SHA-1 PVE sends with
+/// every config, a container's too.
+pub fn revision(config: Option<&HashMap<String, serde_json::Value>>) -> Revision {
+    config
+        .and_then(|c| c.get("digest")?.as_str()?.get(..16))
+        .and_then(|d| u64::from_str_radix(d, 16).ok())
+        .map_or(Revision::Unreadable, Revision::At)
 }
 
 pub fn epoch(secs: Option<i64>) -> Option<SystemTime> {
@@ -738,6 +748,23 @@ mod tests {
 
     fn conn() -> ConnectionId {
         ConnectionId::new()
+    }
+
+    /// Any guest can be told from another made under its id by its config's digest; one whose
+    /// config can't be read can't.
+    #[test]
+    fn a_guests_revision_is_its_configs_digest() {
+        let of =
+            |config: serde_json::Value| revision(Some(&serde_json::from_value(config).unwrap()));
+        let container = serde_json::json!({
+            "hostname": "ct", "digest": "0123456789abcdef0123456789abcdef01234567",
+        });
+        assert_eq!(of(container), Revision::At(0x0123_4567_89ab_cdef));
+        assert_eq!(
+            of(serde_json::json!({"hostname": "ct"})),
+            Revision::Unreadable
+        );
+        assert_eq!(revision(None), Revision::Unreadable);
     }
 
     #[test]

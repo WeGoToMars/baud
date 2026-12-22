@@ -30,6 +30,7 @@ impl Engine {
         let how = How {
             op: Op::Network,
             seen,
+            lasting: false,
             needs: |s| s.network().is_none().then(no_network),
             notice: None,
         };

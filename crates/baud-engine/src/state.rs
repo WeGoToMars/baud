@@ -5,7 +5,7 @@ use std::time::Instant;
 use baud_core::tuning::{PERMISSIONS_FRESH, SNAPSHOTS_FRESH};
 use baud_core::{
     ActionSet, AuthError, BootConfig, CdDrive, ConnectionId, Error, GuestStatus, LeaseInfo,
-    NetworkConfig, ObjectKind, ObjectRef, PlatformKind, PowerOp, PowerState, Snapshot,
+    NetworkConfig, ObjectKind, ObjectRef, PlatformKind, PowerOp, PowerState, Revision, Snapshot,
     SnapshotFeatures, TaskInfo, VmDetail, VmSummary,
 };
 
@@ -113,11 +113,14 @@ pub struct Platform {
 /// record is another ([`VmView::record`]), and, for `identity` (`ActionSet::identity`), once
 /// the platform says the VM was made again under the same id. For a group, `record` names its
 /// machines, and the change is refused once the platform lists others. `Seen::default()`
-/// checks nothing.
+/// checks nothing, so a change that can't be undone is refused with it wherever the platform
+/// gives ids out again, and so is deleting a group.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
     pub record: Option<u64>,
     pub identity: Option<u64>,
+    /// [`Revision::At`], for a change that can't be undone.
+    pub revision: Option<u64>,
 }
 
 /// Everything the engine knows about one VM beyond its summary.
@@ -356,9 +359,14 @@ impl AppState {
         if vm.kind == ObjectKind::VmGroup {
             return self.group_seen(vm);
         }
+        let actions = self.actions(vm);
         Seen {
             record: self.record(vm),
-            identity: self.actions(vm).and_then(|a| a.identity),
+            identity: actions.and_then(|a| a.identity),
+            revision: actions.and_then(|a| match a.revision {
+                Revision::At(n) => Some(n),
+                Revision::NotNeeded | Revision::Unreadable => None,
+            }),
         }
     }
 
