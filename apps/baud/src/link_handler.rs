@@ -27,8 +27,11 @@ use crate::{Modal, State};
 pub const SCHEME: &str = "vmrc";
 
 /// baud's app id, as `main` sets it: the bundle identifier on macOS, the desktop file's name on
-/// Linux.
-const APP_ID: &str = "io.github.wegotomars.baud";
+/// Linux. Every build holds this text, which tells a copy of baud whatever its file is called.
+pub const APP_ID: &str = "io.github.wegotomars.baud";
+
+/// baud's program, as it's released.
+const PROGRAM: &str = if cfg!(windows) { "baud.exe" } else { "baud" };
 
 /// Who opens vmrc:// links.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,16 +107,21 @@ impl System for Desktop {
     }
 }
 
-/// Whether `handler` is a copy of baud: by its app id, or by its program's file name.
+/// Whether `handler` is a copy of baud: by its app id, by the id its program holds, or, for a
+/// program that's gone, by its file name. Reads the whole program.
 fn is_baud(handler: &UrlSchemeHandler) -> bool {
     let id = handler
         .id
         .as_deref()
         .map(|id| id.trim_end_matches(".desktop"));
-    let file = |p: &Path| p.file_name().map(|n| n.to_ascii_lowercase());
-    let exe = std::env::current_exe().ok();
-    let program = handler.path.as_deref().and_then(file);
-    id == Some(APP_ID) || program.is_some_and(|p| exe.as_deref().and_then(file) == Some(p))
+    id == Some(APP_ID) || handler.path.as_deref().is_some_and(is_baud_program)
+}
+
+fn is_baud_program(path: &Path) -> bool {
+    match std::fs::read(path) {
+        Ok(program) => memchr::memmem::find(&program, APP_ID.as_bytes()).is_some(),
+        Err(_) => (path.file_name()).is_some_and(|n| n.eq_ignore_ascii_case(PROGRAM)),
+    }
 }
 
 /// What to call the app `handler` names.
@@ -169,7 +177,9 @@ impl Default for Links {
 /// and takes them or asks.
 pub fn on_ready(s: &mut State, handle: AppHandle<State>) {
     s.ui.links.handle = Some(handle);
-    if s.ui.links.settings.vmrc.is_none() {
+    // A build from source leaves the links with the installed baud: About baud switches it on.
+    let from_source = cfg!(debug_assertions) && !cfg!(test);
+    if s.ui.links.settings.vmrc.is_none() && !from_source {
         read(s, true);
     }
 }
@@ -340,4 +350,29 @@ pub fn switch(s: &State, k: &Kit) -> El {
         })
         .build(k)
         .key("links-switch")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A copy of baud is one whatever its file is called, and another app isn't one even as
+    /// `baud.exe`. Of a program that's gone, only the name is left to go by.
+    #[test]
+    fn a_copy_of_baud_is_known_by_the_id_it_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = |name: &str, holds: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("MZ\0\u{1}{holds}\0rest")).unwrap();
+            path
+        };
+        assert!(is_baud_program(&program("baud-0.2.0 (1).exe", APP_ID)));
+        assert!(!is_baud_program(&program(PROGRAM, "com.example.other")));
+        assert!(!is_baud_program(&program("vmrc.exe", "VMware")));
+        let gone = dir.path().join("gone");
+        assert!(is_baud_program(&gone.join(PROGRAM)));
+        assert!(!is_baud_program(&gone.join("vmrc.exe")));
+        // This build holds it too.
+        assert!(is_baud_program(&std::env::current_exe().unwrap()));
+    }
 }
