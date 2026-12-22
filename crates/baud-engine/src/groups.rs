@@ -302,8 +302,8 @@ pub(crate) fn change(
         let snapshots = matches!(
             change,
             GroupChange::TakeSnapshot(_)
-                | GroupChange::RevertSnapshot
-                | GroupChange::RemoveSnapshot
+                | GroupChange::RevertSnapshot(_)
+                | GroupChange::RemoveSnapshot(_)
         );
         // The change's own result is what `done` hears, even if a reread panics.
         let reads = reread(&sh, &s, &group, &hold.members, deleted, snapshots);

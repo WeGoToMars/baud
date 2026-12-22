@@ -43,25 +43,28 @@ pub enum GroupChange {
     /// Throws away a suspended group's saved memory, leaving its machines off.
     DiscardSuspended,
     /// Renames the group and replaces its description; an empty one clears it.
-    Edit {
-        name: String,
-        description: String,
-    },
+    Edit { name: String, description: String },
     /// Restarts the lease clocks, keeping the lengths left `None`. A length over
     /// [`Groups::lease_limits`] is refused before the server is asked (Cloud Director would
     /// shorten it without saying); `Duration::ZERO` means it never runs out, where allowed.
     Leases(LeaseRenewal),
     /// Takes the group's snapshot; there is none yet.
     TakeSnapshot(SnapshotSpec),
-    /// Returns every machine to the group's snapshot.
-    RevertSnapshot,
-    RemoveSnapshot,
+    /// Returns every machine to the group's snapshot, if it's still this one
+    /// ([`Snapshot::ref`]).
+    RevertSnapshot(ObjectRef),
+    /// Removes the group's snapshot, if it's still this one.
+    RemoveSnapshot(ObjectRef),
     /// Gives the group, with its machines, to the [`OrgUser`] with this id.
     Owner(String),
     /// Deletes the group and every machine in it. They must be off and their runtime lease
     /// stopped (`Power(Off)`).
     Delete,
 }
+
+/// Why a group's snapshot isn't reverted to or removed: it isn't the one confirmed.
+pub const SNAPSHOT_REPLACED: &str =
+    "Its snapshot was replaced or removed since you confirmed. Check it and try again.";
 
 impl GroupChange {
     /// What the change does, as an Activity entry or a notice names it.
@@ -76,8 +79,8 @@ impl GroupChange {
             }) => "Renew lease",
             Self::Leases(_) => "Change lease",
             Self::TakeSnapshot(_) => "Take snapshot",
-            Self::RevertSnapshot => "Revert to snapshot",
-            Self::RemoveSnapshot => "Remove snapshot",
+            Self::RevertSnapshot(_) => "Revert to snapshot",
+            Self::RemoveSnapshot(_) => "Remove snapshot",
             Self::Owner(_) => "Change owner",
             Self::Delete => "Delete",
         }
@@ -95,8 +98,8 @@ impl GroupChange {
             }) => Action::RenewLease,
             Self::Leases(_) => Action::EditLease,
             Self::TakeSnapshot(_) => Action::SnapshotCreate,
-            Self::RevertSnapshot => Action::SnapshotRevert,
-            Self::RemoveSnapshot => Action::SnapshotDelete,
+            Self::RevertSnapshot(_) => Action::SnapshotRevert,
+            Self::RemoveSnapshot(_) => Action::SnapshotDelete,
             Self::Owner(_) => Action::ChangeOwner,
             Self::Delete => Action::Delete,
         }

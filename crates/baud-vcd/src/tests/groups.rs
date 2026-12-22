@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use baud_core::{
-    Action, DenyReason, GroupChange, Groups, LeaseRenewal, PowerOp, SnapshotSpec, TaskState,
-    Verdict,
+    Action, DenyReason, GroupChange, Groups, LeaseRenewal, PowerOp, SNAPSHOT_REPLACED,
+    SnapshotSpec, TaskState, Verdict,
 };
 
 use super::*;
@@ -527,8 +527,25 @@ async fn a_vapp_snapshot_goes_through_its_cloudapi_collection() {
         snapshot: true,
         ..state([8, 8], false, &rels)
     });
-    f.apply(GroupChange::RevertSnapshot).await.unwrap();
-    f.apply(GroupChange::RemoveSnapshot).await.unwrap();
+    let now = Groups::get(&*f.p, &f.group())
+        .await
+        .unwrap()
+        .snapshot
+        .unwrap()
+        .r#ref;
+    // Confirmed for a snapshot since replaced: nothing is sent.
+    let old = ObjectRef::new(now.conn, ObjectKind::Snapshot, "an-older-one");
+    for change in [
+        GroupChange::RevertSnapshot(old.clone()),
+        GroupChange::RemoveSnapshot(old.clone()),
+    ] {
+        let why = f.apply(change).await.unwrap_err();
+        assert_eq!(why.user_message(), SNAPSHOT_REPLACED);
+    }
+    assert_eq!(f.writes(), Vec::<String>::new());
+    let revert = GroupChange::RevertSnapshot(now.clone());
+    f.apply(revert).await.unwrap();
+    f.apply(GroupChange::RemoveSnapshot(now)).await.unwrap();
     let one = format!("{at}/{SNAPSHOT}");
     assert_eq!(
         f.writes(),

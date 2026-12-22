@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use super::{DEMO_LEASE, Inner, MockProvider, after, lock, owned_by_other, refuse};
 use crate::actions::{Action, ActionSet, DenyReason, Verdict};
 use crate::error::{Error, Result};
-use crate::groups::{GroupChange, GroupDetail, Groups, LeaseLimits, OrgUser};
+use crate::groups::{GroupChange, GroupDetail, Groups, LeaseLimits, OrgUser, SNAPSHOT_REPLACED};
 use crate::ids::{ObjectKind, ObjectRef};
 use crate::provider::{Principal, Snapshot};
 use crate::provisioning::Choice;
@@ -298,7 +298,10 @@ impl MockProvider {
                 self.keep(group, |k| k.snapshot = Some(snapshot));
                 None
             }
-            GroupChange::RevertSnapshot => {
+            GroupChange::RevertSnapshot(at) => {
+                if detail.snapshot.as_ref().map(|s| &s.r#ref) != Some(at) {
+                    return Err(invalid(SNAPSHOT_REPLACED, OP));
+                }
                 let memory = detail.snapshot.and_then(|s| s.includes_memory) == Some(true);
                 Some(Box::new(move |vm| {
                     if !memory {
@@ -306,7 +309,10 @@ impl MockProvider {
                     }
                 }))
             }
-            GroupChange::RemoveSnapshot => {
+            GroupChange::RemoveSnapshot(at) => {
+                if detail.snapshot.as_ref().map(|s| &s.r#ref) != Some(at) {
+                    return Err(invalid(SNAPSHOT_REPLACED, OP));
+                }
                 self.keep(group, |k| k.snapshot = None);
                 None
             }

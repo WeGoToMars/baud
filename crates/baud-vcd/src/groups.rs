@@ -28,8 +28,8 @@ use std::time::SystemTime;
 use baud_core::tuning::VCD_PAGE;
 use baud_core::{
     Action, ActionSet, DenyReason, Error, GroupChange, GroupDetail, Groups, GuestAgentState,
-    LeaseLimits, ObjectKind, ObjectRef, OrgUser, PowerOp, Principal, Result, TaskHandle, TaskInfo,
-    TaskRef, TaskState, Verdict,
+    LeaseLimits, ObjectKind, ObjectRef, OrgUser, PowerOp, Principal, Result, SNAPSHOT_REPLACED,
+    TaskHandle, TaskInfo, TaskRef, TaskState, Verdict,
 };
 use reqwest::Method;
 use serde::Deserialize;
@@ -345,13 +345,13 @@ impl Groups for VcdProvider {
         };
         let urn = group.id.as_str();
         // The verdicts allow revert and remove only while there is one.
-        let snapshot = || {
-            let id = app
-                .snapshot
-                .as_ref()
-                .map(|s| s.id.as_str())
-                .unwrap_or_default();
-            snapshots::snapshot_path(urn, id)
+        let shown = snapshots::snapshots(app.snapshot.as_slice(), group).pop();
+        let snapshot = |at: &ObjectRef| match (&app.snapshot, &shown) {
+            (Some(s), Some(now)) if now.r#ref == *at => Ok(snapshots::snapshot_path(urn, &s.id)),
+            _ => Err(Error::Invalid {
+                message: SNAPSHOT_REPLACED.into(),
+                ctx: ctx(OP),
+            }),
         };
         let task = match change {
             GroupChange::Power(PowerOp::Off) => {
@@ -376,12 +376,13 @@ impl Groups for VcdProvider {
                 let body = Some(("application/json", body));
                 self.cloudapi(Method::POST, &at, body, OP).await?
             }
-            GroupChange::RevertSnapshot => {
-                let at = format!("{}/revert", snapshot());
+            GroupChange::RevertSnapshot(at) => {
+                let at = format!("{}/revert", snapshot(at)?);
                 self.cloudapi(Method::POST, &at, None, OP).await?
             }
-            GroupChange::RemoveSnapshot => {
-                self.cloudapi(Method::DELETE, &snapshot(), None, OP).await?
+            GroupChange::RemoveSnapshot(at) => {
+                self.cloudapi(Method::DELETE, &snapshot(at)?, None, OP)
+                    .await?
             }
             GroupChange::Owner(user) => {
                 let body = json!({ "user": { "href": user } }).to_string();

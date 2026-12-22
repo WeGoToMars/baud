@@ -45,7 +45,7 @@ pub use boot::{
 pub use console::{ConsoleEndpoint, Trust};
 pub use error::{AuthError, Error, ErrorCtx, Result};
 pub use format::{gib_label, size_label, span_label};
-pub use groups::{GroupChange, GroupDetail, Groups, LeaseLimits, OrgUser};
+pub use groups::{GroupChange, GroupDetail, Groups, LeaseLimits, OrgUser, SNAPSHOT_REPLACED};
 pub use guest::{
     Guest, GuestStatus, GuestToolsKind, Thumbnail, ToolsState, ToolsVersionStatus,
     vmware_tools_version,

@@ -1728,8 +1728,9 @@ async fn vapp_controls(p: &VcdProvider, group: &ObjectRef, prefix: &str) -> Resu
         return Err(fail("the snapshot didn't show, or Take is still offered"));
     }
     refused(C::TakeSnapshot(spec)).await?;
-    run(C::RevertSnapshot).await?;
-    run(C::RemoveSnapshot).await?;
+    let snapshot = d.snapshot.expect("just checked").r#ref;
+    run(C::RevertSnapshot(snapshot.clone())).await?;
+    run(C::RemoveSnapshot(snapshot)).await?;
     show("snapshot removed").await?;
 
     // Power.

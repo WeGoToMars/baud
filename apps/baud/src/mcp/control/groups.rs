@@ -281,8 +281,15 @@ async fn checked(
                 quiesce: false,
             })
         }
-        Change::RevertSnapshot => GroupChange::RevertSnapshot,
-        Change::RemoveSnapshot => GroupChange::RemoveSnapshot,
+        Change::RevertSnapshot | Change::RemoveSnapshot => {
+            let Some(snapshot) = d.snapshot.as_ref().map(|s| s.r#ref.clone()) else {
+                return Err(refused("The vApp has no snapshot"));
+            };
+            match change {
+                Change::RevertSnapshot => GroupChange::RevertSnapshot(snapshot),
+                _ => GroupChange::RemoveSnapshot(snapshot),
+            }
+        }
         Change::Owner(user) => {
             let read = move |p: Arc<dyn Provider>| async move {
                 p.groups().ok_or_else(no_groups)?.users(&group).await
