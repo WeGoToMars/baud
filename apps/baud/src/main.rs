@@ -128,6 +128,8 @@ impl State {
         favorites::on_snapshot(self, &app);
         if inventory_changed {
             console::forget_typing(self, |s, vm| favorites::deleted(&s.app, &app, vm));
+            let deleted = |vm: &ObjectRef| favorites::deleted(&self.app, &app, vm);
+            self.ui.notes.retain(|vm, _| !deleted(vm));
         }
         agents::on_snapshot(self, &app);
         attention::on_snapshot(self, &app);

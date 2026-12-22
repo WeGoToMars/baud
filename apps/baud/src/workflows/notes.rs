@@ -76,7 +76,7 @@ fn edits_markdown_with_real_input_and_opens_its_links() {
 /// The conflict's diff as it stands: their lines (old side) and the draft's (new side), each
 /// as the diff lists them.
 fn sides(rt: &rune::Runtime<crate::State>) -> (Vec<String>, Vec<String>) {
-    let ed = rt.state.ui.notes.as_ref().expect("the notes editor");
+    let ed = rt.state.ui.notes.values().next().expect("the notes editor");
     let lines = ed.diff.files().iter().flat_map(|f| &f.hunks);
     let lines: Vec<_> = lines.flat_map(|h| &h.lines).collect();
     let side = |on: fn(&Line) -> bool| {
@@ -164,7 +164,7 @@ fn a_conflict_diffs_long_markdown_with_empty_lines() {
     rt.wait_for("their notes in the diff", |ui| {
         sides(ui).0.contains(&"Step 1".to_owned())
     });
-    let ed = rt.state.ui.notes.as_ref().unwrap();
+    let ed = rt.state.ui.notes.values().next().unwrap();
     let file = &ed.diff.files()[0];
     assert_eq!((file.additions(), file.deletions()), (2, 1));
     let added = file.hunks.iter().flat_map(|h| &h.lines);
@@ -221,4 +221,25 @@ fn a_conflict_keeps_the_whole_draft_to_copy() {
     rt.frame(0.0);
     let copied = board.text().map(|t| t.to_string());
     assert_eq!(copied.as_deref(), Some(draft.trim_end()));
+}
+
+/// A draft stays with its machine: editing another's notes, or saving them, doesn't lose it.
+#[test]
+fn a_draft_stays_while_another_machines_notes_are_edited() {
+    let (mut rt, provider, vm) = open_notes("agentbox");
+    edit(&mut rt, "half-written runbook");
+    let other = super::select_vm(&mut rt, &*provider, "pfsense-edge");
+    rt.wait_for("the other's notes", |ui| ui.find("notes-edit").is_some());
+    edit(&mut rt, "the other's");
+    rt.click("notes-save");
+    rt.wait_for("the save", |ui| ui.find("notes-edit").is_some());
+    let stored = futures::executor::block_on(provider.get_vm(&other)).unwrap();
+    assert_eq!(stored.notes.as_deref(), Some("the other's"));
+
+    super::select_vm(&mut rt, &*provider, "agentbox");
+    rt.wait_for("the draft", |ui| ui.find("notes-text").is_some());
+    rt.click("notes-save");
+    rt.wait_for("the save", |ui| ui.find("notes-edit").is_some());
+    let stored = futures::executor::block_on(provider.get_vm(&vm)).unwrap();
+    assert_eq!(stored.notes.as_deref(), Some("half-written runbook"));
 }

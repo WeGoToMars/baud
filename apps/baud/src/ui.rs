@@ -1,6 +1,7 @@
 //! The window's own state, which the engine doesn't hold ([`Ui`]), and the dialogs, menus and
 //! confirmations it can show.
 
+use std::collections::HashMap;
 use std::time::SystemTime;
 
 use baud_core::tuning::TYPE_INTERVAL;
@@ -83,7 +84,7 @@ pub struct Ui {
     /// The lease notices of this run.
     pub leases: lease::LeaseUi,
     /// The notes being edited in the About section.
-    pub notes: Option<about::NotesEdit>,
+    pub notes: HashMap<ObjectRef, about::NotesEdit>,
     /// The About baud window.
     pub about: about_baud::Window,
     /// Whether vmrc:// links open in baud.
@@ -312,7 +313,7 @@ impl Default for Ui {
             guest: guest::GuestUi::default(),
             usage: Default::default(),
             leases: Default::default(),
-            notes: None,
+            notes: HashMap::new(),
             about: Default::default(),
             links: Default::default(),
             online: Default::default(),
