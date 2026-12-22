@@ -1114,3 +1114,155 @@ async fn notes_are_the_guests_description() {
         ]
     );
 }
+
+/// Who holds VM 100 once this call's own create has failed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Holder {
+    /// The VM this call made, left behind.
+    Ours,
+    /// Someone else's: PVE frees the id when a create fails, and the next VM gets it.
+    Other,
+    Nobody,
+    /// Being made, by this call or another: PVE writes the config's values at the end.
+    Unfinished,
+    Unreadable,
+}
+
+/// `pve1`, where VM 100's create task ends in `create`, its start task in `start`, and `holder`
+/// has the id afterwards. Returns the calls that change something.
+async fn failing_node(
+    create: &'static str,
+    start: &'static str,
+    holder: Holder,
+) -> (Arc<ProxmoxProvider>, Arc<Mutex<Vec<String>>>) {
+    const NODE: &str = "UPID:pve1:00001000:00002000:6B10A3A5";
+    let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = calls.clone();
+    let smbios = Mutex::new(String::new());
+    let url = tls_server(move |req| {
+        let path = api(req).to_owned();
+        if req.method != "GET" {
+            seen.lock().unwrap().push(format!("{} {path}", req.method));
+        }
+        match (req.method.as_str(), path.as_str()) {
+            (_, "version") => data(json!({"version": "8.4.1"})),
+            (_, "nodes/pve1/storage") => data(json!([
+                {"storage": "local-lvm", "type": "lvmthin", "content": "images", "active": 1},
+            ])),
+            (_, "cluster/nextid") => data(json!("100")),
+            (_, "cluster/resources") => data(json!([])),
+            (_, t) if t.starts_with("nodes/pve1/tasks/") => {
+                let end = match t {
+                    t if t.contains("qmcreate") => create,
+                    t if t.contains("qmstart") => start,
+                    _ => "OK",
+                };
+                data(json!({"upid": NODE, "status": "stopped", "exitstatus": end}))
+            }
+            ("POST", "nodes/pve1/qemu") => {
+                *smbios.lock().unwrap() = url::form_urlencoded::parse(req.body.as_bytes())
+                    .find(|(k, _)| k == "smbios1")
+                    .map_or(String::new(), |(_, v)| v.into_owned());
+                data(json!(format!("{NODE}:qmcreate:100:audit@pve!t:")))
+            }
+            ("GET", "nodes/pve1/qemu/100/config") => match holder {
+                Holder::Ours => data(json!({"smbios1": *smbios.lock().unwrap()})),
+                Holder::Other => {
+                    data(json!({"smbios1": "uuid=0b6fd2a5-5d0c-4a4e-9c1c-111111111111"}))
+                }
+                Holder::Unfinished => data(json!({"lock": "create"})),
+                Holder::Nobody => err(
+                    500,
+                    "Configuration file 'nodes/pve1/qemu-server/100.conf' does not exist",
+                ),
+                Holder::Unreadable => err(403, "Permission check failed"),
+            },
+            ("GET", "nodes/pve1/qemu/100/status/current") if holder != Holder::Nobody => {
+                data(json!({"status": "running", "vmid": 100}))
+            }
+            ("POST", "nodes/pve1/qemu/100/status/start") => {
+                data(json!(format!("{NODE}:qmstart:100:audit@pve!t:")))
+            }
+            ("POST", "nodes/pve1/qemu/100/status/stop") => {
+                data(json!(format!("{NODE}:qmstop:100:audit@pve!t:")))
+            }
+            ("DELETE", "nodes/pve1/qemu/100") => {
+                data(json!(format!("{NODE}:qmdestroy:100:audit@pve!t:")))
+            }
+            _ => err(500, "unexpected"),
+        }
+    })
+    .url;
+    (provider(url, token()).await, calls)
+}
+
+/// A failed create removes the VM it made and nothing else: whoever got the id since keeps
+/// their VM, and one that can't be told apart is left and named.
+#[tokio::test]
+async fn a_failed_create_only_removes_the_vm_it_made() {
+    for (holder, removed, noted) in [
+        (Holder::Ours, true, false),
+        (Holder::Other, false, false),
+        (Holder::Nobody, false, false),
+        (Holder::Unfinished, false, true),
+        (Holder::Unreadable, false, true),
+    ] {
+        let (p, calls) = failing_node("no space left", "OK", holder).await;
+        let blank = VmSource::Blank {
+            disk_gib: 1,
+            iso: None,
+        };
+        let e = p
+            .create_vm(new_vm(&p, blank), Progress::ignore())
+            .await
+            .unwrap_err()
+            .user_message();
+        let calls = calls.lock().unwrap();
+        let after: Vec<&str> = calls.iter().skip(1).map(String::as_str).collect();
+        let want: &[&str] = match removed {
+            true => &[
+                "POST nodes/pve1/qemu/100/status/stop",
+                "DELETE nodes/pve1/qemu/100",
+            ],
+            false => &[],
+        };
+        assert_eq!(after, want, "{holder:?}");
+        assert!(
+            e.to_lowercase().contains("no space left"),
+            "{holder:?}: {e}"
+        );
+        assert_eq!(e.contains("VM 100"), noted, "{holder:?}: {e}");
+    }
+}
+
+/// A finished VM that doesn't start is kept, and the error says it's there.
+#[tokio::test]
+async fn a_new_vm_that_doesnt_start_is_kept() {
+    let (p, calls) = failing_node("OK", "no KVM on this host", Holder::Ours).await;
+    let spec = NewVm {
+        power_on: true,
+        ..new_vm(
+            &p,
+            VmSource::Blank {
+                disk_gib: 1,
+                iso: None,
+            },
+        )
+    };
+    let e = p
+        .create_vm(spec, Progress::ignore())
+        .await
+        .unwrap_err()
+        .user_message();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            "POST nodes/pve1/qemu",
+            "POST nodes/pve1/qemu/100/status/start"
+        ]
+    );
+    assert!(
+        e.contains("from-image was created but didn't power on") && e.contains("No KVM"),
+        "{e}"
+    );
+}

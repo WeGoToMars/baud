@@ -15,7 +15,8 @@
 //!   import storage or `import-working-storage`; a node without one is refused before the
 //!   upload. A loose OVF can't be uploaded, so it's refused.
 //! - Staged files are removed once the VM has its disks. A failed or canceled call destroys the
-//!   VM it made and removes what it uploaded.
+//!   VM it made, known by the UUID it gave it, and removes what it uploaded. A finished VM that
+//!   doesn't start is kept.
 
 mod job;
 mod plan;

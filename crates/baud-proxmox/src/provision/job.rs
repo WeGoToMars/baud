@@ -14,6 +14,7 @@ use baud_image::{FileBody, Meter, Staging};
 use futures::StreamExt;
 use reqwest::Method;
 use serde_json::Value;
+use uuid::Uuid;
 
 use super::invalid;
 use super::plan::{
@@ -29,12 +30,19 @@ use crate::multipart::{self, UploadBody};
 
 const GIB: u64 = 1 << 30;
 
+/// The VM a call makes. PVE frees the id when a create fails, and the next VM made gets it, so
+/// the id alone doesn't say whose VM it is: the UUID does.
+struct NewGuest {
+    vmid: u32,
+    uuid: String,
+}
+
 /// One long call: what it made on the server, so a failure can take it away again.
 pub(super) struct Job<'a> {
     inner: &'a Inner,
     pub(super) node: String,
     progress: Progress,
-    vm: Option<u32>,
+    vm: Option<NewGuest>,
     /// Volumes uploaded and not removed yet.
     staged: Vec<String>,
 }
@@ -415,6 +423,7 @@ impl<'a> Job<'a> {
         self.progress.check()?;
         self.progress.report(Phase::Creating, 0, None);
         let n = seg(&self.node);
+        let uuid = Uuid::new_v4().to_string();
         let mut attempt = 0;
         let (vmid, reply) = loop {
             let id: Value = self
@@ -427,6 +436,7 @@ impl<'a> Job<'a> {
                 .or(id.as_u64().and_then(|v| u32::try_from(v).ok()))
                 .ok_or_else(|| Error::Protocol("no free VM id".into()))?;
             let mut form = create_form(vmid, &name, &hw, &plan.disks, plan.cdrom.as_deref());
+            form.push(("smbios1".into(), format!("uuid={uuid}")));
             merge_package_args(&mut form, &plan.package_args);
             if let Some(s) = &plan.working_storage {
                 form.push(("import-working-storage".into(), s.clone()));
@@ -444,7 +454,7 @@ impl<'a> Job<'a> {
                 Err(e) => return Err(e),
             }
         };
-        self.vm = Some(vmid);
+        self.vm = Some(NewGuest { vmid, uuid });
         let phase = if plan.importing {
             Phase::Importing
         } else {
@@ -491,28 +501,42 @@ impl<'a> Job<'a> {
                 self.wait_reply(&reply, Phase::Creating, true).await?;
             }
         }
-        if spec.power_on {
-            let reply = self
-                .client()
-                .call(
-                    Method::POST,
-                    &format!("{path}/status/start"),
-                    &[],
-                    "power on",
-                )
-                .await?;
-            self.wait_reply(&reply, Phase::Creating, true).await?;
-        }
         self.progress.check()?;
+        // The VM is finished: from here it stays, and starting it isn't canceled.
+        self.vm = None;
+        let started = if spec.power_on {
+            self.power_on(&path).await
+        } else {
+            Ok(())
+        };
         if self.inner.resources().await.is_err() {
             tracing::warn!("Proxmox resource refresh failed");
         }
-        self.vm = None;
+        started.map_err(|e| Error::InvalidState {
+            message: format!(
+                "{name} was created but didn't power on. {}",
+                e.user_message()
+            ),
+            ctx: convert::ctx("power on"),
+        })?;
         Ok(ObjectRef::new(
             self.inner.info.conn,
             ObjectKind::Vm,
             convert::guest_id(GuestType::Qemu, vmid),
         ))
+    }
+
+    async fn power_on(&self, path: &str) -> Result<()> {
+        let reply = self
+            .client()
+            .call(
+                Method::POST,
+                &format!("{path}/status/start"),
+                &[],
+                "power on",
+            )
+            .await?;
+        self.wait_reply(&reply, Phase::Creating, false).await
     }
 
     /// Uploads the OVA to `import` storage and lets PVE read it.
@@ -538,9 +562,30 @@ impl<'a> Job<'a> {
         Ok(plan_from_metadata(&meta, storage, file))
     }
 
-    /// Stops (if running) and destroys a VM this call made, with its disks.
-    async fn destroy(&self, vmid: u32) -> Result<()> {
+    /// Stops (if running) and destroys the VM this call made, with its disks. A VM with another
+    /// UUID is someone else's and stays. One whose UUID can't be read stays too, and that's an
+    /// error: it may be this call's.
+    async fn destroy(&self, vm: &NewGuest) -> Result<()> {
+        let vmid = vm.vmid;
         let path = guest_path(&self.node, GuestType::Qemu, vmid);
+        let config: HashMap<String, Value> = match self
+            .client()
+            .get(&format!("{path}/config"), "get VM config")
+            .await
+        {
+            Ok(config) => config,
+            Err(Error::NotFound { .. }) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        // PVE writes the config's values, the UUID with them, once the disks are made.
+        let uuid = config
+            .get("smbios1")
+            .and_then(Value::as_str)
+            .and_then(|s| s.split(',').find_map(|kv| kv.strip_prefix("uuid=")))
+            .ok_or_else(|| invalid("Proxmox VE is still making it"))?;
+        if !uuid.eq_ignore_ascii_case(&vm.uuid) {
+            return Ok(());
+        }
         match self
             .client()
             .get::<GuestStatus>(&format!("{path}/status/current"), "get VM status")
@@ -604,10 +649,15 @@ impl<'a> Job<'a> {
         }
         self.progress.report(Phase::CleaningUp, 0, None);
         let mut left = Vec::new();
-        if let Some(vmid) = self.vm.take()
-            && let Err(err) = self.destroy(vmid).await
+        let mut e = e;
+        if let Some(vm) = self.vm.take()
+            && let Err(err) = self.destroy(&vm).await
         {
-            left.push(format!("VM {vmid} ({})", err.user_message()));
+            e = e.with_note(&format!(
+                ". VM {} may be left from this ({}). Check that it's yours before you delete it in Proxmox VE.",
+                vm.vmid,
+                err.user_message()
+            ));
         }
         for volid in std::mem::take(&mut self.staged) {
             if let Err(err) = self.delete_volume(&volid, Phase::CleaningUp).await {
