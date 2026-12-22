@@ -81,13 +81,10 @@ pub fn guest_path(node: &str, t: GuestType, vmid: u32) -> String {
     format!("nodes/{}/{}/{vmid}", seg(node), t.as_str())
 }
 
-/// `DELETE` here removes the guest with its disks, its jobs and ACL entries, and any disk on
-/// its storages that still names it.
+/// `DELETE` here removes the guest with the disks its config lists, its jobs and ACL entries. Other
+/// disks named after its id stay: another guest may use them, or someone may have kept them.
 pub fn destroy_path(node: &str, t: GuestType, vmid: u32) -> String {
-    format!(
-        "{}?purge=1&destroy-unreferenced-disks=1",
-        guest_path(node, t, vmid)
-    )
+    format!("{}?purge=1", guest_path(node, t, vmid))
 }
 
 const BUSY: &str = "The guest is busy (locked by a running job)";
