@@ -723,7 +723,7 @@ async fn provisioning() {
                     }
                     Err(Error::Invalid { message, .. })
                         if (!takes_images && message.contains("8.4+ with an import storage"))
-                            || (!unpacks && message.contains("unpacks an OVA's disks")) =>
+                            || (!unpacks && message.contains("Add 'Disk image' content")) =>
                     {
                         println!("{label}: refused, {message}");
                     }
