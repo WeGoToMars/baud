@@ -8,7 +8,7 @@
 use std::time::Instant;
 
 use baud_core::tuning::{IMPORT_LEASE_PROGRESS, VSPHERE_LEASE_READY};
-use baud_core::{Error, Phase, Progress, Result};
+use baud_core::{Error, Outage, Phase, Progress, Result};
 use baud_image::{Meter, Package};
 use reqwest::Method;
 use secrecy::{ExposeSecret, SecretString};
@@ -325,9 +325,15 @@ async fn wait_ready(inner: &Inner, lease: &MoRef, progress: &Progress) -> Result
         &[ObjSpec::One(lease)],
     );
     let started = Instant::now();
+    let mut outage = Outage::default();
     loop {
         progress.check()?;
-        match lease_state(&inner.retrieve(&spec, None, "import").await?) {
+        let read = inner.retrieve(&spec, None, "import").await;
+        let Some(resp) = outage.ride_out(read)? else {
+            tokio::time::sleep(baud_core::tuning::TASK_POLL).await;
+            continue;
+        };
+        match lease_state(&resp) {
             LeaseState::Ready(info) => return Ok(info),
             LeaseState::Failed(message) => {
                 return Err(Error::InvalidState {

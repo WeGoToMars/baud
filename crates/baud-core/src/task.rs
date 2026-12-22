@@ -208,6 +208,33 @@ pub enum ChangeHint {
     Summary(Box<VmSummary>),
 }
 
+/// Rides out an outage while the same thing is read again and again: retryable errors (a 502,
+/// a dropped connection) are passed over until they have lasted `TASK_FAILURE_BUDGET`.
+#[derive(Debug, Default)]
+pub struct Outage(Option<tokio::time::Instant>);
+
+impl Outage {
+    /// The reading, or `None` to read again. An error that isn't an outage, or has lasted too
+    /// long, comes back.
+    pub fn ride_out<T>(&mut self, read: Result<T>) -> Result<Option<T>> {
+        match read {
+            Ok(v) => {
+                self.0 = None;
+                Ok(Some(v))
+            }
+            Err(e) if e.is_retryable() => {
+                let since = self.0.get_or_insert_with(tokio::time::Instant::now);
+                if since.elapsed() < TASK_FAILURE_BUDGET {
+                    Ok(None)
+                } else {
+                    Err(e)
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
 /// Reads a task with `get` every `every` until it's terminal, yielding each reading: what
 /// [`Tasks::watch`] returns. Retryable errors (a 502, a dropped connection) are retried until
 /// they have lasted `TASK_FAILURE_BUDGET`; that error, or any other, is the last item. There is
@@ -219,20 +246,15 @@ where
 {
     stream::unfold(Some(get), move |get| async move {
         let mut get = get?;
-        let mut failing_since = None;
+        let mut outage = Outage::default();
         loop {
             tokio::time::sleep(every).await;
-            match get().await {
-                Ok(info) => {
+            match outage.ride_out(get().await) {
+                Ok(Some(info)) => {
                     let done = info.state.is_terminal();
                     return Some((Ok(info), (!done).then_some(get)));
                 }
-                Err(e)
-                    if e.is_retryable()
-                        && failing_since
-                            .get_or_insert_with(tokio::time::Instant::now)
-                            .elapsed()
-                            < TASK_FAILURE_BUDGET => {}
+                Ok(None) => {}
                 Err(e) => return Some((Err(e), None)),
             }
         }
