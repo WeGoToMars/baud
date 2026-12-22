@@ -164,6 +164,7 @@ printf END >> "$out"
 
 /// Records a screen that changes once with `ffmpeg` into `dir` until the file has something
 /// in it (or the recording ends), then stops: the file or why not, and the encoder it used.
+#[cfg(unix)]
 fn record_into(ffmpeg: Ffmpeg, dir: &Path) -> (Result<PathBuf, String>, &'static str) {
     let (changes, rx) = watch::channel(Changes::default());
     let (tx, done) = mpsc::channel();

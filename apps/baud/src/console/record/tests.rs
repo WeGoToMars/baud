@@ -1,10 +1,14 @@
+#[cfg(unix)]
 use rune::Runtime;
 
+#[cfg(unix)]
 use super::*;
+#[cfg(unix)]
 use crate::testing::{Rt, SIZE, rt};
 
 /// pfsense-edge's live console in the main pane, with the pointer moved over its screen (so
 /// captures can draw it).
+#[cfg(unix)]
 fn live_console() -> Rt {
     let mut rt = rt(None, SIZE);
     crate::scenes::fill_console(&mut rt.state);
@@ -15,11 +19,13 @@ fn live_console() -> Rt {
     rt
 }
 
+#[cfg(unix)]
 fn recording(s: &State) -> Option<&Recorder> {
     s.ui.console.as_ref()?.recording.as_ref()
 }
 
 /// Whether the element showing `words` is on screen.
+#[cfg(unix)]
 fn says(rt: &mut Runtime<State>, words: &str) -> bool {
     rt.settle_all();
     rt.frame(1.0 / 60.0);
@@ -207,14 +213,17 @@ fn each_window_shows_its_own_consoles_recording() {
 
 /// What a fake keep-awake hold saw: how many were taken, and how many are held now.
 #[derive(Default)]
+#[cfg(unix)]
 struct Holds {
     taken: std::sync::atomic::AtomicUsize,
     held: std::sync::atomic::AtomicUsize,
 }
 
 /// A hold that counts itself in `holds` while it lives.
+#[cfg(unix)]
 struct Hold(std::sync::Arc<Holds>);
 
+#[cfg(unix)]
 impl Drop for Hold {
     fn drop(&mut self) {
         self.0
@@ -223,6 +232,7 @@ impl Drop for Hold {
     }
 }
 
+#[cfg(unix)]
 impl Holds {
     /// Fakes the computer's keep-awake in `s`; `works` false fakes a system that has none.
     fn install(s: &mut State, works: bool) -> std::sync::Arc<Holds> {
@@ -272,6 +282,7 @@ fn running(rt: &mut Rt, n: usize) {
 
 /// Turns Keep Computer Awake on or off from the main console's Capture options, which stay
 /// open for another option until Escape.
+#[cfg(unix)]
 fn toggle(rt: &mut Rt) {
     rt.click("console-capture-more");
     rt.click("console-capture/keep-awake");

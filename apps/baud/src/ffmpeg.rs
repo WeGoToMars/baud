@@ -42,12 +42,15 @@ const SOFTWARE: &[&str] = &["libx264", "libopenh264"];
 /// The time between frames: at most [`RECORDING_FPS`] a second.
 const FRAME_GAP: Duration = Duration::from_nanos(1_000_000_000 / RECORDING_FPS as u64);
 
+/// How long an encoder gets to show it works.
+const ENCODER_TRY: Duration = Duration::from_secs(10);
+
 /// An ffmpeg that runs, and the H.264 encoders to try with it, best first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ffmpeg {
     pub path: PathBuf,
-    /// This OS's hardware encoders that it lists, then libx264, then OpenH264. Empty when it
-    /// has none of them.
+    /// This OS's hardware encoders that work here, then libx264, then OpenH264. Empty when it
+    /// lists none of them.
     pub encoders: Vec<&'static str>,
 }
 
@@ -66,8 +69,66 @@ pub fn find(chosen: Option<&Path>) -> Option<Ffmpeg> {
         .output()
         .ok()
         .filter(|o| o.status.success())?;
-    let encoders = encoders(&String::from_utf8_lossy(&listed.stdout), HARDWARE);
+    let listed = encoders(&String::from_utf8_lossy(&listed.stdout), HARDWARE);
+    let encoders = working(&path, listed);
     Some(Ffmpeg { path, encoders })
+}
+
+/// Those of `listed` that encode a picture on this computer. ffmpeg lists every encoder it was
+/// built with, whatever the GPU and its driver, and one that fails as a recording starts costs
+/// its first seconds. All of them when none works, so a recording says why.
+fn working(path: &Path, listed: Vec<&'static str>) -> Vec<&'static str> {
+    let works: Vec<bool> = std::thread::scope(|s| {
+        let tries: Vec<_> = (listed.iter())
+            .map(|e| s.spawn(move || encodes(path, e).unwrap_or(false)))
+            .collect();
+        (tries.into_iter())
+            .map(|t| t.join().unwrap_or(false))
+            .collect()
+    });
+    if !works.contains(&true) {
+        return listed;
+    }
+    let tried = listed.into_iter().zip(works);
+    tried.filter_map(|(e, works)| works.then_some(e)).collect()
+}
+
+/// Whether `encoder` makes a video of two black frames within [`ENCODER_TRY`], run as a
+/// recording runs it.
+fn encodes(path: &Path, encoder: &str) -> io::Result<bool> {
+    let dir = tempfile::tempdir()?;
+    let out = dir.path().join("try.mp4");
+    let mut child = command(path)
+        .args(args(encoder, (640, 480), &out))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let stdin = child.stdin.take();
+    // On its own thread: an ffmpeg that hangs would block the writes too.
+    let feed = std::thread::spawn(move || {
+        let black = Capture {
+            width: 640,
+            height: 480,
+            rgba: [0, 0, 0, 255].repeat(640 * 480),
+        };
+        let Some(mut stdin) = stdin else { return };
+        let _ = pam(&mut stdin, &black).and_then(|()| pam(&mut stdin, &black));
+    });
+    let deadline = Instant::now() + ENCODER_TRY;
+    let status = loop {
+        match child.try_wait()? {
+            Some(status) => break Some(status),
+            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let _ = feed.join();
+    Ok(status.is_some_and(|s| s.success()) && file_size(&out) > 0)
 }
 
 /// The first ffmpeg in `path`'s folders (a PATH value), then in `usual`. Relative folders are
@@ -299,10 +360,8 @@ pub fn wait(threads: Vec<JoinHandle<()>>, limit: Duration) {
 }
 
 /// The recording's thread: creates the file, runs ffmpeg and feeds it until told to stop or
-/// the console ends. An encoder that fails before ffmpeg wrote anything (a hardware encoder
-/// listed for a GPU the machine lacks) hands over to the next, until one works or none is left:
-/// ffmpeg builds list every hardware encoder they were built with, so on a machine without
-/// those GPUs only the software encoder at the end works.
+/// the console ends. An encoder that fails before ffmpeg wrote anything (one that doesn't take
+/// this size, or a GPU that's busy) hands over to the next, until one works or none is left.
 fn record(
     job: Job,
     ctl: &mut watch::Receiver<Ctl>,

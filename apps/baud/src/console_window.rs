@@ -13,6 +13,7 @@ pub(crate) mod tests;
 
 use baud_console::{ConsoleStatus, MonitorView};
 use baud_core::ObjectRef;
+use baud_core::tuning::WINDOW_SLOTS;
 use baud_engine::Seen;
 use rune::{
     Align, Chrome, CloseResponse, Color, Cx, DisplayTarget, El, MacWindowOptions, OverlayPlacement,
@@ -183,6 +184,17 @@ pub fn to_main(s: &mut State, tx: &mut Tx, i: usize) {
     }
 }
 
+/// Moves the main pane's console to a free slot if it records, for another to take its place;
+/// [`reap`] opens its window. With no slot free it stays, and its machine's name is returned.
+pub fn keep_recording(s: &mut State) -> Option<String> {
+    let main = s.ui.console.as_ref().filter(|c| c.recording.is_some())?;
+    let Some(i) = free_slot(s) else {
+        return Some(main.name.clone());
+    };
+    s.ui.console_windows.slots[i] = take_main(s);
+    None
+}
+
 /// Closes the console in slot `i` and its connection. Its window closes with its last tab.
 pub fn close(s: &mut State, i: usize) {
     unhost(s, i);
@@ -191,7 +203,8 @@ pub fn close(s: &mut State, i: usize) {
     }
 }
 
-/// Puts the consoles of windows that couldn't open back where they came from, so none is lost
+/// Opens windows for the consoles [`keep_recording`] moved, and puts those of windows that
+/// couldn't open back where they came from, so none is lost
 /// or shown twice. Called from `on_open_failed`, and from the main window's `poll` for a window
 /// Rune refused before making it; Rune leaves the reason on the window's handle.
 pub fn reap(s: &mut State, tx: &mut Tx) {
@@ -206,6 +219,11 @@ pub fn reap(s: &mut State, tx: &mut Tx) {
         };
         for i in host.tabs {
             rehost(s, tx, i, host.from.clone(), &why);
+        }
+    }
+    for i in 0..WINDOW_SLOTS {
+        if console(s, i).is_some() && s.ui.console_windows.host_of(i).is_none() {
+            new_window(s, tx, Mode::PopOut, i, Some(Origin::Main));
         }
     }
 }

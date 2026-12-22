@@ -21,7 +21,7 @@ use std::time::Duration;
 use baud_console::{ConsoleSession, ConsoleStats, ConsoleStatus, InputEvent, InputPolicy};
 use baud_core::tuning::{CONSOLE_READOUT_EVERY, WINDOW_SLOTS};
 use baud_core::{ConnectionId, Error, ObjectRef, Provider};
-use baud_engine::Seen;
+use baud_engine::{Command, NoticeKind, Seen};
 use rune::Tx;
 
 use crate::config::console_typing::{self, Speed};
@@ -244,7 +244,8 @@ pub fn all(s: &State) -> impl Iterator<Item = (Place, &Console)> {
 }
 
 /// Shows the console for `vm`: selects its tab and brings its window to the front if it's in
-/// one, else opens it in the main pane (closing another machine's console there).
+/// one, else opens it in the main pane, closing another machine's console there; one that
+/// records moves to a window of its own first, or with none free, nothing opens.
 pub fn open(s: &mut State, vm: ObjectRef, name: String) {
     match find(s, &vm) {
         Some(Place::Slot(i)) => console_window::show(s, i),
@@ -255,6 +256,13 @@ pub fn open(s: &mut State, vm: ObjectRef, name: String) {
                 .is_some_and(|c| c.live() || matches!(c.link, Link::Requesting)) => {}
         Some(Place::Main) => reconnect(s, Place::Main, Seen::default()),
         None => {
+            if let Some(recording) = console_window::keep_recording(s) {
+                let why = format!(
+                    "Couldn't open {name}'s console\n{recording}'s console is recording and no \
+                     console window is free for it. Stop the recording or close a window."
+                );
+                return s.dispatch(Command::Notify(NoticeKind::Error, why));
+            }
             close(s);
             s.ui.console = Some(Console::new(vm, name));
             reconnect(s, Place::Main, Seen::default());
