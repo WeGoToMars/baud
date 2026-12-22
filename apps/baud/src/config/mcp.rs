@@ -196,7 +196,8 @@ fn rules(a: &[Table], p: &mut Policy, problems: &mut Vec<String>) {
                     "mcp.rule {n}: another rule sets its key there; skipped"
                 ));
             }
-            Some(r) => p.put(r.key, r.scope, Some(r.value), None),
+            // Not `put`: what the file says isn't a change to save.
+            Some(r) => p.rules.push(r),
             None => problems.push(format!(
                 "mcp.rule {n}: its key, value or scope isn't one baud knows; skipped"
             )),
@@ -275,7 +276,11 @@ pub fn save(file: &Path, p: &Policy) -> impl FnOnce() -> Result<(), String> + Se
         if conns.is_empty() {
             mcp.remove("connection_modes");
         }
-        let old = mcp.get("rule").and_then(rule_tables).unwrap_or_default();
+        let old = match mcp.get("rule") {
+            // Writing over it would drop what the owner meant, a Deny included.
+            Some(item) => rule_tables(item).ok_or("mcp.rule should be [[mcp.rule]] tables")?,
+            None => Vec::new(),
+        };
         // A changed rule keeps its place and the comment above it.
         let mut tables = Vec::new();
         for t in old {
