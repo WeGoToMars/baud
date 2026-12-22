@@ -22,7 +22,7 @@ pub fn qemu_img() -> Option<PathBuf> {
     );
     let found = dirs
         .into_iter()
-        .map(|d| d.join("qemu-img"))
+        .map(|d| d.join(format!("qemu-img{}", std::env::consts::EXE_SUFFIX)))
         .find(|p| p.is_file());
     if found.is_none() {
         assert_ne!(

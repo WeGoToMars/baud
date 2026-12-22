@@ -257,10 +257,13 @@ fn loaded(text: &str, dir: &Path) -> (Vec<Profile>, Vec<String>) {
 }
 
 /// A new profile whose secret is in a file, so nothing reaches the keychain.
+/// The root of a full path: Windows' has a drive.
+const ROOT: &str = if cfg!(windows) { "C:/" } else { "/" };
+
 fn new_profile(host: &str) -> Profile {
     let url = Url::parse(&format!("https://{host}/")).unwrap();
     let mut p = vcd_profile(host.into(), url, "O".into(), "u".into());
-    p.password = SecretSource::File(format!("/s/{host}").into());
+    p.password = SecretSource::File(format!("{ROOT}s/{host}").into());
     p
 }
 

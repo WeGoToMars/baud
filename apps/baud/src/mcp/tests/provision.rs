@@ -18,6 +18,12 @@ use crate::testing::{appliance_ova, iso_file};
 
 const CONN: &str = "Demo lab";
 
+/// A full path to `file`, which isn't there.
+fn at(file: &str) -> String {
+    let root = if cfg!(windows) { "C:" } else { "" };
+    format!("{root}/tmp/{file}")
+}
+
 /// vm_create's arguments: `name` from `source`, with `more` on top.
 fn create(name: &str, source: Value, more: Value) -> Value {
     let mut args = json!({"connection": CONN, "name": name, "source": source});
@@ -46,7 +52,7 @@ fn what_doesnt_fit_comes_back_before_anyone_is_asked() {
             "vm_create",
             create(
                 "x",
-                blank(json!({"iso": "a.iso", "local_iso_path": "/tmp/a.iso"})),
+                blank(json!({"iso": "a.iso", "local_iso_path": at("a.iso")})),
                 json!({}),
             ),
             "source.blank: pass iso for an ISO the server has, or local_iso_path for one on this \
@@ -80,7 +86,7 @@ fn what_doesnt_fit_comes_back_before_anyone_is_asked() {
             "vm_create",
             create(
                 "x",
-                json!({"disk": {"path": "/tmp/d.img", "grow_to_gib": 1u64 << 40}}),
+                json!({"disk": {"path": at("d.img"), "grow_to_gib": 1u64 << 40}}),
                 json!({}),
             ),
             "source.disk.grow_to_gib: 1099511627776 isn't 1 to 65536.",
@@ -93,19 +99,19 @@ fn what_doesnt_fit_comes_back_before_anyone_is_asked() {
         ),
         (
             "iso_upload",
-            upload("/tmp/a\nb.iso", "Uploads"),
+            upload(&at("a\nb.iso"), "Uploads"),
             "path: pass a full path on one line, without direction marks, of at most 1024 \
              characters.",
         ),
         // Shown on the card as /tmp/b.iso.
         (
             "iso_upload",
-            upload("/tmp/\u{202e}osi.b", "Uploads"),
+            upload(&at("\u{202e}osi.b"), "Uploads"),
             "path: pass a full path on one line, without direction marks",
         ),
         (
             "iso_upload",
-            upload("/tmp/a.iso", "Nowhere"),
+            upload(&at("a.iso"), "Nowhere"),
             "store: nothing here is \"Nowhere\"; pass one of these: catalog-uploads (Uploads), \
              catalog-lab (Lab).",
         ),
