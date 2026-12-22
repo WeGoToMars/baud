@@ -1,6 +1,6 @@
 use std::future::Future;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use baud_core::mock::{Call, Gate, MockProvider};
 use baud_core::{
@@ -504,6 +504,36 @@ fn a_feed_summary_older_than_the_shown_one_changes_nothing() {
         row(s, &other).is_some_and(|r| r.vm.name == later.name)
     });
     assert_eq!(row(&s, &vm).unwrap().vm.power, PowerState::On);
+}
+
+/// A feed poll that read the VM before a power-on arrives while the engine's reread is on its
+/// way. It's newer than the row shown but older than the reread, whose answer still counts.
+#[test]
+fn a_feed_summary_older_than_the_reread_on_its_way_doesnt_replace_it() {
+    let (engine, rx, mock, conn) = demo();
+    let vm = ObjectRef::new(conn, ObjectKind::Vm, "vm-pve-test");
+    let mut stale = summary_of(&engine.snapshot(), &vm);
+    assert_eq!(stale.power, PowerState::Off);
+    stale.fetched_at = SystemTime::now();
+    let gate = mock.hold(Call::GetVm, Some(&vm));
+    engine.dispatch(Command::Power(vm.clone(), PowerOp::On, Seen::default()));
+    gate.wait_entered();
+    mock.emit(Change::Upsert {
+        obj: vm.clone(),
+        hint: ChangeHint::Summary(Box::new(stale)),
+    });
+    // Feed events apply in order: once a later one shows, the stale one was applied.
+    let other = ObjectRef::new(conn, ObjectKind::Vm, "vm-agentbox");
+    let mut later = summary_of(&engine.snapshot(), &other);
+    later.name = "Renamed after the stale poll".into();
+    mock.put_vm(later.clone());
+    wait_for(&rx, |s| {
+        row(s, &other).is_some_and(|r| r.vm.name == later.name)
+    });
+    gate.open();
+    wait_for(&rx, |s| {
+        row(s, &vm).is_some_and(|r| r.vm.power == PowerState::On) && s.pending_power(&vm).is_none()
+    });
 }
 
 /// A connection's change feed runs within [`baud_core::SHOWN`], which follows

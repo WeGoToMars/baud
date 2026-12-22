@@ -321,6 +321,12 @@ impl Live {
         if shown.is_some_and(|t| summary.fetched_at < t && t <= SystemTime::now()) {
             return self.vms.get_mut(&vm).expect("just found");
         }
+        // Nor does one asked for before a read on its way: that read's answer is newer.
+        let reading = self.summary_reads.get(&vm).copied();
+        let older = reading.is_some_and(|r| summary.fetched_at < r.started);
+        if older && shown.is_some() {
+            return self.vms.get_mut(&vm).expect("just found");
+        }
         self.removed.remove(&vm);
         // A new record gets its own number, even when one list creates many at one ticket.
         let id = if self.vms.contains_key(&vm) {
@@ -338,11 +344,7 @@ impl Live {
         record.observed = record.observed.max(seq);
         record.omitted = None;
         // A summary read that started before this observation can't overwrite it.
-        if self
-            .summary_reads
-            .get(&summary.r#ref)
-            .is_some_and(|t| *t <= seq)
-        {
+        if !older && reading.is_some_and(|r| r.ticket <= seq) {
             self.summary_reads.remove(&summary.r#ref);
         }
         let record = self.vms.get_mut(&summary.r#ref).expect("just inserted");
