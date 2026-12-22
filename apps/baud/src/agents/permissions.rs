@@ -91,7 +91,7 @@ fn heading(key: Key) -> &'static str {
         }
         Key::InsertMedia | Key::EjectMedia | Key::InstallGuestTools => HEADINGS[3],
         Key::RenewLease | Key::EditLease | Key::ChangeOwner | Key::Delete => HEADINGS[4],
-        Key::CreateVm | Key::UploadLocal => HEADINGS[5],
+        Key::CreateVm | Key::CancelTransfer | Key::UploadLocal => HEADINGS[5],
         Key::Console => HEADINGS[6],
         Key::Others => HEADINGS[7],
     }
@@ -112,8 +112,9 @@ pub(super) fn rule_at<'a>(
 
 /// The value a save keeps for `key` at `scope`: timed access never is.
 fn lasting(p: &Policy, key: Key, scope: &Scope) -> Option<Value> {
-    let rule = p.rules.iter().find(|r| r.key == key && r.scope.is(scope));
-    rule.filter(|r| r.until.is_none()).map(|r| r.value)
+    let mut lasting = p.rules.iter().filter(|r| r.until.is_none());
+    let rule = lasting.find(|r| r.key == key && r.scope.is(scope));
+    rule.map(|r| r.value)
 }
 
 /// The left side: Everywhere, then each connection with its machines that have rules, the
@@ -193,7 +194,7 @@ fn places(s: &State, k: &Kit) -> El {
         for (vm, name) in machines {
             let scope = Shown::Machine(vm.clone()).scope();
             let here = (p.rules.iter())
-                .filter(|r| r.scope.is(&scope) && r.holds(app))
+                .filter(|r| r.scope.is(&scope) && r.until.is_none() && r.holds(app))
                 .count();
             let about = match grant_left(p, app, &vm, now) {
                 Some(left) => format!("Console · {left}"),

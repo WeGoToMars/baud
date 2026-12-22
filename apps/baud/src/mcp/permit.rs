@@ -53,9 +53,13 @@ impl Need {
         }
     }
 
-    /// A new machine or an upload: the call is on the connection, with `vm` where it goes.
+    /// A new machine or an upload, or canceling one: the call is on the connection, with `vm`
+    /// where it goes.
     fn is_into(&self) -> bool {
-        matches!(self.key, Key::CreateVm | Key::UploadLocal)
+        matches!(
+            self.key,
+            Key::CreateVm | Key::CancelTransfer | Key::UploadLocal
+        )
     }
 
     /// The call as `app` knows it now.
@@ -405,6 +409,7 @@ pub fn key_label(key: Key) -> &'static str {
         Key::ChangeOwner => "Change the owner",
         Key::Delete => "Delete",
         Key::CreateVm => "Create a machine",
+        Key::CancelTransfer => "Cancel an upload or new machine",
         Key::UploadLocal => "Read a file on this computer",
         Key::Console => "See and use the console",
         Key::Others => "Act on someone else's machine",

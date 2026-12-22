@@ -96,7 +96,10 @@ pub(super) fn set_tables(parent: &mut Table, key: &str, tables: Vec<Table>) {
     }
     let mut new = ArrayOfTables::new();
     for (i, mut table) in tables.into_iter().enumerate() {
+        let noted = |p: &toml_edit::RawString| p.as_str().is_some_and(|p| p.contains('#'));
         match (i, &prefix) {
+            // One that stays keeps the owner's comment above it.
+            _ if table.decor().prefix().is_some_and(noted) => {}
             (0, Some(prefix)) => table.decor_mut().set_prefix(prefix.clone()),
             _ => table.decor_mut().set_prefix("\n"),
         }

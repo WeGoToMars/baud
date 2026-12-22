@@ -2,6 +2,7 @@
 //! what applies there, its console access, "Edit in Agents…" and its last three agent calls.
 //! Console access is Off, 30 min or Always, here and in Permissions alike.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use baud_core::tuning::CONSOLE_GRANT;
@@ -35,7 +36,9 @@ pub fn section(r: &VmRow, s: &State, k: &Kit) -> Option<El> {
         let now = Instant::now();
         let rules = (p.rules.iter())
             .filter(|r| r.scope.is(&scope) && r.until.is_none_or(|t| now < t) && r.holds(&s.app))
-            .count();
+            .map(|r| r.key)
+            .collect::<HashSet<_>>()
+            .len();
         if rules > 0 {
             summary.push_str(&format!(" · {rules} set here"));
         }
@@ -138,10 +141,9 @@ pub(super) fn console_access(s: &State, vm: &ObjectRef, k: &Kit) -> El {
             .variant(IconButtonVariant::GhostMuted)
             .label("End console access now")
             .on_press(move |s: &mut State| {
-                let Some(scope) = Machine::of(&s.app, &at).scope() else {
-                    return;
-                };
-                let work = s.mcp.settings.policy.set_rule(Key::Console, scope, None);
+                let policy = &mut s.mcp.settings.policy;
+                policy.end_grant(&at);
+                let work = policy.save();
                 crate::mcp::save(s, work);
             });
         out = out.child(
@@ -166,6 +168,11 @@ fn set_console(s: &mut State, vm: &ObjectRef, i: usize) {
         // Off where agents already ask or are blocked changes nothing: a Deny stays.
         _ if console_now(p, &s.app, vm, Instant::now()).0 != Value::Allow => None,
         _ => {
+            p.end_grant(vm);
+            if console_now(p, &s.app, vm, Instant::now()).0 != Value::Allow {
+                let work = p.save();
+                return crate::mcp::save(s, work);
+            }
             p.put(Key::Console, scope.clone(), None, None);
             let wider = p.inherited(Key::Console, &scope).0;
             let ask = (wider == Value::Allow).then_some(Value::Ask);

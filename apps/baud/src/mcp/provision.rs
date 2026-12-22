@@ -686,7 +686,13 @@ async fn run(
     wait_s: Option<u64>,
     start: impl FnOnce(&Engine) -> u64 + Send + 'static,
 ) -> Result<(u64, Value), ToolError> {
-    let id = b.on_ui(move |s, _| s.engine.as_ref().map(start)).await?;
+    let agent = b.agent();
+    let id = (b.on_ui(move |s, _| {
+        let id = s.engine.as_ref().map(start)?;
+        s.mcp.started.insert(id, agent);
+        Some(id)
+    }))
+    .await?;
     let id = id.ok_or_else(bridge::canceled)?;
     let ended = |app: &AppState| app.transfer(id).is_none_or(|t| !t.is_running());
     let say = |app: &AppState| match app.transfer(id) {

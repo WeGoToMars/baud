@@ -381,3 +381,56 @@ fn a_group_holds_to_its_machines_rules_the_strictest_winning() {
         (Value::Deny, &Source::Rule(this(&c)))
     );
 }
+
+/// While a machine's identity can't be read, its Deny and Ask still hold, as it may be the same
+/// machine; its Allow doesn't, as it may be another.
+#[test]
+fn a_machines_deny_holds_while_its_identity_cant_be_read() {
+    let vm = machine(conn("pve"), "qemu/100", Some(1_764_921_600));
+    let unread = Machine {
+        identity: None,
+        ..vm.clone()
+    };
+    for (rule, mode, expected) in [
+        (Value::Deny, Mode::Full, Value::Deny),
+        (Value::Ask, Mode::Full, Value::Ask),
+        (Value::Allow, Mode::Ask, Value::Ask),
+    ] {
+        let mut p = Policy {
+            mode,
+            ..Policy::default()
+        };
+        _ = p.set_rule(OFF, vm.scope().unwrap(), Some(rule));
+        assert_eq!(value(&mut p, &call(OFF, &unread)), expected, "{rule:?}");
+        assert_eq!(value(&mut p, &call(OFF, &vm)), rule, "read again");
+    }
+}
+
+/// 30 minutes of console access stands over the machine's own Ask or Deny, which stays in the
+/// file and holds again once the time runs out or the owner ends it.
+#[test]
+fn a_console_grant_gives_way_to_the_saved_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("connections.toml");
+    let vm = machine(conn("lab"), "vm-1", None);
+    let look = call(Key::Console, &vm);
+    let start = Instant::now();
+    for rule in [Value::Ask, Value::Deny] {
+        let mut p = Policy {
+            mode: Mode::Full,
+            file: Some(file.clone()),
+            ..Policy::default()
+        };
+        let own = vm.scope().unwrap();
+        p.set_rule(Key::Console, own, Some(rule))().unwrap();
+        let until = start + CONSOLE_GRANT;
+        p.grant_console(&vm, until).unwrap()().unwrap();
+        assert_eq!(decide(&look, &mut p, start).value(), Value::Allow);
+        let saved = crate::config::load_from(&file).mcp.policy.rules;
+        assert_eq!(saved.iter().map(|r| r.value).collect::<Vec<_>>(), [rule]);
+        let mut ended = p.clone();
+        ended.end_grant(&vm.r#ref);
+        assert_eq!(decide(&look, &mut ended, start).value(), rule, "ended");
+        assert_eq!(decide(&look, &mut p, until).value(), rule, "ran out");
+    }
+}

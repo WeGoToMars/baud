@@ -132,6 +132,9 @@ pub struct Mcp {
     /// The last write of what agents may do failed: what differs from `settings.saved` holds
     /// only until baud quits.
     pub unsaved: bool,
+    /// The uploads and new machines agents started, by id, each with its agent's name: an
+    /// agent cancels its own without leave.
+    pub started: std::collections::HashMap<u64, Arc<str>>,
     /// The Agents window.
     pub window: crate::agents::Window,
     /// The agent server's agents, kept across restarts ([`Connected`]).
@@ -157,6 +160,7 @@ impl Default for Mcp {
             token: None,
             failed: None,
             unsaved: false,
+            started: Default::default(),
             window: Default::default(),
             open: Arc::default(),
         }
@@ -316,7 +320,15 @@ pub fn save(s: &State, work: policy::Save) {
         post(Box::new(move |s: &mut State| {
             s.mcp.unsaved = result.is_err();
             match result {
-                Ok(()) => s.mcp.settings.saved = wrote,
+                Ok(()) => {
+                    // Written, so the owner's own edits of these stay from here on. Anything
+                    // changed meanwhile has a write of its own coming.
+                    let policy = &mut s.mcp.settings.policy;
+                    if *policy == wrote {
+                        policy.touched = Default::default();
+                    }
+                    s.mcp.settings.saved = wrote;
+                }
                 Err(e) => {
                     let why = format!("Couldn't save the settings for agents\n{e}");
                     s.dispatch(Command::Notify(NoticeKind::Error, why));

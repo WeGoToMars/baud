@@ -6,7 +6,7 @@
 //! The rules, the mode everywhere and each connection's mode are saved in the connections
 //! file (`config::mcp`). YOLO and timed console access live in memory only.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -52,6 +52,8 @@ pub enum Key {
     Delete,
     /// A new machine from the server's own media.
     CreateVm,
+    /// Canceling an upload or new machine the agent didn't start itself.
+    CancelTransfer,
     /// Any read of a file on this computer: an upload, or a new machine from a local file.
     UploadLocal,
     /// Seeing and using a machine's console.
@@ -62,7 +64,7 @@ pub enum Key {
 
 impl Key {
     /// Every key, in the order the Permissions tab lists them.
-    pub const ALL: [Key; 28] = [
+    pub const ALL: [Key; 29] = [
         Key::Power(PowerOp::On),
         Key::BootIntoSetup,
         Key::Power(PowerOp::Shutdown),
@@ -88,6 +90,7 @@ impl Key {
         Key::ChangeOwner,
         Key::Delete,
         Key::CreateVm,
+        Key::CancelTransfer,
         Key::UploadLocal,
         Key::Console,
         Key::Others,
@@ -123,6 +126,7 @@ impl Key {
             Key::ChangeOwner => "change_owner",
             Key::Delete => "delete",
             Key::CreateVm => "create_vm",
+            Key::CancelTransfer => "cancel_transfer",
             Key::UploadLocal => "upload_local",
             Key::Console => "console",
             Key::Others => "others",
@@ -145,6 +149,7 @@ impl Key {
             | Key::DiscardSuspended
             | Key::EditLease
             | Key::ChangeOwner
+            | Key::CancelTransfer
             | Key::UploadLocal => Class::Dangerous,
             Key::Console => Class::Console,
             Key::Others => Class::Others,
@@ -265,15 +270,23 @@ pub struct Rule {
 
 impl Rule {
     /// Whether it holds where it names, as `app` knows that now and as [`decide`] sees it: a
-    /// machine's rule not for another machine made since under the id, nor while the machine's
-    /// identity can't be read. Until its permissions are read, it shows as it is.
+    /// machine's rule not for another machine made since under the id, and while the machine's
+    /// identity can't be read, only one that asks or blocks. Until its permissions are read, it
+    /// shows as it is.
     pub fn holds(&self, app: &AppState) -> bool {
         match &self.scope {
             Scope::Machine { vm, identity, .. } => {
-                Machine::read(app, vm).is_none_or(|now| same(*identity, now))
+                Machine::read(app, vm).is_none_or(|now| self.reaches(*identity, now))
             }
             _ => true,
         }
+    }
+
+    /// Whether this rule, made for the machine whose identity was `made_for`, holds for one read
+    /// as `now`. While that can't be read, a rule that allows doesn't: it may be another
+    /// machine. One that asks or blocks does: it may be the same.
+    fn reaches(&self, made_for: Option<u64>, now: Option<u64>) -> bool {
+        same(made_for, now) || now.is_none() && self.value != Value::Allow
     }
 }
 
@@ -426,6 +439,27 @@ impl Decision {
 /// quits but wasn't saved.
 pub type Save = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
+/// What baud changed since its last save, which is all the next one writes: what the owner changed in the
+/// file by hand meanwhile stays.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Touched {
+    pub mode: bool,
+    pub connection_modes: HashSet<ConnectionId>,
+    pub rules: Vec<(Key, Scope)>,
+}
+
+impl Touched {
+    pub fn rule(&self, key: Key, scope: &Scope) -> bool {
+        self.rules.iter().any(|(k, s)| *k == key && s.is(scope))
+    }
+
+    fn touch(&mut self, key: Key, scope: &Scope) {
+        if !self.rule(key, scope) {
+            self.rules.push((key, scope.clone()));
+        }
+    }
+}
+
 /// The owner's settings for agents.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Policy {
@@ -436,8 +470,9 @@ pub struct Policy {
     pub yolo: bool,
     /// The connections that have a mode of their own.
     pub connection_modes: HashMap<ConnectionId, Mode>,
-    /// At most one per key and scope.
+    /// At most one per key and scope, and a timed one over it, listed first.
     pub rules: Vec<Rule>,
+    pub touched: Touched,
     /// The file they're saved to; `None` saves nothing (headless runs).
     pub file: Option<PathBuf>,
 }
@@ -445,11 +480,13 @@ pub struct Policy {
 impl Policy {
     pub fn set_mode(&mut self, mode: Mode) -> Save {
         self.mode = mode;
+        self.touched.mode = true;
         self.save()
     }
 
     /// Gives `conn` a mode of its own, or with `None` has it follow the mode everywhere.
     pub fn set_connection_mode(&mut self, conn: ConnectionId, mode: Option<Mode>) -> Save {
+        self.touched.connection_modes.insert(conn);
         match mode {
             Some(mode) => _ = self.connection_modes.insert(conn, mode),
             None => _ = self.connection_modes.remove(&conn),
@@ -464,13 +501,24 @@ impl Policy {
         self.save()
     }
 
-    /// Console access to `machine` until `until`, in place of its own console rule; never
-    /// saved, but the write drops a saved rule it replaced. `None`, and nothing changes, where
-    /// no rule can name the machine ([`Machine::scope`]).
+    /// Console access to `machine` until `until`; never saved. It takes the place of an Always,
+    /// which the write drops, and a rule that asks or blocks holds again after it. `None`, and
+    /// nothing changes, where no rule can name the machine ([`Machine::scope`]).
     pub fn grant_console(&mut self, machine: &Machine, until: Instant) -> Option<Save> {
         let scope = machine.scope()?;
+        let always = |r: &Rule| r.until.is_none() && r.value == Value::Allow;
+        if (self.rules.iter()).any(|r| r.key == Key::Console && r.scope.is(&scope) && always(r)) {
+            self.put(Key::Console, scope.clone(), None, None);
+        }
         self.put(Key::Console, scope, Some(Value::Allow), Some(until));
         Some(self.save())
+    }
+
+    /// Ends timed console access to `vm`: its saved rule, if any, holds again.
+    pub fn end_grant(&mut self, vm: &ObjectRef) {
+        let its = |s: &Scope| matches!(s, Scope::Machine { vm: v, .. } if v == vm);
+        self.rules
+            .retain(|r| r.until.is_none() || r.key != Key::Console || !its(&r.scope));
     }
 
     /// [`Policy::set_rule`] without the write, for changes that write once for several.
@@ -481,14 +529,22 @@ impl Policy {
         value: Option<Value>,
         until: Option<Instant>,
     ) {
-        self.rules.retain(|r| r.key != key || !r.scope.is(&scope));
+        let timed = until.is_some();
+        self.rules
+            .retain(|r| r.key != key || !r.scope.is(&scope) || timed && r.until.is_none());
+        if !timed {
+            self.touched.touch(key, &scope);
+        }
         if let Some(value) = value {
-            self.rules.push(Rule {
+            let rule = Rule {
                 key,
                 value,
                 scope,
                 until,
-            });
+            };
+            // Before the saved rule it stands over, where every lookup finds it first.
+            let at = if timed { 0 } else { self.rules.len() };
+            self.rules.insert(at, rule);
         }
     }
 
@@ -532,41 +588,53 @@ impl Policy {
     /// Drops a removed connection's mode and rules, its machines' included.
     pub fn forget_connection(&mut self, conn: ConnectionId) -> Save {
         self.connection_modes.remove(&conn);
-        self.rules.retain(|r| match &r.scope {
-            Scope::All => true,
-            Scope::Connection(c) => *c != conn,
-            Scope::Machine { vm, .. } => vm.conn != conn,
+        self.touched.connection_modes.insert(conn);
+        self.forget(|scope| match scope {
+            Scope::All => false,
+            Scope::Connection(c) => *c == conn,
+            Scope::Machine { vm, .. } => vm.conn == conn,
         });
         self.save()
     }
 
     /// Drops the rules of a machine or group baud deleted.
     pub fn forget_machine(&mut self, vm: &ObjectRef) -> Save {
-        self.rules
-            .retain(|r| !matches!(&r.scope, Scope::Machine { vm: v, .. } if v == vm));
+        self.forget(|scope| matches!(scope, Scope::Machine { vm: v, .. } if v == vm));
         self.save()
     }
 
-    /// Writes the mode, the connections' modes and the rules that last.
+    fn forget(&mut self, gone: impl Fn(&Scope) -> bool) {
+        for r in self.rules.extract_if(.., |r| gone(&r.scope)) {
+            self.touched.touch(r.key, &r.scope);
+        }
+    }
+
+    /// Writes what baud changed since its last save: the mode, the connections' modes and the rules that
+    /// last.
     pub fn save(&self) -> Save {
         match &self.file {
-            Some(file) => Box::new(crate::config::mcp::save(file, self)),
-            None => Box::new(|| Ok(())),
+            Some(file) if self.touched != Touched::default() => {
+                Box::new(crate::config::mcp::save(file, self))
+            }
+            _ => Box::new(|| Ok(())),
         }
     }
 }
 
 /// Run, ask or refuse `call`. The closest rule for its key wins; with none, the connection's
 /// mode decides, else the mode everywhere. A group's machines' own rules for the key hold too,
-/// so the strictest wins: a machine's Deny also stops its group's. When the call reads a file
+/// and so does a rule that asks or blocks for a machine whose identity can't be read now, so
+/// the strictest wins: a machine's Deny also stops its group's. When the call reads a file
 /// on this computer too, `upload_local` is decided the same way, and so is `others` when
 /// someone else's machine is touched, its members' rules included; the strictest wins. Timed
 /// console access that ran out by `now`, and rules for a machine that was made again under the
 /// same id, end here.
 pub fn decide(call: &Call, p: &mut Policy, now: Instant) -> Decision {
     let machine = call.machine.as_ref();
-    p.rules
-        .retain(|r| r.until.is_none_or(|t| now < t) && !stale(r, machine));
+    p.rules.retain(|r| r.until.is_none_or(|t| now < t));
+    for r in p.rules.extract_if(.., |r| stale(r, machine)) {
+        p.touched.touch(r.key, &r.scope);
+    }
     // The owner's answer settles what asked, never a refusal made since.
     let answered = |c: Check| match c.value == Value::Ask && call.approved.contains(&c.key) {
         true => Check {
@@ -593,16 +661,16 @@ pub fn decide(call: &Call, p: &mut Policy, now: Instant) -> Decision {
         };
         answered(Check { key, value, source })
     };
-    // A group's machines' own rules for the key hold too, the strictest winning.
+    // A group's machines' own rules for the key hold too, the strictest winning, and the call's
+    // own machine's while its identity can't be read.
     let strictest = |key: Key| {
         let mut check = one(key);
-        for m in &call.members {
-            // Unlike the call's own machine, a member whose identity can't be read now keeps
-            // its rule: here a rule can only make the call stricter.
+        for m in call.members.iter().chain(machine) {
+            // Here a rule can only make the call stricter.
             let its = |r: &&Rule| {
                 r.key == key
-                    && matches!(&r.scope, Scope::Machine { vm, .. } if *vm == m.r#ref)
-                    && !stale(r, Some(m))
+                    && matches!(&r.scope, Scope::Machine { vm, identity, .. }
+                        if *vm == m.r#ref && r.reaches(*identity, m.identity))
             };
             if let Some(r) = p.rules.iter().find(its) {
                 let source = Source::Rule(r.scope.clone());

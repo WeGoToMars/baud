@@ -102,6 +102,13 @@ impl Bridge {
         Ok(bridge)
     }
 
+    /// The calling agent's name, as it gave it.
+    pub fn agent(&self) -> Arc<str> {
+        self.call
+            .as_ref()
+            .map_or_else(|| "".into(), |c| c.client.clone())
+    }
+
     /// The newest snapshot.
     pub fn app(&self) -> Arc<AppState> {
         self.shared.feed.borrow().clone()

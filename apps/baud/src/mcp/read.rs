@@ -11,7 +11,10 @@ use std::time::{Duration, SystemTime};
 use baud_core::tuning::{
     ACTIVITY_CANCEL_WAIT, ACTIVITY_PAGE, CALL_WAIT, LIST_PAGE, LIST_PAGE_MOST, OS_TYPES,
 };
-use baud_core::{ConnectionId, IsoImage, Provider, Result as PlatformResult, TaskInfo, TaskState};
+use baud_core::{
+    ConnectionId, IsoImage, ObjectKind, ObjectRef, Provider, Result as PlatformResult, TaskInfo,
+    TaskState,
+};
 use baud_engine::{
     AppState, Command, ConnStatus, ConnectionView, Made, Transfer, TransferKind, TransferState,
     no_media, no_provisioning,
@@ -26,6 +29,8 @@ use tokio::sync::oneshot;
 
 use super::bridge::{self, Bridge};
 use super::machines::{self, Detail, cut};
+use super::permit::Need;
+use super::policy::Key;
 use super::{Handler, ToolError, details, input, json as reply};
 use crate::activity::Entry;
 
@@ -107,7 +112,7 @@ impl Handler {
 
     /// Cancels this app's upload or new machine.
     #[tool(
-        description = "Cancels one of baud's own uploads or new machines by its id from activity_list (\"transfer/3\"), waits for it to stop, and removes what it made on the server. Agents can't cancel a server's own tasks.",
+        description = "Cancels one of baud's own uploads or new machines by its id from activity_list (\"transfer/3\"), waits for it to stop, and removes what it made on the server. One you didn't start needs the owner's permission. Agents can't cancel a server's own tasks.",
         input_schema = input::<CancelParams>(),
         annotations(destructive_hint = true, open_world_hint = false)
     )]
@@ -116,7 +121,9 @@ impl Handler {
         cx: RequestContext<RoleServer>,
         Parameters(p): Parameters<CancelParams>,
     ) -> Result<String, ToolError> {
-        activity_cancel(&self.read(&cx).await?, p).await.map(reply)
+        activity_cancel(&self.bridge(&cx).await?, p)
+            .await
+            .map(reply)
     }
 
     /// Where a new machine can go.
@@ -522,7 +529,8 @@ pub struct CancelParams {
 }
 
 /// Stops one of this app's uploads or new machines as the Activity list's ✕ does
-/// (`CancelTransfer`, which cleans up on the server), then waits for it to stop. A server's
+/// (`CancelTransfer`, which cleans up on the server), then waits for it to stop. One this agent
+/// didn't start needs the owner's leave (`Key::CancelTransfer`). A server's
 /// task is never canceled: that's a person's to do.
 pub async fn activity_cancel(b: &Bridge, p: CancelParams) -> Result<Value, ToolError> {
     let ours = p.id.strip_prefix("transfer/").and_then(|n| n.parse().ok());
@@ -534,7 +542,7 @@ pub async fn activity_cancel(b: &Bridge, p: CancelParams) -> Result<Value, ToolE
         )));
     };
     let app = b.app();
-    match app.transfer(id) {
+    let (conn, name, kind) = match app.transfer(id) {
         None => {
             return Err(ToolError(format!(
                 "There's no {}; activity_list lists what's going on.",
@@ -544,7 +552,26 @@ pub async fn activity_cancel(b: &Bridge, p: CancelParams) -> Result<Value, ToolE
         Some(t) if !t.is_running() => {
             return Err(ToolError(format!("Nothing to cancel: {} has ended.", p.id)));
         }
-        Some(_) => {}
+        Some(t) => (t.conn, t.name.clone(), t.kind),
+    };
+    let agent = b.agent();
+    let own = b.on_ui(move |s, _| s.mcp.started.get(&id) == Some(&agent));
+    if own.await? {
+        b.read();
+    } else {
+        let what = match kind {
+            TransferKind::UploadIso => "the upload of",
+            TransferKind::CreateVm => "making",
+        };
+        let at = ObjectRef::new(conn, ObjectKind::Node, p.id.as_str());
+        b.permit(Need {
+            also: Some(format!(
+                "Stops {what} “{}” and removes what it made so far. This agent didn't start it.",
+                super::asks::plain(&name)
+            )),
+            ..Need::vm(Key::CancelTransfer, at)
+        })
+        .await?;
     }
     b.on_ui(move |s, _| s.dispatch(Command::CancelTransfer(id)))
         .await?;

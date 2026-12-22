@@ -543,6 +543,30 @@ fn activity_cancel_stops_only_bauds_own_uploads() {
     let crafted = json!({"id": format!("task/{id}")});
     let why = error(&lab.call("activity_cancel", crafted));
     assert!(why.contains("only a person can"), "{why}");
+    // The owner started it, so an agent needs their leave: refused, it goes on.
+    let engine_id = format!("transfer/{id}");
+    let policy = &mut lab.rt().state.mcp.settings.policy;
+    _ = policy.set_rule(
+        Key::CancelTransfer,
+        policy::Scope::All,
+        Some(policy::Value::Deny),
+    );
+    let why = error(&lab.call("activity_cancel", json!({"id": engine_id})));
+    assert!(why.contains("Blocked by the owner"), "{why}");
+    let running = |lab: &mut Lab| {
+        lab.rt()
+            .state
+            .app
+            .transfer(id)
+            .is_some_and(|t| t.is_running())
+    };
+    assert!(running(&mut lab));
+    let policy = &mut lab.rt().state.mcp.settings.policy;
+    _ = policy.set_rule(
+        Key::CancelTransfer,
+        policy::Scope::All,
+        Some(policy::Value::Allow),
+    );
     let call = lab.start("activity_cancel", json!({"id": format!("transfer/{id}")}));
     // The held upload goes on once it's been told to stop, and then cleans up.
     let mut gate = Some(gate);
