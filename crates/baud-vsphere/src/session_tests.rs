@@ -23,7 +23,7 @@ fn method(req: &Req) -> &str {
     body.split([' ', '>', '/']).next().unwrap_or_default()
 }
 
-fn soap(status: u16, body: &str) -> Resp {
+pub(crate) fn soap(status: u16, body: &str) -> Resp {
     Resp::new(status, vim::envelope(body))
 }
 
@@ -31,12 +31,14 @@ fn soap(status: u16, body: &str) -> Resp {
 /// `key<n>`, and logout ends them. An ended session gets a `NotAuthenticated` fault or, from the
 /// property collector, one in `missingSet`. `reply` answers signed-in calls by method;
 /// `None` answers with a made-up MoRef. `p` is signed in.
-struct Vc {
-    p: Arc<VsphereProvider>,
+pub(crate) struct Vc {
+    pub p: Arc<VsphereProvider>,
     sessions: Arc<Sessions>,
 }
 
-async fn vcenter(reply: impl Fn(&str, &Req) -> Option<Resp> + Send + Sync + 'static) -> Vc {
+pub(crate) async fn vcenter(
+    reply: impl Fn(&str, &Req) -> Option<Resp> + Send + Sync + 'static,
+) -> Vc {
     let sessions = Arc::new(Sessions::default());
     let s = sessions.clone();
     let server = tls_server(move |req| {

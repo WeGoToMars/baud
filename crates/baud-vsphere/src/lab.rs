@@ -1055,7 +1055,7 @@ async fn provisioning() {
 
             println!("canceled import from a disk image:");
             let source = VmSource::Disk {
-                image,
+                image: image.clone(),
                 grow_to_gib: None,
                 store: None,
             };
@@ -1105,6 +1105,23 @@ async fn provisioning() {
                 };
                 create(ova, "ova2").await?;
             }
+
+            println!("VM whose disk can't be grown:");
+            // More than the 62 TB a virtual disk can be.
+            let source = VmSource::Disk {
+                image,
+                grow_to_gib: Some(100_000),
+                store: None,
+            };
+            let refused = prov
+                .create_vm(spec("ungrown", None, source), Progress::ignore())
+                .await;
+            let kept = vms(p, &format!("{ours}ungrown")).await?;
+            made.extend(kept.iter().map(|v| v.r#ref.clone()));
+            let e = refused.err().ok_or_else(|| fail("the disk grew"))?;
+            println!("    {}", e.user_message());
+            assert!(e.user_message().contains("its disk couldn't be grown"));
+            assert_eq!(kept.len(), 1, "the VM stays");
             Ok(())
         };
         let outcome = AssertUnwindSafe(steps()).catch_unwind().await;

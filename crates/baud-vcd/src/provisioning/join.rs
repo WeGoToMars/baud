@@ -90,6 +90,7 @@ impl VcdProvider {
             task: task.clone(),
         });
         self.wait(&task, Phase::Creating, progress).await?;
+        job.made.whole = true;
         let vapp: Value = self.client().get(&join.href, "get vapp").await?;
         added(&vapp, &join.before, name)
             .into_iter()

@@ -790,7 +790,8 @@ async fn provisioning() {
 }
 
 /// What `create_vm` leaves when it fails after the VM exists. With more CPUs than the node
-/// has it doesn't start, and stays. Canceled once it's made, it's removed, known by its UUID.
+/// has it doesn't start, and stays; so does one whose disk can't be grown. Canceled once it's
+/// made, it's removed, known by its UUID.
 #[tokio::test]
 #[ignore = "needs a Proxmox VE lab"]
 async fn failed_creates() {
@@ -830,9 +831,9 @@ async fn failed_creates() {
             power_on: true,
             ..spec("stuck", blank)
         };
-        let disk = VmSource::Disk {
+        let disk = |grow_to_gib| VmSource::Disk {
             image: baud_image::probe(&raw).unwrap(),
-            grow_to_gib: None,
+            grow_to_gib,
             store: None,
         };
         // `Creating` comes twice: before the VM is made, and once it is, removing the upload.
@@ -852,7 +853,14 @@ async fn failed_creates() {
                 true,
                 "was created but didn't power on",
             ),
-            (spec("canceled", disk), cancel, false, "ancel"),
+            (
+                // 7 EiB: more than any storage takes.
+                spec("ungrown", disk(Some(7 << 30))),
+                Progress::ignore(),
+                true,
+                "was created, but its disk couldn't be grown",
+            ),
+            (spec("canceled", disk(None)), cancel, false, "ancel"),
         ] {
             let name = new.name.clone();
             let made = prov.create_vm(new, progress).await;

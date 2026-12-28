@@ -161,6 +161,8 @@ struct Made {
     vapp: Option<String>,
     /// A VM being added to an existing vApp.
     joined: Option<Joined>,
+    /// The new VM has its disks: a failure from here keeps it, and only a cancel removes it.
+    whole: bool,
 }
 
 /// One long call: where it reports, and what it has made.
@@ -321,7 +323,23 @@ impl Provisioning for VcdProvider {
         };
         match self.create(&spec, &mut job).await {
             Ok(vm) => Ok(vm),
-            Err(e) => Err(self.clean_up(job.made, e, &progress).await),
+            Err(mut e) => {
+                let made = &mut job.made;
+                if made.whole && progress.is_canceled() {
+                    // The step a cancel stopped may say that it failed instead.
+                    e = Error::Canceled;
+                } else if made.whole {
+                    (made.vapp, made.joined) = (None, None);
+                    e = Error::InvalidState {
+                        message: format!(
+                            "The VM was created, but not everything you chose was set. {}",
+                            e.user_message()
+                        ),
+                        ctx: ctx("create vm"),
+                    };
+                }
+                Err(self.clean_up(job.made, e, &progress).await)
+            }
         }
     }
 

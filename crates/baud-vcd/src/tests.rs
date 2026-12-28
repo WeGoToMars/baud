@@ -1271,11 +1271,10 @@ async fn a_new_vm_with_a_group_joins_that_vapp() {
     );
 }
 
-/// A VM from a disk image joins "lab" from the uploaded template's VM; when setting its
-/// hardware then fails, cleanup deletes that VM and the staging template, never the vApp or
-/// its other VM.
+/// A VM from a disk image joins "lab" from the uploaded template's VM. When setting its
+/// hardware then fails, the VM stays, and cleanup deletes only the staging template.
 #[tokio::test]
-async fn a_failure_after_the_recompose_removes_only_the_new_vm() {
+async fn a_failure_after_the_recompose_keeps_the_new_vm() {
     let (log, site) = (Log::default(), Arc::new(JoinSite::default()));
     let p = provider(join_site(&log, site.clone()).url.clone()).await;
     let conn = p.info().conn;
@@ -1306,7 +1305,10 @@ async fn a_failure_after_the_recompose_removes_only_the_new_vm() {
         ..joining(&p)
     };
     let err = p.create_vm(spec, Progress::ignore()).await.unwrap_err();
-    assert!(err.user_message().contains("can't take that"), "{err:?}");
+    assert_eq!(
+        err.user_message(),
+        "The VM was created, but not everything you chose was set. The VM can't take that."
+    );
     let body = site.body.lock().unwrap().clone();
     assert!(body.contains(&format!(
         r#"<Source href="{}api/vAppTemplate/vm-tv"/>"#,
@@ -1315,11 +1317,7 @@ async fn a_failure_after_the_recompose_removes_only_the_new_vm() {
     let deletes: Vec<String> = (log.take().into_iter())
         .filter(|r| r.starts_with("DELETE ") && !r.contains("/sessions"))
         .collect();
-    let template = "DELETE /api/vAppTemplate/vappTemplate-t";
-    assert_eq!(
-        deletes,
-        [format!("DELETE /api/vApp/vm-{ADDED}"), template.into()]
-    );
+    assert_eq!(deletes, ["DELETE /api/vAppTemplate/vappTemplate-t"]);
 }
 
 /// A cancel while the recompose runs cancels that task, then removes the VM it added and

@@ -942,6 +942,52 @@ async fn an_upload_left_after_create_is_noted() {
 /// removed once the VM exists and the disk is grown after that, in that order.
 #[tokio::test]
 async fn a_disk_is_imported_then_its_upload_removed_and_the_disk_grown() {
+    let (made, calls) = import_and_grow(true, false).await;
+    made.unwrap();
+    let form = |l: &str| -> HashMap<String, String> {
+        url::form_urlencoded::parse(l.as_bytes())
+            .into_owned()
+            .collect()
+    };
+    let [create, delete, resize] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    let create = form(create.strip_prefix("create ").unwrap());
+    let scsi0 = &create["scsi0"];
+    assert!(
+        scsi0.starts_with("local-lvm:0,import-from=imp:import/from-image-import-")
+            && scsi0.ends_with(".vmdk,iothread=1"),
+        "{scsi0}"
+    );
+    assert_eq!(create["boot"], "order=scsi0");
+    assert!(delete.starts_with("delete "), "{calls:?}");
+    assert_eq!(form(resize.strip_prefix("resize ").unwrap())["size"], "2G");
+}
+
+/// A VM whose disk is imported but can't be grown is kept, unless the user cancels.
+#[tokio::test]
+async fn an_imported_vm_whose_disk_doesnt_grow_is_kept() {
+    let (made, calls) = import_and_grow(false, false).await;
+    assert_eq!(
+        made.unwrap_err().user_message(),
+        "The VM was created, but its disk couldn't be grown. Out of space"
+    );
+    let kinds: Vec<&str> = calls.iter().filter_map(|c| c.split(' ').next()).collect();
+    assert_eq!(kinds, ["create", "delete", "resize"]);
+
+    let (made, calls) = import_and_grow(false, true).await;
+    assert!(matches!(made, Err(Error::Canceled)), "{made:?}");
+    assert!(calls.last().unwrap().starts_with("destroy"), "{calls:?}");
+}
+
+/// Makes a VM from a 1 MiB disk image and grows its disk to 2 GiB, which fails unless `grows`.
+/// With `cancel_on_grow`, the user cancels as the growing starts. Returns the calls that change something.
+async fn import_and_grow(
+    grows: bool,
+    cancel_on_grow: bool,
+) -> (Result<ObjectRef, Error>, Vec<String>) {
+    let progress = Progress::ignore();
+    let canceling = progress.clone();
     const UPID: &str = "UPID:pve1:00001000:00002000:6B10A3A5:qmcreate:100:audit@pve!t:";
     let dir = baud_image::scratch_dir("baud-pve-test-").unwrap();
     let path = dir.path().join("disk.img");
@@ -999,6 +1045,18 @@ async fn a_disk_is_imported_then_its_upload_removed_and_the_disk_grown() {
             }
             ("PUT", "nodes/pve1/qemu/100/resize") => {
                 call("resize");
+                if cancel_on_grow {
+                    canceling.cancel();
+                }
+                if grows {
+                    data(json!(UPID))
+                } else {
+                    err(500, "out of space")
+                }
+            }
+            ("GET", "nodes/pve1/qemu/100/status/current") => data(json!({"status": "stopped"})),
+            ("DELETE", "nodes/pve1/qemu/100") => {
+                call("destroy");
                 data(json!(UPID))
             }
             _ => err(500, "unexpected"),
@@ -1011,28 +1069,9 @@ async fn a_disk_is_imported_then_its_upload_removed_and_the_disk_grown() {
         grow_to_gib: Some(2),
         store: None,
     };
-    p.create_vm(new_vm(&p, source), Progress::ignore())
-        .await
-        .unwrap();
+    let made = p.create_vm(new_vm(&p, source), progress).await;
     let calls = calls.lock().unwrap().clone();
-    let form = |l: &str| -> HashMap<String, String> {
-        url::form_urlencoded::parse(l.as_bytes())
-            .into_owned()
-            .collect()
-    };
-    let [create, delete, resize] = &calls[..] else {
-        panic!("{calls:?}");
-    };
-    let create = form(create.strip_prefix("create ").unwrap());
-    let scsi0 = &create["scsi0"];
-    assert!(
-        scsi0.starts_with("local-lvm:0,import-from=imp:import/from-image-import-")
-            && scsi0.ends_with(".vmdk,iothread=1"),
-        "{scsi0}"
-    );
-    assert_eq!(create["boot"], "order=scsi0");
-    assert!(delete.starts_with("delete "), "{calls:?}");
-    assert_eq!(form(resize.strip_prefix("resize ").unwrap())["size"], "2G");
+    (made, calls)
 }
 
 /// A network error isn't retried on another node: a power request that may have arrived is

@@ -70,6 +70,7 @@ impl VcdProvider {
             .to_owned();
         job.made.vapp = Some(vapp.clone());
         self.wait_reply(&reply, Phase::Creating, progress).await?;
+        job.made.whole = true;
 
         let vapp_json: Value = self.client().get(&vapp, "get vapp").await?;
         // Probe admits single-VM packages only, so the vApp holds just this VM.
@@ -236,6 +237,7 @@ impl VcdProvider {
                     .to_owned();
                 job.made.vapp = Some(vapp.clone());
                 self.wait_reply(&reply, Phase::Creating, progress).await?;
+                job.made.whole = true;
                 let vapp_json: Value = self.client().get(&vapp, "get vapp").await?;
                 list(&vapp_json, "/children/vm")
                     .first()
@@ -375,8 +377,7 @@ impl VcdProvider {
         };
         let vm = self.vm_ref(&vm_href)?;
         // From here the VM stays, whatever happens.
-        job.made.vapp = None;
-        job.made.joined = None;
+        (job.made.vapp, job.made.joined, job.made.whole) = (None, None, false);
         if let Some(template) = job.made.template.take() {
             progress.report(Phase::Creating, 100, Some(100));
             if let Err(e) = self.remove(&template, progress).await {

@@ -60,6 +60,8 @@ pub(super) struct Job<'a> {
     pub(super) node: String,
     progress: Progress,
     vm: Option<NewGuest>,
+    /// The VM has its disks: a failure from here keeps it, and only a cancel removes it.
+    whole: bool,
     /// Volumes uploaded and not removed yet.
     staged: Vec<String>,
 }
@@ -71,6 +73,7 @@ impl<'a> Job<'a> {
             node,
             progress,
             vm: None,
+            whole: false,
             staged: Vec::new(),
         }
     }
@@ -479,6 +482,7 @@ impl<'a> Job<'a> {
             Phase::Creating
         };
         self.wait_reply(&reply, phase, true).await?;
+        self.whole = true;
         // Only an appliance's plan says its firmware, and PVE warns of this itself
         // (`efi-state-lost`). Said now, not when the plan is read: a create that fails has no VM.
         if plan.firmware == Some(Firmware::Efi) {
@@ -498,33 +502,19 @@ impl<'a> Job<'a> {
         }
 
         if let Some((key, bytes)) = &plan.grow {
-            let config: HashMap<String, Value> = self
-                .client()
-                .get(&format!("{path}/config"), "get VM config")
-                .await?;
-            if made.owns(&config) != Some(true) {
-                return Err(not_ours(vmid));
-            }
-            let now = config
-                .get(key)
-                .and_then(Value::as_str)
-                .and_then(disk_size)
-                .unwrap_or(0);
-            if *bytes > now {
-                let form = [
-                    ("disk", key.clone()),
-                    ("size", format!("{}G", bytes.div_ceil(GIB))),
-                ];
-                let reply = self
-                    .client()
-                    .call(Method::PUT, &format!("{path}/resize"), &form, "grow disk")
-                    .await?;
-                self.wait_reply(&reply, Phase::Creating, true).await?;
-            }
+            self.grow(&path, &made, key, *bytes)
+                .await
+                .map_err(|e| Error::InvalidState {
+                    message: format!(
+                        "The VM was created, but its disk couldn't be grown. {}",
+                        e.user_message()
+                    ),
+                    ctx: convert::ctx("grow disk"),
+                })?;
         }
         self.progress.check()?;
         // The VM is finished: from here it stays, and starting it isn't canceled.
-        self.vm = None;
+        (self.vm, self.whole) = (None, false);
         let started = if spec.power_on {
             self.power_on(&path, &made).await
         } else {
@@ -545,6 +535,34 @@ impl<'a> Job<'a> {
             ObjectKind::Vm,
             convert::guest_id(GuestType::Qemu, vmid),
         ))
+    }
+
+    /// Grows the new VM's disk `key` to `bytes` when it's smaller.
+    async fn grow(&self, path: &str, vm: &NewGuest, key: &str, bytes: u64) -> Result<()> {
+        let config: HashMap<String, Value> = self
+            .client()
+            .get(&format!("{path}/config"), "get VM config")
+            .await?;
+        if vm.owns(&config) != Some(true) {
+            return Err(not_ours(vm.vmid));
+        }
+        let now = config
+            .get(key)
+            .and_then(Value::as_str)
+            .and_then(disk_size)
+            .unwrap_or(0);
+        if bytes <= now {
+            return Ok(());
+        }
+        let form = [
+            ("disk", key.to_owned()),
+            ("size", format!("{}G", bytes.div_ceil(GIB))),
+        ];
+        let reply = self
+            .client()
+            .call(Method::PUT, &format!("{path}/resize"), &form, "grow disk")
+            .await?;
+        self.wait_reply(&reply, Phase::Creating, true).await
     }
 
     async fn power_on(&self, path: &str, vm: &NewGuest) -> Result<()> {
@@ -670,8 +688,19 @@ impl<'a> Job<'a> {
         }
     }
 
-    /// Removes what this call made and returns `e`, noting anything that's left.
+    /// Removes what this call made and returns `e`, noting anything that's left. A whole VM is
+    /// removed only when the call was canceled.
     pub(super) async fn clean_up(&mut self, e: Error) -> Error {
+        let canceled = self.progress.is_canceled();
+        if self.whole && !canceled {
+            self.vm = None;
+        }
+        // The step a cancel stopped may say that it failed instead.
+        let e = if self.whole && canceled {
+            Error::Canceled
+        } else {
+            e
+        };
         if self.vm.is_none() && self.staged.is_empty() {
             return e;
         }
