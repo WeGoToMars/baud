@@ -237,6 +237,12 @@ pub async fn vm_delete(b: &Bridge, p: DeleteParams) -> Result<Changed, ToolError
         .await?;
     let doing = format!("Delete {name}");
     let (to, seen) = (vm.clone(), leave.seen);
+    // The ask said whether a vApp goes too; another machine may have left it since.
+    if seen.group.is_some() != vapp.is_some() {
+        return Err(ToolError(format!(
+            "{doing} failed: its vApp's machines changed meanwhile. Call again."
+        )));
+    }
     let ended = change(b, &doing, TASK_WAIT, move |e, done| {
         e.delete_vm(to, seen, done)
     })

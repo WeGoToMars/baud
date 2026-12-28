@@ -83,10 +83,11 @@ fn permissions_sets_rules_by_place_and_clears_them() {
             "perm/power_on",
             "A rule on Demo lab blocks it"
         ));
-        // Ask every time gives every other row Ask: said once under each of the 8 headings.
+        // Ask every time gives every other row Ask: said once under each heading but the one
+        // for uploads and new machines, whose rules are the connection's.
         let lines = w.elements().into_iter();
         let lines = lines.filter(|e| !e.exiting && e.text.as_deref() == Some("Default asks"));
-        assert_eq!(lines.count(), 8);
+        assert_eq!(lines.count(), 7);
         w.click("rule-power_on/segment1");
     });
     let agent = lab.call("vm_power", POWER_ON, "vm-pfsense", Act::Nothing);

@@ -155,7 +155,7 @@ async fn a_settled_ask_approves_nothing() {
 }
 
 /// An Approve for one machine isn't used on another made since under its id (Proxmox hands a
-/// deleted VMID out again): that call asks anew.
+/// deleted VMID out again): that call asks anew, and the old answer is gone.
 #[tokio::test]
 async fn an_answer_stays_with_its_machine() {
     let asks = Asks::new(SHORT, || {});
@@ -168,10 +168,46 @@ async fn an_answer_stays_with_its_machine() {
         waiting_for_owner(asks.wait(power_off(&made_again)).await),
         id
     );
-    assert_eq!(
-        asks.wait(power_off(&old)).await,
-        Outcome::Approved(vec![OFF])
-    );
+    assert_eq!(asks.list().len(), 1, "the old answer is gone");
+    waiting_for_owner(asks.wait(power_off(&old)).await);
+}
+
+/// The same call is another once the machine's record or configuration, or the snapshot its
+/// name finds, is another: an Approve for the first isn't used on it.
+#[tokio::test]
+async fn an_answer_stays_with_what_it_was_for() {
+    let m = vm("lxc/100", None);
+    let snapshot = |id: &str| Some(ObjectRef::new(m.r#ref.conn, ObjectKind::Snapshot, id));
+    let on = |record, revision, snapshot| {
+        let seen = Seen {
+            record: Some(record),
+            identity: None,
+            revision: Some(revision),
+            ..Seen::default()
+        };
+        let ask = power_off(&m);
+        Ask {
+            fingerprint: ask.fingerprint.clone().on(seen, snapshot),
+            ..ask
+        }
+    };
+    let first = || on(1, 1, snapshot("a"));
+    for other in [
+        on(2, 1, snapshot("a")),
+        on(1, 2, snapshot("a")),
+        on(1, 1, snapshot("b")),
+    ] {
+        let asks = Asks::new(SHORT, || {});
+        let id = waiting_for_owner(asks.wait(first()).await);
+        asks.answer(&id, Answer::Approve, &mut Policy::default(), Instant::now())
+            .unwrap();
+        assert_ne!(waiting_for_owner(asks.wait(other).await), id);
+    }
+    let asks = Asks::new(SHORT, || {});
+    let id = waiting_for_owner(asks.wait(first()).await);
+    asks.answer(&id, Answer::Approve, &mut Policy::default(), Instant::now())
+        .unwrap();
+    assert_eq!(asks.wait(first()).await, Outcome::Approved(vec![OFF]));
 }
 
 /// An answer covers the keys its card showed: "Allow ▾" writes Allow for each of them,

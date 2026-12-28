@@ -686,10 +686,13 @@ async fn run(
     wait_s: Option<u64>,
     start: impl FnOnce(&Engine) -> u64 + Send + 'static,
 ) -> Result<(u64, Value), ToolError> {
-    let agent = b.agent();
+    let session = b.session;
     let id = (b.on_ui(move |s, _| {
         let id = s.engine.as_ref().map(start)?;
-        s.mcp.started.insert(id, agent);
+        let app = &s.app;
+        let ended = |id| app.transfer(id).is_some_and(|t| !t.is_running());
+        s.mcp.started.retain(|&id, _| !ended(id));
+        s.mcp.started.insert(id, session);
         Some(id)
     }))
     .await?;

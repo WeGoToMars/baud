@@ -276,7 +276,8 @@ impl Rule {
     pub fn holds(&self, app: &AppState) -> bool {
         match &self.scope {
             Scope::Machine { vm, identity, .. } => {
-                Machine::read(app, vm).is_none_or(|now| self.reaches(*identity, now))
+                !self.unsure(*identity, Machine::reuses_ids(app, vm.conn))
+                    && Machine::read(app, vm).is_none_or(|now| self.reaches(*identity, now))
             }
             _ => true,
         }
@@ -287,6 +288,13 @@ impl Rule {
     /// machine. One that asks or blocks does: it may be the same.
     fn reaches(&self, made_for: Option<u64>, now: Option<u64>) -> bool {
         same(made_for, now) || now.is_none() && self.value != Value::Allow
+    }
+
+    /// Whether it allows without naming which machine, where the platform gives ids out again
+    /// (`reuses_ids`): written by hand, it would allow the id's next machine too, so it never
+    /// holds. One that asks or blocks does.
+    fn unsure(&self, made_for: Option<u64>, reuses_ids: bool) -> bool {
+        reuses_ids && made_for.is_none() && self.value == Value::Allow
     }
 }
 
@@ -319,10 +327,13 @@ impl Machine {
             r#ref: vm.clone(),
             name,
             identity: Machine::read(app, vm).flatten(),
-            reuses_ids: app
-                .connection(vm.conn)
-                .is_some_and(|c| c.kind == PlatformKind::Proxmox),
+            reuses_ids: Machine::reuses_ids(app, vm.conn),
         }
+    }
+
+    /// Whether `conn`'s platform hands a deleted machine's id to the next one.
+    fn reuses_ids(app: &AppState, conn: ConnectionId) -> bool {
+        (app.connection(conn)).is_some_and(|c| c.kind == PlatformKind::Proxmox)
     }
 
     /// `vm`'s identity as read with its permissions, or `None` before they are read.
@@ -356,7 +367,8 @@ pub struct Call {
     pub local: bool,
     /// It touches someone else's machine ([`others_affected`]).
     pub others_affected: bool,
-    /// For a group, its machines: each one's own rule for the key holds too.
+    /// For a group, its machines, and for the last machine of a vApp that goes with it, the
+    /// vApp: each one's own rule for the key holds too.
     pub members: Vec<Machine>,
     /// The keys the owner approved for this call alone, from its ask (`asks::Outcome`).
     pub approved: Vec<Key>,
@@ -371,6 +383,13 @@ impl Call {
             Target::Group(group) => members(app, group)
                 .iter()
                 .map(|m| Machine::of(app, m))
+                .collect(),
+            // Its vApp goes with the last machine in it, so the vApp's own rules hold too.
+            Target::Vm(vm) if key == Key::Delete => (app.deleted_group(vm).into_iter())
+                .map(|g| Machine {
+                    name: super::asks::plain(&g.name),
+                    ..Machine::of(app, &g.r#ref)
+                })
                 .collect(),
             Target::Vm(_) | Target::Into(_) => Vec::new(),
         };
@@ -627,14 +646,12 @@ impl Policy {
 /// the strictest wins: a machine's Deny also stops its group's. When the call reads a file
 /// on this computer too, `upload_local` is decided the same way, and so is `others` when
 /// someone else's machine is touched, its members' rules included; the strictest wins. Timed
-/// console access that ran out by `now`, and rules for a machine that was made again under the
-/// same id, end here.
+/// console access that ran out by `now` ends here. A rule for a machine that was made again
+/// under the same id doesn't hold, but stays: `call` may be the older of the two.
 pub fn decide(call: &Call, p: &mut Policy, now: Instant) -> Decision {
     let machine = call.machine.as_ref();
     p.rules.retain(|r| r.until.is_none_or(|t| now < t));
-    for r in p.rules.extract_if(.., |r| stale(r, machine)) {
-        p.touched.touch(r.key, &r.scope);
-    }
+
     // The owner's answer settles what asked, never a refusal made since.
     let answered = |c: Check| match c.value == Value::Ask && call.approved.contains(&c.key) {
         true => Check {
@@ -645,16 +662,16 @@ pub fn decide(call: &Call, p: &mut Policy, now: Instant) -> Decision {
         false => c,
     };
     let one = |key: Key| {
-        let here = |scope: &Scope| match scope {
+        let here = |r: &Rule| match &r.scope {
             // A rule made for one machine holds only while that machine's identity is read
             // again: one made since under the id, whose identity can't be read, isn't it.
-            Scope::Machine { vm, identity, .. } => {
-                machine.is_some_and(|m| m.r#ref == *vm && same(*identity, m.identity))
-            }
+            Scope::Machine { vm, identity, .. } => machine.is_some_and(|m| {
+                m.r#ref == *vm && same(*identity, m.identity) && !r.unsure(*identity, m.reuses_ids)
+            }),
             Scope::Connection(conn) => *conn == call.conn,
             Scope::All => true,
         };
-        let rules = p.rules.iter().filter(|r| r.key == key && here(&r.scope));
+        let rules = p.rules.iter().filter(|r| r.key == key && here(r));
         let (value, source) = match rules.min_by_key(|r| r.scope.distance()) {
             Some(r) => (r.value, Source::Rule(r.scope.clone())),
             None => p.fallback(key, Some(call.conn)),
@@ -694,16 +711,6 @@ pub fn decide(call: &Call, p: &mut Policy, now: Instant) -> Decision {
         checks.push(strictest(Key::Others));
     }
     Decision { checks }
-}
-
-/// A rule for `machine` made for an earlier machine under the same id.
-fn stale(rule: &Rule, machine: Option<&Machine>) -> bool {
-    match (&rule.scope, machine) {
-        (Scope::Machine { vm, identity, .. }, Some(m)) if *vm == m.r#ref => {
-            identity.is_some() && m.identity.is_some() && *identity != m.identity
-        }
-        _ => false,
-    }
 }
 
 /// What a call touches, for [`others_affected`].

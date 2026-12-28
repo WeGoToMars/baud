@@ -34,7 +34,7 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 use std::future::Future;
 use std::net::Ipv4Addr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -132,9 +132,10 @@ pub struct Mcp {
     /// The last write of what agents may do failed: what differs from `settings.saved` holds
     /// only until baud quits.
     pub unsaved: bool,
-    /// The uploads and new machines agents started, by id, each with its agent's name: an
-    /// agent cancels its own without leave.
-    pub started: std::collections::HashMap<u64, Arc<str>>,
+    /// The uploads and new machines agents started, by id, each with its MCP session
+    /// ([`Handler`]): a session cancels its own without leave. A client's name says nothing, as
+    /// two agents can share it.
+    pub started: std::collections::HashMap<u64, u64>,
     /// The Agents window.
     pub window: crate::agents::Window,
     /// The agent server's agents, kept across restarts ([`Connected`]).
@@ -441,6 +442,7 @@ fn service(
         Ok(Handler(
             shared.clone(),
             Arc::new(Connected::new(&open, &app)),
+            SESSIONS.fetch_add(1, Ordering::Relaxed),
         ))
     };
     StreamableHttpService::new(handler, Default::default(), config)
@@ -560,18 +562,24 @@ fn unauthorized() -> Response<BoxBody<Bytes, Infallible>> {
 
 /// Discovery and the tools. Each tool is a one-line wrapper around a plain function of
 /// [`machines`], [`read`], [`details`] or [`console`], with a [`Bridge`] for its call. It
-/// counts as an agent while it lives.
+/// counts as an agent while it lives. The number is its session's own; a client without
+/// sessions gets a new one with each request.
 #[derive(Clone)]
 struct Handler(
     Arc<Shared>,
     #[expect(dead_code, reason = "held only to count")] Arc<Connected>,
+    u64,
 );
+
+/// The next session's number: never one given before, across the server's restarts too.
+static SESSIONS: AtomicU64 = AtomicU64::new(1);
 
 impl Handler {
     async fn bridge(&self, cx: &RequestContext<RoleServer>) -> Result<Bridge, ToolError> {
         let progress = cx.meta.get_progress_token().map(|t| (cx.peer.clone(), t));
         let mut bridge = Bridge::new(self.0.clone(), cx.ct.clone(), progress).await?;
         bridge.call = cx.extensions.get::<calls::Handle>().cloned();
+        bridge.session = self.2;
         Ok(bridge)
     }
 

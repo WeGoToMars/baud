@@ -76,6 +76,8 @@ pub struct Bridge {
     sent: Mutex<f64>,
     /// Its entry in the call log; `None` in tests that make a bridge alone.
     pub call: Option<calls::Handle>,
+    /// The MCP session it came in, for what a session may do to its own work.
+    pub session: u64,
 }
 
 impl Bridge {
@@ -92,6 +94,7 @@ impl Bridge {
             permit: Mutex::new(None),
             sent: Mutex::new(f64::MIN),
             call: None,
+            session: 0,
         };
         let room = bridge.shared.calls.clone().acquire_owned();
         let permit = tokio::select! {
@@ -100,13 +103,6 @@ impl Bridge {
         };
         *bridge.permit.get_mut().unwrap_or_else(|e| e.into_inner()) = permit;
         Ok(bridge)
-    }
-
-    /// The calling agent's name, as it gave it.
-    pub fn agent(&self) -> Arc<str> {
-        self.call
-            .as_ref()
-            .map_or_else(|| "".into(), |c| c.client.clone())
     }
 
     /// The newest snapshot.

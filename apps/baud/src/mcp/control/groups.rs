@@ -160,8 +160,13 @@ pub async fn group_change(b: &Bridge, p: GroupChangeParams) -> Result<Value, Too
         lines.extend(more(&change));
         lines.join(" ")
     };
+    let snapshot = match &change {
+        GroupChange::RevertSnapshot(at) | GroupChange::RemoveSnapshot(at) => Some(at.clone()),
+        _ => None,
+    };
     let need = Need {
         also: Some(also),
+        snapshot,
         ..Need::vm(key, group.clone())
     };
     let doing = format!("{} {name}", change.label());

@@ -292,7 +292,7 @@ fn settings(s: &State, k: &Kit) -> El {
     for title in HEADINGS {
         let keys = Key::ALL.into_iter().filter(|&key| heading(key) == title);
         let keys: Vec<Key> = keys
-            .filter(|key| !s.mcp.window.set_here || here.contains(key))
+            .filter(|key| here.contains(key) || !s.mcp.window.set_here && applies(app, shown, *key))
             .collect();
         if keys.is_empty() {
             continue;
@@ -315,6 +315,16 @@ fn settings(s: &State, k: &Kit) -> El {
         }
     }
     out
+}
+
+/// Whether a rule for `key` can hold at `shown`. Canceling an upload or new machine is decided
+/// on the connection, and so is starting one, but for a group's rules on what goes into it.
+fn applies(app: &AppState, shown: &Shown, key: Key) -> bool {
+    match (shown, key) {
+        (Shown::Machine(_), Key::CancelTransfer) => false,
+        (Shown::Machine(vm), Key::CreateVm | Key::UploadLocal) => app.row(vm).is_none(),
+        _ => true,
+    }
 }
 
 fn connection(s: &State, conn: ConnectionId) -> String {

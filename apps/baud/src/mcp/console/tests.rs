@@ -535,6 +535,18 @@ fn revoked_or_expired_access_stops_the_batch_with_no_pixels() {
     assert_eq!(again["state"], "waiting_for_owner");
     assert_eq!(presses(&lab.guest).len(), 1);
 
+    // Revoked before the agent calls again, the answer is worth nothing either.
+    let policy = &mut lab.s.rt.state.mcp.settings.policy;
+    let id = again["ask"].as_str().unwrap();
+    asks.answer(id, Answer::ThirtyMinutes, policy, Instant::now())
+        .unwrap();
+    policy.end_grant(&lab.vm);
+    let click = json!([{"action": "left_click", "coordinate": [9, 9]}]);
+    let args = json!({"vm": "agentbox", "screen": "1024x768", "actions": click});
+    let again = answer(&lab.call("console_act", args));
+    assert_eq!(again["state"], "waiting_for_owner");
+    assert_eq!(presses(&lab.guest).len(), 1);
+
     // A grant ended during a wait, as its ✕ in the inspector ends it.
     let machine = Machine::of(&lab.s.rt.state.app, &lab.vm);
     let this_vm = machine

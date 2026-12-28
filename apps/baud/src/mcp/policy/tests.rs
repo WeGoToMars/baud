@@ -116,10 +116,10 @@ fn others_combines_with_the_key_stricter_first() {
     );
 }
 
-/// Proxmox hands a deleted VMID to the next machine: a rule made for the old one is dropped
-/// when the new one is checked, instead of applying to it.
+/// Proxmox hands a deleted VMID to the next machine: a rule made for the old one doesn't hold
+/// for the new one, and a call still on the old one leaves the new one's rules alone.
 #[test]
-fn a_rule_for_a_machine_made_again_is_dropped() {
+fn a_rule_holds_only_for_the_machine_it_was_made_for() {
     let lab = conn("pve");
     let old = machine(lab, "qemu/100", Some(1_764_921_600));
     let mut p = Policy::default();
@@ -127,11 +127,39 @@ fn a_rule_for_a_machine_made_again_is_dropped() {
     assert_eq!(value(&mut p, &call(OFF, &old)), Value::Allow);
     let new = machine(lab, "qemu/100", Some(1_764_999_999));
     assert_eq!(value(&mut p, &call(OFF, &new)), Value::Ask);
-    assert!(
-        p.rules.is_empty(),
-        "dropped, not just skipped: {:?}",
-        p.rules
-    );
+    p.mode = Mode::Full;
+    _ = p.set_rule(OFF, new.scope().unwrap(), Some(Value::Deny));
+    assert_eq!(value(&mut p, &call(OFF, &old)), Value::Allow);
+    assert_eq!(value(&mut p, &call(OFF, &new)), Value::Deny);
+}
+
+/// A rule written by hand for a VMID, with no identity: its Allow would reach every later
+/// machine under the id, so it never holds. Its Deny does, and so does an Allow where ids are
+/// never given out again.
+#[test]
+fn an_allow_that_names_no_machine_never_holds_where_ids_come_back() {
+    let vm = machine(conn("pve"), "qemu/100", Some(7));
+    let unread = Machine {
+        identity: None,
+        ..vm.clone()
+    };
+    let scope = Scope::Machine {
+        vm: vm.r#ref.clone(),
+        identity: None,
+        name: String::new(),
+    };
+    let mut p = Policy::default();
+    _ = p.set_rule(OFF, scope.clone(), Some(Value::Allow));
+    assert_eq!(value(&mut p, &call(OFF, &vm)), Value::Ask);
+    assert_eq!(value(&mut p, &call(OFF, &unread)), Value::Ask);
+    let lasting = Machine {
+        reuses_ids: false,
+        ..unread.clone()
+    };
+    assert_eq!(value(&mut p, &call(OFF, &lasting)), Value::Allow);
+    _ = p.set_rule(OFF, scope, Some(Value::Deny));
+    assert_eq!(value(&mut p, &call(OFF, &vm)), Value::Deny);
+    assert_eq!(value(&mut p, &call(OFF, &unread)), Value::Deny);
 }
 
 /// Console access: an approval covers one call, 30 minutes runs out and is never saved,

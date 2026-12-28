@@ -40,6 +40,8 @@ pub struct Need {
     /// What else the call takes with it, for an ask to say: "It's the last machine in the vApp
     /// lab, so the vApp goes too."
     pub also: Option<String>,
+    /// The snapshot it reverts to or deletes, which the owner's answer is for.
+    pub snapshot: Option<ObjectRef>,
 }
 
 impl Need {
@@ -50,6 +52,7 @@ impl Need {
             vm,
             local: false,
             also: None,
+            snapshot: None,
         }
     }
 
@@ -80,6 +83,7 @@ impl Need {
 /// [`Bridge::holds`] to decide again.
 pub struct Leave {
     pub(super) call: Call,
+    need: Need,
     /// The machine as it was before any ask, which the owner's answer is for: every engine
     /// change and console ticket the call asks for takes it, never a newer one.
     pub seen: Seen,
@@ -139,23 +143,17 @@ impl Bridge {
                 Some(c) => (&*c.tool, &*c.args, &*c.client),
                 None => ("", "", ""),
             };
-            // An answer about a group is for the machines it had then: with others, it asks
-            // again.
-            let mut asked_about = call.machine.clone();
-            if let Some(m) = asked_about
-                .as_mut()
-                .filter(|_| need.vm.kind == ObjectKind::VmGroup)
-            {
-                m.identity = seen.record;
-            }
-            let fingerprint = Fingerprint::new(tool, args, asked_about.as_ref());
+            // An answer is for the machine as it was then, or the machines a group had, and
+            // for the snapshot found then: with others, it asks again.
+            let fingerprint =
+                Fingerprint::new(tool, args, call.machine.as_ref()).on(seen, need.snapshot.clone());
             match decision.value() {
                 Value::Allow => {
                     // An answer the call didn't need, as the rule or grant it made allows by
                     // itself: left, it would run the same call once more after that's revoked.
                     self.asks().used(&fingerprint);
                     record(Status::Running, None);
-                    return Ok(Leave { call, seen });
+                    return Ok(Leave { call, need, seen });
                 }
                 Value::Deny => {
                     // An approval this call hasn't used yet goes with the block: the owner
@@ -237,10 +235,26 @@ impl Bridge {
         }
     }
 
-    /// Whether the leave [`Bridge::permit`] gave still holds, decided again on the same call: a
-    /// grant revoked or run out meanwhile ends it.
+    /// Whether the leave [`Bridge::permit`] gave still holds, decided again on the machine and
+    /// its owner as they are now: a grant revoked or run out meanwhile ends it, and so does
+    /// another machine under its id.
     pub async fn holds(&self, leave: &Leave) -> Result<bool, ToolError> {
-        Ok(self.decide(&leave.call).await?.value() == Value::Allow)
+        let app = self.app();
+        let now = app.seen(&leave.need.vm);
+        // While baud doesn't list the machine, as after a lost connection, what it knew stands.
+        if now.record.is_none() {
+            return Ok(self.decide(&leave.call).await?.value() == Value::Allow);
+        }
+        if replaced(leave.seen, now) {
+            return Ok(false);
+        }
+        let mut call = leave.need.call(&app, leave.call.approved.clone());
+        // Its permissions are read again after each change of state: until then it's the
+        // machine it was, as its record says.
+        if let (Some(m), Some(then)) = (&mut call.machine, &leave.call.machine) {
+            m.identity = m.identity.or(then.identity);
+        }
+        Ok(self.decide(&call).await?.value() == Value::Allow)
     }
 
     /// The policy's verdict on `call`, on the UI thread where the owner's settings live.

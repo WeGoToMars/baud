@@ -554,8 +554,8 @@ pub async fn activity_cancel(b: &Bridge, p: CancelParams) -> Result<Value, ToolE
         }
         Some(t) => (t.conn, t.name.clone(), t.kind),
     };
-    let agent = b.agent();
-    let own = b.on_ui(move |s, _| s.mcp.started.get(&id) == Some(&agent));
+    let session = b.session;
+    let own = b.on_ui(move |s, _| s.mcp.started.get(&id) == Some(&session));
     if own.await? {
         b.read();
     } else {
@@ -566,7 +566,7 @@ pub async fn activity_cancel(b: &Bridge, p: CancelParams) -> Result<Value, ToolE
         let at = ObjectRef::new(conn, ObjectKind::Node, p.id.as_str());
         b.permit(Need {
             also: Some(format!(
-                "Stops {what} “{}” and removes what it made so far. This agent didn't start it.",
+                "Stops {what} “{}” and removes what it made so far. This session didn't start it.",
                 super::asks::plain(&name)
             )),
             ..Need::vm(Key::CancelTransfer, at)
