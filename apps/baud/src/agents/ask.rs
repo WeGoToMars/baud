@@ -1,10 +1,11 @@
-//! An ask as the owner sees it: what the call would do, to which machine, a rule that made it
-//! ask and who asks, with the answers. Text an agent gave (its client's name, or a vApp's name it
-//! set) is plain text, cut at 80 characters, and no line of the card breaks. "This VM" and 30
-//! minutes need a machine a rule can name: a Proxmox machine whose identity couldn't be read
-//! gets neither. On a console, 30 minutes is the primary answer: under Allow once, every look
-//! and every batch would ask again. Return gives no answer, since the dialog may come up while
-//! the owner types into a console.
+//! An ask as the owner sees it: what the call would do, to which machine, the rule that made it
+//! ask, who asks, and the answers.
+//!
+//! Text an agent gave (its client's name, or a vApp name it set) is plain text on one line, cut
+//! at 80 characters. "This VM" and "30 minutes" need a machine a rule can name, so a Proxmox
+//! machine whose identity couldn't be read gets neither. On a console, 30 minutes is the primary
+//! answer, because Allow once would ask again for every look and every batch. Return gives no
+//! answer, since the dialog may come up while the owner types into a console.
 
 use std::time::Instant;
 

@@ -203,11 +203,11 @@ pub fn ctime_from_meta(meta: &str) -> Option<SystemTime> {
         .map(|s| SystemTime::UNIX_EPOCH + Duration::from_secs(s))
 }
 
-/// The guest's state for a change that can't be undone: the start of the SHA-1 PVE sends with
-/// every config, a container's too. Only a whole digest counts. It says what the config holds,
-/// not which guest it is: a container made again from the very same config reads the same, and
-/// PVE gives nothing that tells the two apart (a VM's creation time does,
-/// [`baud_core::ActionSet::identity`]).
+/// The start of the SHA-1 digest PVE sends with every config, for changes that can't be undone.
+/// Only a complete digest counts. It shows whether the config changed, not whether the guest was
+/// replaced: a container made again from an identical config has the same digest, and PVE offers
+/// nothing to tell them apart. A VM also has its creation time
+/// ([`baud_core::ActionSet::identity`]).
 pub fn revision(config: Option<&HashMap<String, serde_json::Value>>) -> Revision {
     config
         .and_then(|c| c.get("digest")?.as_str())

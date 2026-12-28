@@ -1,4 +1,4 @@
-//! The one way a tool gets leave to act. A tool names
+//! How a tool gets permission to act. A tool names
 //! its action key and what it acts on ([`Need`]) and calls [`Bridge::permit`]; a read tool
 //! calls [`Bridge::read`]. Either way Calls records how the call was permitted. A call that
 //! acts for a while checks [`Bridge::holds`] before each step.
@@ -8,7 +8,7 @@
 //! Then [`decide`] runs on the UI thread, where the owner's settings live, and the call runs,
 //! is refused, or waits for the owner's answer in baud. An answer is decided again on what
 //! the app knows then, so a machine that changed meanwhile is judged afresh, and one removed
-//! and found again meanwhile isn't the machine it was given for. The leave names the machine
+//! and found again meanwhile isn't the machine it was given for. The [`Leave`] names the machine
 //! as it was before any ask ([`Leave::seen`]): the engine's change, or a console's ticket, is
 //! refused once the platform has made another machine under its id.
 
@@ -25,7 +25,7 @@ use super::bridge::{self, Bridge};
 use super::calls::Status;
 use super::policy::{Call, Check, Decision, Key, Mode, Scope, Source, Target, Value, decide};
 
-/// What a call needs leave for: its action key, and the machine or group it acts on, or where
+/// What a call needs permission for: its action key, and the machine or group it acts on, or where
 /// a new machine or an upload goes.
 pub struct Need {
     pub key: Key,
@@ -79,7 +79,7 @@ impl Need {
     }
 }
 
-/// Leave to act, as [`Bridge::permit`] gave it: what the policy allowed, for
+/// Permission to act, as [`Bridge::permit`] gave it: what the policy allowed, for
 /// [`Bridge::holds`] to decide again.
 pub struct Leave {
     pub(super) call: Call,
@@ -90,7 +90,7 @@ pub struct Leave {
 }
 
 impl Bridge {
-    /// A read tool's leave: reads always run. Calls records it, with the machine or group its
+    /// Permits a read tool, which always runs. Calls records it, with the machine or group its
     /// `vm` or `group` names.
     pub fn read(&self) {
         let Some(call) = &self.call else { return };
@@ -235,7 +235,7 @@ impl Bridge {
         }
     }
 
-    /// Whether the leave [`Bridge::permit`] gave still holds, decided again on the machine and
+    /// Whether the permission [`Bridge::permit`] gave still holds, decided again on the machine and
     /// its owner as they are now: a grant revoked or run out meanwhile ends it, and so does
     /// another machine under its id.
     pub async fn holds(&self, leave: &Leave) -> Result<bool, ToolError> {

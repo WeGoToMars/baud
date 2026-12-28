@@ -1,6 +1,6 @@
 [package]
 name = "baud-net"
-description = "What baud's HTTP clients and consoles share: certificate trust, the HTTP client, sessions"
+description = "Shared HTTP client, sessions and certificate trust for baud"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -19,8 +19,8 @@ const UNCONFIRMED: &str = "Couldn't confirm this is still the same VM. Try again
 
 /// Refuses a change confirmed for one machine once the platform has made another under the
 /// same id (the feed may not know yet); the old machine's permissions go, to be read again.
-/// One that's `lasting` goes only to the exact VM it was confirmed for, and to none where the
-/// platform gives ids out again and which VM this is can't be read.
+/// A `lasting` change goes only to the exact VM it was confirmed for. It's refused when that
+/// can't be read on a platform that reuses ids.
 pub(crate) async fn same_machine(
     sh: &Shared,
     s: &Session,

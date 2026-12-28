@@ -1,6 +1,6 @@
 //! An in-memory provider with a handful of believable VMs. Power operations finish at once
 //! (unless a test asks for [`MockProvider::slow_tasks`]) and are announced on the change feed.
-//! Used by the UI before real providers exist, by headless snapshots, and by tests of UI gating.
+//! Used by demo mode, headless snapshots and UI tests.
 //!
 //! Known limits: a slow task is announced Running on the feed and never ends there, and
 //! `watch` yields a task's whole sequence at once, so a test can't keep a task running across a

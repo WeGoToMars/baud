@@ -15,7 +15,7 @@ Native desktop VM manager for **VMware Cloud Director**, **Proxmox VE**, and **v
 - **Console links**: Open `vmrc://` links from Cloud Director's "Launch VM Remote Console" and the ESXi Host Client's "Launch remote console".
 - **Provisioning**: Create VMs from scratch, ISOs, disk images, or OVF/OVA packages (with size and property options on Cloud Director and vSphere), and upload ISOs.
 - **Monitoring and notes**: Track live tasks, history, resource usage, guest tools, and Markdown notes.
-- **Security**: All credentials are saved in OS keychain.
+- **Security**: Credentials are stored in the OS keychain or read from files you name, never from the config itself.
 - **MCP server**: Optional local agent endpoint (`127.0.0.1`) with per-action, per-connection, and per-VM approvals.
 
 ## Supported platforms
@@ -74,7 +74,7 @@ user = "administrator@vsphere.local"
 
 - **Secrets**: Stored in the OS keychain or referenced via `password_file` / `secret_file` (inline passwords are rejected).
 - **Capture & favorites**: Stored in `[capture]` and `[favorites]` in `connections.toml` and managed in the UI.
-- **vmrc:// links**: Opened by baud when no other app opens them. If another app (such as VMware Remote Console) has them, baud asks at each launch until you choose, and saves the choice in `[links]`. A build from source doesn't take them by itself. Change it in **About baud** (the app menu on macOS, the foot of the sidebar elsewhere).
+- **vmrc:// links**: Opened by baud when no other app handles them. If another app (such as VMware Remote Console) does, baud asks at each launch until you choose, and saves the choice in `[links]`. Debug builds never claim the links on their own. Change this in **About baud** (the app menu on macOS, the bottom of the sidebar elsewhere).
 - **Update check**: **About baud** checks GitHub for a newer release each time it opens.
 - **Logs**: Written to `baud.log` in `~/Library/Logs/baud` (macOS), `%LOCALAPPDATA%\baud\Logs` (Windows), or `~/.local/state/baud/logs` (Linux); filter with `BAUD_LOG`.
 
@@ -83,7 +83,7 @@ user = "administrator@vsphere.local"
 A console you open from the machine list opens in the main window. Its toolbar moves it to picture-in-picture, to a pop-out window, or into a tab with **Open in a tab**: beside the only pop-out, into one you pick when there are several, or into a new pop-out when there are none. Opening a console that's already open shows it. Up to four consoles can be open outside the main window.
 
 - **Switch**: Click a tab, or press ⌘⇧] and ⌘⇧[ on macOS, or Ctrl+Page Down and Ctrl+Page Up on Windows and Linux. Drag a tab to reorder it.
-- **Move**: Right-click a tab (or press the Menu key or Shift+F10) for **Move to new window**, **Move to** another pop-out, **Picture in picture**, **Return to main window**, or **Close**. A move keeps the connection and any recording. Opening another console while the main window's records moves the recording to a window of its own. A console from a `vmrc://` link that opened in a window of its own can't go to the main window.
+- **Move**: Right-click a tab (or press the Menu key or Shift+F10) for **Move to new window**, **Move to** another pop-out, **Picture in picture**, **Return to main window**, or **Close**. A move keeps the connection and any recording. Opening another console while the main window is recording moves the recording to its own window. A console from a `vmrc://` link that opened in a window of its own can't go to the main window.
 - **Close**: Closing a pop-out with more than one live console, or with a recording, asks first. **Cancel** leaves them all running.
 - **Background tabs**: Their connections, recordings, clipboard text, and typing carry on. Only the tab shown gets your keys and pointer.
 - **Send all keys to the machine** (in **Console view options**): The system's shortcuts go to the guest too (⌘Tab, ⌘Space, and ⌘Q on macOS; Alt+Tab and the Windows or Super key on Windows and Linux), with the window's keys and the tab keys. Switch tabs with the pointer. On macOS, allow baud in **System Settings → Privacy & Security → Accessibility** first; some Linux desktops ask first, and others keep their own shortcuts.

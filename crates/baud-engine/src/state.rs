@@ -111,12 +111,14 @@ pub struct Platform {
     pub groups: bool,
 }
 
-/// Which machine a confirmation was shown for. The engine refuses the change once the VM's
-/// record is another ([`VmView::record`]), and, for `identity` (`ActionSet::identity`), once
-/// the platform says the VM was made again under the same id. For a group, `record` names its
-/// machines, and the change is refused once the platform lists others. `Seen::default()`
-/// checks nothing, so a change that can't be undone is refused with it wherever the platform
-/// gives ids out again, and so is deleting a group, or a VM that would take its group with it.
+/// What a confirmation was shown for. The engine refuses the change if the VM's record is now
+/// another ([`VmView::record`]), or if `identity` (`ActionSet::identity`) shows the VM was made
+/// again under the same id. For a group, `record` names its machines, and the change is refused
+/// if the platform lists others.
+///
+/// `Seen::default()` holds nothing to check. With it, these are refused: changes that can't be
+/// undone on platforms that reuse ids, deleting a group, and deleting a VM that would take its
+/// group with it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
     pub record: Option<u64>,

@@ -590,9 +590,9 @@ impl<'a> Job<'a> {
         Ok(plan_from_metadata(&meta, storage, file))
     }
 
-    /// Stops (if running) and destroys the VM this call made, with its disks. A VM with another
-    /// UUID is someone else's and stays. One whose UUID can't be read stays too, and that's an
-    /// error: it may be this call's.
+    /// Stops (if running) and deletes the VM this call made, with its disks. A VM with another
+    /// UUID is someone else's and is left alone. If the UUID can't be read, the VM is left alone
+    /// too, and this returns an error, because it may be this call's.
     async fn destroy(&self, vm: &NewGuest) -> Result<()> {
         let vmid = vm.vmid;
         let path = guest_path(&self.node, GuestType::Qemu, vmid);

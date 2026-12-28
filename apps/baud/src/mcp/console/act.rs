@@ -48,7 +48,7 @@ pub struct ActParams {
     pub actions: Vec<Action>,
     /// Return a screenshot afterwards: true unless given.
     pub screenshot: Option<bool>,
-    /// Wait for the screen to be still this long before that screenshot: 500 unless given.
+    /// Milliseconds the screen must be still before that screenshot: 500 unless given.
     #[schemars(range(max = SCREEN_SETTLE_MOST_MS))]
     pub settle_ms: Option<u64>,
 }

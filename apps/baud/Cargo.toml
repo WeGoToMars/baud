@@ -60,8 +60,8 @@ subtle = "2.6"
 ring.workspace = true
 tokio-util = "0.7"
 
-# About baud's vmrc:// switch gives the links back to the app baud 0.2.0 saved on macOS, which
-# Rune can't (NSWorkspace, with the objc2 crates Rune already builds).
+# Gives vmrc:// links back to the app that baud 0.2.0 saved on macOS. Rune can't do this, so it
+# uses NSWorkspace through the objc2 crates Rune already builds.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSWorkspace"] }

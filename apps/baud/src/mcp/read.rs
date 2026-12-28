@@ -54,7 +54,7 @@ impl Handler {
 
     /// One machine and the parts of it asked for.
     #[tool(
-        description = "Shows one machine: its vm_list summary plus the parts named in `include`: actions (each allowed, denied with why, or unknown; its class; and whether the owner's settings let an agent run it, ask first, or block it), about (notes, facts, creation), hardware (with limits), boot, media (CD/DVD drives), network (adapters), snapshots, history (recent tasks), guest (tools, hostname, OS), leases and usage. Parts are read and waited for, up to 15 s; one that couldn't be read is under `errors`.",
+        description = "Shows one machine: its vm_list summary and the parts named in `include`. actions: whether each is allowed, denied (with why) or unknown, its class, and whether the owner's settings let an agent run it, ask first, or block it. about: notes, facts, creation. hardware: with limits. boot. media: CD/DVD drives. network: adapters. snapshots. history: recent tasks. guest: tools, hostname, OS. leases. usage. Waits up to 15 s for the parts. Any that couldn't be read are under `errors`.",
         input_schema = input::<details::VmGetParams>(),
         annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
@@ -530,7 +530,7 @@ pub struct CancelParams {
 
 /// Stops one of this app's uploads or new machines as the Activity list's ✕ does
 /// (`CancelTransfer`, which cleans up on the server), then waits for it to stop. One this agent
-/// didn't start needs the owner's leave (`Key::CancelTransfer`). A server's
+/// didn't start needs the owner's permission (`Key::CancelTransfer`). A server's
 /// task is never canceled: that's a person's to do.
 pub async fn activity_cancel(b: &Bridge, p: CancelParams) -> Result<Value, ToolError> {
     let ours = p.id.strip_prefix("transfer/").and_then(|n| n.parse().ok());

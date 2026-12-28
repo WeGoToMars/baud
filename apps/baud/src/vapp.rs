@@ -180,7 +180,7 @@ pub fn card_menu(g: &VmGroup, s: &State, place: Place, k: &Kit, layer: &mut Vec<
 /// Why the vApp's details couldn't be read, with Retry.
 fn unread(group: &ObjectRef, why: &str, k: &Kit) -> El {
     let retry = Command::LoadGroup(group.clone());
-    let says = text("Couldn’t read the vApp")
+    let says = text("Couldn't read the vApp")
         .font(k.ty.small)
         .color(k.c.text_muted)
         .wrap()
@@ -209,7 +209,7 @@ type Entry = (
 const DISCARD: [Entry; 1] = [(
     Action::DiscardSuspended,
     "vapp-discard",
-    "Discard vApp’s suspended state",
+    "Discard vApp's suspended state",
     "Its suspended machines lose their saved memory",
     |s, g| confirm(s, g, GroupChange::DiscardSuspended),
 )];

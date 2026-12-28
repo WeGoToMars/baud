@@ -4,13 +4,13 @@
 //! 1. finds the listed machine, and refuses what the platform says can't be done to it now
 //!    ([`possible`]), or can't be done with these parameters ([`refuse`]), before anyone is
 //!    asked;
-//! 2. takes leave from [`Bridge::permit`] once, before it touches anything;
+//! 2. gets permission from [`Bridge::permit`] once, before it touches anything;
 //! 3. hands the change to the engine's typed call with the machine as it was before any ask
 //!    ([`Leave::seen`](super::permit::Leave)), so a machine made again meanwhile is refused;
 //! 4. waits for the platform's task ([`TASK_WAIT`]), then for baud's list to show what it did
 //!    ([`LIST_WAIT`]), and answers with the machine as `vm_list` shows it ([`Changed`]).
 //!
-//! None of them takes more than one step, so leave is checked once.
+//! None of them takes more than one step, so permission is checked once.
 //!
 //! A canceled call stops waiting, but a task already sent runs on, as when the owner closes a
 //! dialog. A failure is the agent's error, and shows with the call in Agents → Calls.
@@ -51,7 +51,7 @@ const TASK_WAIT: Duration = if cfg!(test) {
 impl Handler {
     /// Powers a machine.
     #[tool(
-        description = "Powers a VM: `on`; `shutdown` and `reboot`, which ask its guest; `suspend`; `resume`; `off` and `reset`, which cut the power at once and lose unsaved work in the guest. `into_firmware_setup` with `on` stops it in its BIOS or UEFI setup. Returns the machine as vm_list shows it, or `state: \"running\"` and what to wait_for; `wait: false` returns once the change is sent.",
+        description = "Changes a VM's power: `on`, `off`, `shutdown`, `reboot`, `reset`, `suspend` or `resume`. `shutdown` and `reboot` ask the guest. `off` and `reset` cut the power at once and lose unsaved work in the guest. `into_firmware_setup` with `on` stops it in its BIOS or UEFI setup. Returns the machine as vm_list shows it, or `state: \"running\"` and what to wait_for. `wait: false` returns once the change is sent.",
         input_schema = input::<PowerParams>(),
         annotations(destructive_hint = true, open_world_hint = false)
     )]
@@ -65,7 +65,7 @@ impl Handler {
 
     /// Deletes a machine.
     #[tool(
-        description = "Deletes a VM and its disks; it can't be undone. The VM must be off. On Cloud Director, deleting a vApp's last VM deletes the vApp too. If it returns `state: \"running\"`, wait_for until \"gone\".",
+        description = "Deletes a VM and its disks; it can't be undone. The VM must be off. On Cloud Director, deleting a vApp's last VM deletes the vApp too. If it returns `state: \"running\"`, call wait_for with `until: \"gone\"`.",
         input_schema = input::<DeleteParams>(),
         annotations(destructive_hint = true, open_world_hint = false)
     )]
@@ -349,7 +349,7 @@ fn powered_on(b: &Bridge, vm: &ObjectRef) -> bool {
     (b.app().row(vm)).is_some_and(|r| r.vm.power == PowerState::On)
 }
 
-/// Takes leave for `need` once, then hands the change to the engine through `send` with the
+/// Gets permission for `need` once, then hands the change to the engine through `send` with the
 /// machine as it was before any ask ([`Leave::seen`](super::permit::Leave)), as [`change`]
 /// does. Once the platform's task ends, it waits for baud's list to let go of the machine
 /// (`op`): the engine reads again what the change touched first. While the task still runs it
@@ -374,7 +374,7 @@ async fn apply(
     Ok(changed(b, &vm, "done", format!("{doing}: done."), None))
 }
 
-/// Takes leave for `need` once, then hands the change to the engine through `send` with the
+/// Gets permission for `need` once, then hands the change to the engine through `send` with the
 /// machine or group as it was before any ask ([`Leave::seen`](super::permit::Leave)), so one
 /// made again meanwhile is refused, and waits for its platform task as [`change`] does.
 async fn sent(

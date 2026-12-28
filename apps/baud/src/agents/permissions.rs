@@ -1,10 +1,10 @@
-//! Permissions: what agents may do everywhere, on a connection or on one machine. The
-//! places are on the left, connections with the machines that have rules (or match the search).
-//! On the right is the mode, or a machine's console access, over one row per action key: what
-//! applies without a rule there, then Allow, Ask or Deny. What Default does is said once, above
-//! the rows it applies to. A row decided by a rule set further out (on the connection or
-//! Everywhere) names that rule. A change holds at once
-//! and is saved; while a save fails, what it didn't keep says "Not saved".
+//! Permissions: what agents may do everywhere, on a connection or on one machine.
+//!
+//! Places are on the left: connections, with the machines that have rules or match the search.
+//! The right shows the mode, or a machine's console access, over one row per action key: what
+//! applies without a rule there, then Allow, Ask or Deny. What Default does is explained once,
+//! above its rows. A row decided by a rule on the connection or Everywhere names that rule.
+//! Changes apply at once and are saved. Any that couldn't be saved show "Not saved".
 
 use std::time::Instant;
 
@@ -317,8 +317,8 @@ fn settings(s: &State, k: &Kit) -> El {
     out
 }
 
-/// Whether a rule for `key` can hold at `shown`. Canceling an upload or new machine is decided
-/// on the connection, and so is starting one, but for a group's rules on what goes into it.
+/// Whether a rule for `key` can apply at `shown`. Canceling an upload or new machine is decided
+/// per connection. So is starting one, except that a group's rules apply to what goes into it.
 fn applies(app: &AppState, shown: &Shown, key: Key) -> bool {
     match (shown, key) {
         (Shown::Machine(_), Key::CancelTransfer) => false,
@@ -358,7 +358,7 @@ fn mode_everywhere(s: &State, k: &Kit) -> El {
         } else {
             ButtonVariant::Danger
         })
-        .help("Full access everywhere until baud quits, other people's machines included")
+        .help("Full access everywhere until baud quits, other people's machines included. Rules still apply.")
         .on_press(|s: &mut State| {
             s.mcp.settings.policy.yolo ^= true;
             crate::mcp::settle(s);

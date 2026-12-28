@@ -465,9 +465,9 @@ pub trait Provisioning: Send + Sync {
     /// (a VCD vApp holding only this VM), the container goes as well. The task ends once the
     /// VM is gone; the change feed or the next read then drops it.
     ///
-    /// With `was`, what the user confirmed is checked again on the last reads before the
-    /// delete goes out, and it's refused ([`VM_CHANGED`], [`VAPP_GOES_TOO`]) once that differs.
-    /// No platform takes the condition with the delete itself, so a moment stays between them.
+    /// With `was`, what the user confirmed is checked again just before the delete is sent. If it
+    /// changed, the delete is refused ([`VM_CHANGED`], [`VAPP_GOES_TOO`]). No platform can check
+    /// and delete in one step, so a change right after the check is missed.
     async fn delete_vm(&self, vm: &ObjectRef, was: Option<&Confirmed>) -> Result<TaskHandle> {
         let _ = (vm, was);
         Err(Error::Unsupported {

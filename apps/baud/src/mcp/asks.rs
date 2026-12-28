@@ -25,9 +25,9 @@ pub const TOO_MANY: &str = "Too many requests wait for the owner in baud; wait f
 /// Why nothing can be set for one machine: its identity couldn't be read.
 pub const NO_MACHINE: &str = "Can't be set for this machine alone";
 
-/// Which call an ask is for. The same tool, arguments and machine make the same call. A
-/// machine made again under the same id, or edited since, is another, and so is a group with
-/// other machines ([`Seen`]); and a snapshot's name can come to mean another snapshot.
+/// Which call an ask is for: its tool, arguments, machine, [`Seen`] state and snapshot. A
+/// replaced or edited machine, a group with other machines, or another snapshot with the same
+/// name makes it a different call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fingerprint {
     tool: String,

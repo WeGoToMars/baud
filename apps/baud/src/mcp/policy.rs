@@ -269,10 +269,9 @@ pub struct Rule {
 }
 
 impl Rule {
-    /// Whether it holds where it names, as `app` knows that now and as [`decide`] sees it: a
-    /// machine's rule not for another machine made since under the id, and while the machine's
-    /// identity can't be read, only one that asks or blocks. Until its permissions are read, it
-    /// shows as it is.
+    /// Whether this rule applies to its target now, as [`decide`] sees it. A machine's rule
+    /// doesn't apply to another machine with the same id. While the identity can't be read,
+    /// only Ask and Deny apply. Until the permissions are read, it counts as applying.
     pub fn holds(&self, app: &AppState) -> bool {
         match &self.scope {
             Scope::Machine { vm, identity, .. } => {
@@ -283,16 +282,16 @@ impl Rule {
         }
     }
 
-    /// Whether this rule, made for the machine whose identity was `made_for`, holds for one read
-    /// as `now`. While that can't be read, a rule that allows doesn't: it may be another
-    /// machine. One that asks or blocks does: it may be the same.
+    /// Whether a rule made for the identity `made_for` applies to a machine that now has the
+    /// identity `now`: when they're the same. If `now` can't be read, Ask and Deny apply too,
+    /// but Allow doesn't, as it may be another machine.
     fn reaches(&self, made_for: Option<u64>, now: Option<u64>) -> bool {
         same(made_for, now) || now.is_none() && self.value != Value::Allow
     }
 
-    /// Whether it allows without naming which machine, where the platform gives ids out again
-    /// (`reuses_ids`): written by hand, it would allow the id's next machine too, so it never
-    /// holds. One that asks or blocks does.
+    /// Whether it's a hand-written Allow without an identity, on a platform that reuses ids.
+    /// Such a rule never applies, since it would also allow the next machine with that id. Ask
+    /// and Deny rules without one do apply.
     fn unsure(&self, made_for: Option<u64>, reuses_ids: bool) -> bool {
         reuses_ids && made_for.is_none() && self.value == Value::Allow
     }
@@ -458,8 +457,8 @@ impl Decision {
 /// quits but wasn't saved.
 pub type Save = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
-/// What baud changed since its last save, which is all the next one writes: what the owner changed in the
-/// file by hand meanwhile stays.
+/// What baud changed since its last save. The next save writes only this, so edits made to the
+/// file by hand are kept.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Touched {
     pub mode: bool,
@@ -520,9 +519,9 @@ impl Policy {
         self.save()
     }
 
-    /// Console access to `machine` until `until`; never saved. It takes the place of an Always,
-    /// which the write drops, and a rule that asks or blocks holds again after it. `None`, and
-    /// nothing changes, where no rule can name the machine ([`Machine::scope`]).
+    /// Allows console access to `machine` until `until`, without saving it. This removes a saved
+    /// Allow rule. A saved Ask or Deny applies again afterwards. Returns `None`, changing
+    /// nothing, if no rule can name the machine ([`Machine::scope`]).
     pub fn grant_console(&mut self, machine: &Machine, until: Instant) -> Option<Save> {
         let scope = machine.scope()?;
         let always = |r: &Rule| r.until.is_none() && r.value == Value::Allow;
@@ -640,14 +639,17 @@ impl Policy {
     }
 }
 
-/// Run, ask or refuse `call`. The closest rule for its key wins; with none, the connection's
-/// mode decides, else the mode everywhere. A group's machines' own rules for the key hold too,
-/// and so does a rule that asks or blocks for a machine whose identity can't be read now, so
-/// the strictest wins: a machine's Deny also stops its group's. When the call reads a file
-/// on this computer too, `upload_local` is decided the same way, and so is `others` when
-/// someone else's machine is touched, its members' rules included; the strictest wins. Timed
-/// console access that ran out by `now` ends here. A rule for a machine that was made again
-/// under the same id doesn't hold, but stays: `call` may be the older of the two.
+/// Decides whether `call` runs, asks or is refused.
+///
+/// The closest rule for its key wins, then the connection's mode, then the mode everywhere.
+/// These can only make the answer stricter:
+/// - For a group, its machines' own rules.
+/// - For a machine whose identity can't be read now, its Ask and Deny rules.
+/// - `upload_local`, when the call reads a file on this computer.
+/// - `others`, when it touches someone else's machine.
+///
+/// Expired console grants are removed here. A rule for another machine that had the same id is
+/// skipped but kept, since `call` may be older than the rule.
 pub fn decide(call: &Call, p: &mut Policy, now: Instant) -> Decision {
     let machine = call.machine.as_ref();
     p.rules.retain(|r| r.until.is_none_or(|t| now < t));

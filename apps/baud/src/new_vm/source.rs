@@ -224,7 +224,7 @@ pub fn describe(image: &LocalImage) -> String {
 /// probe sniffs content, so the extensions only steer.
 pub(crate) type Kinds = (&'static str, &'static str, &'static [&'static str]);
 
-/// Everything `probe` reads.
+/// Every kind of file `probe` recognizes. It refuses VHD, VHDX and VDI, and says why.
 const IMAGES: Kinds = (
     "Choose an ISO, disk image or appliance",
     "ISOs, disk images and appliances",

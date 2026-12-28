@@ -4,7 +4,7 @@
 //! the window's. In order:
 //! 1. reads where new machines can go on the connection, and refuses what doesn't fit there
 //!    before anyone is asked;
-//! 2. takes leave once ([`Bridge::permit`]): `create_vm` on where the machine goes, whose vApp's
+//! 2. gets permission once ([`Bridge::permit`]): `create_vm` on where the machine goes, whose vApp's
 //!    owner and machines count for `others`, plus `upload_local` when it reads a file on this
 //!    computer; `upload_local` on the store for an upload;
 //! 3. only then reads the local file. The ask names it by its path: nothing on this computer is
@@ -53,7 +53,7 @@ use crate::new_vm::stores_for;
 impl Handler {
     /// Makes a machine.
     #[tool(
-        description = "Makes a new VM where vm_create_options says it can go, from `source`: a blank disk booting an ISO from iso_list (`iso`) or one on this computer that baud uploads first (`local_iso_path`); a disk image on this computer (qcow2, VMDK, VHD, VHDX, VDI or raw, gzipped too); or an OVA. Paths are full paths to one file. Returns the new VM's id, or `state: \"running\"` and its activity id.",
+        description = "Creates a VM at a place from vm_create_options. `source` is one of: a blank disk, which can boot an ISO from iso_list (`iso`) or one on this computer that baud uploads first (`local_iso_path`); a disk image on this computer (qcow2, VMDK or raw, gzipped too); or an OVA. Give the full path to one file. Returns the new VM's id, or `state: \"running\"` and its activity id.",
         input_schema = input::<CreateParams>(),
         annotations(destructive_hint = false, open_world_hint = false)
     )]
@@ -86,7 +86,7 @@ impl Handler {
 pub struct CreateParams {
     /// Connection id or name.
     pub connection: String,
-    /// The new VM's name; vm_create_options says what's made of it.
+    /// The new VM's name. vm_create_options has the platform's naming rules.
     pub name: String,
     /// Where it goes: a place's id or name from vm_create_options; the first place unless given.
     pub place: Option<String>,
@@ -94,10 +94,10 @@ pub struct CreateParams {
     pub storage: Option<String>,
     /// The place's network for its adapter, by id or name; the place's first unless given.
     pub network: Option<String>,
-    /// 2 unless given, or an appliance's own.
+    /// Number of CPUs: 2 unless given, or the appliance's own.
     #[schemars(range(min = 1))]
     pub cpus: Option<u32>,
-    /// 4096 unless given, or an appliance's own; rounded to 4 MiB.
+    /// Memory in MiB, rounded to 4: 4096 unless given, or the appliance's own.
     #[schemars(range(min = NEW_VM_MEMORY_MIN_MIB))]
     pub memory_mib: Option<u64>,
     /// Guest OS type ID from vm_create_options, or any ID the platform accepts. Defaults to the
