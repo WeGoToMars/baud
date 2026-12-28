@@ -121,7 +121,12 @@ async fn remove(p: &VcdProvider, vm: &ObjectRef, name: &str) -> Result<()> {
         wait(p, p.power(vm, PowerOp::Off).await?, "power off").await?;
     }
     let prov = p.provisioning().unwrap();
-    wait(p, prov.delete_vm(vm).await?, &format!("delete {name}")).await?;
+    wait(
+        p,
+        prov.delete_vm(vm, None).await?,
+        &format!("delete {name}"),
+    )
+    .await?;
     match p.get_vm(vm).await {
         Err(Error::NotFound { .. } | Error::NotFoundOrForbidden { .. }) => Ok(()),
         Ok(_) => Err(fail(format!("{name} is still there"))),
@@ -1246,7 +1251,7 @@ async fn provisioning() {
                             .map(|n| format!("{prefix}-{n}"));
                         assert_eq!(members().await?, all);
                         for (vm, left) in [(&second, 3), (&third, 2), (&fourth, 1), (&first, 0)] {
-                            wait(p, prov.delete_vm(vm).await?, "delete").await?;
+                            wait(p, prov.delete_vm(vm, None).await?, "delete").await?;
                             let vapps = records(p, "vApp", &vapp).await?.len();
                             assert_eq!(
                                 (vapps, members().await?.len()),
@@ -1433,6 +1438,20 @@ async fn leftovers() {
             if test.is_empty() || !test.bytes().all(|b| b.is_ascii_lowercase()) {
                 return Err(fail("BAUD_VCD_REMOVE names a scratch VM: baud-test-<test>"));
             }
+            // The vApp a killed `groups` run left, its VMs with it.
+            if name == "baud-test-vapp" {
+                let me = p.info().principal.name.clone();
+                for r in records(p, "vApp", "baud-test-vapp*").await? {
+                    let urn = r["href"].as_str().and_then(crate::convert::vapp_urn_of);
+                    if let Some(urn) = urn
+                        && r["ownerName"].as_str() == Some(me.as_str())
+                    {
+                        let kind = baud_core::ObjectKind::VmGroup;
+                        drop_vapp(p, &ObjectRef::new(p.info().conn, kind, urn), &name).await?;
+                        println!("removed the vApp {}", r["name"]);
+                    }
+                }
+            }
             for vm in p.list_vms(true).await?.iter().filter(|v| v.name == name) {
                 remove(p, &vm.r#ref, &name).await?;
                 println!("removed {name}");
@@ -1590,8 +1609,8 @@ async fn vapp_controls(p: &VcdProvider, group: &ObjectRef, prefix: &str) -> Resu
         );
         Ok::<_, Error>(d)
     };
-    let run = async |change: C| wait(p, g.apply(group, &change).await?, change.label()).await;
-    let refused = async |change: C| match g.apply(group, &change).await {
+    let run = async |change: C| wait(p, g.apply(group, &change, None).await?, change.label()).await;
+    let refused = async |change: C| match g.apply(group, &change, None).await {
         Err(e) => {
             println!("  {} refused: {}", change.label(), e.user_message());
             Ok(())
@@ -1664,7 +1683,7 @@ async fn vapp_controls(p: &VcdProvider, group: &ObjectRef, prefix: &str) -> Resu
     );
     let mine = users.iter().find(|u| u.name.eq_ignore_ascii_case(me));
     let mine = mine.ok_or_else(|| fail("the user isn't among the org's users"))?;
-    let owner = g.apply(group, &C::Owner(mine.id.clone())).await?;
+    let owner = g.apply(group, &C::Owner(mine.id.clone()), None).await?;
     println!("  owner change: {:?}", owner.info.state);
     let limits = g.lease_limits(group).await?;
     println!(
@@ -1734,7 +1753,7 @@ async fn vapp_controls(p: &VcdProvider, group: &ObjectRef, prefix: &str) -> Resu
     show("snapshot removed").await?;
 
     // Power.
-    let on = g.apply(group, &C::Power(PowerOp::On)).await?;
+    let on = g.apply(group, &C::Power(PowerOp::On), None).await?;
     let raw: Value = p.inner.client.get(&vapp, "lab vapp").await?;
     let running = crate::provisioning::list(&raw, "/tasks/task").len();
     println!(
@@ -1747,7 +1766,7 @@ async fn vapp_controls(p: &VcdProvider, group: &ObjectRef, prefix: &str) -> Resu
         name: d.name.clone(),
         description: d.description.clone().unwrap_or_default(),
     };
-    match g.apply(group, &same).await {
+    match g.apply(group, &same, None).await {
         Err(e) => println!(
             "  {} while busy refused: {}",
             same.label(),
@@ -1819,7 +1838,7 @@ async fn vapp_controls(p: &VcdProvider, group: &ObjectRef, prefix: &str) -> Resu
         return Err(fail("the canceled add left its VM or changed the vApp"));
     }
     // Deleting one VM of a grown vApp deletes only that VM.
-    wait(p, prov.delete_vm(&c).await?, "delete -c").await?;
+    wait(p, prov.delete_vm(&c, None).await?, "delete -c").await?;
     let d = show("-c deleted").await?;
     if d.machines.len() != 2 {
         return Err(fail("deleting -c took more than -c"));
@@ -1889,7 +1908,7 @@ async fn drop_vapp(p: &VcdProvider, group: &ObjectRef, prefix: &str) -> Result<(
             .into_iter()
             .find(|c| d.actions.allows(c.action()))
             .ok_or_else(|| fail("the vApp can't be deleted now"))?;
-        wait(p, g.apply(group, &change).await?, change.label()).await?;
+        wait(p, g.apply(group, &change, None).await?, change.label()).await?;
     }
     Err(fail("the vApp is still there"))
 }

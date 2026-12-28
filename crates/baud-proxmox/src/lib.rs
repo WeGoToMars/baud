@@ -531,6 +531,7 @@ impl Provider for ProxmoxProvider {
         // where there is one: containers and older VMs have none.
         let config = config.ok();
         set.revision = convert::revision(config.as_ref());
+        set.name = config.as_ref().and_then(convert::config_name);
         set.identity = config.and_then(|c| {
             let ctime = convert::ctime_from_meta(c.get("meta")?.as_str()?)?;
             Some(ctime.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())

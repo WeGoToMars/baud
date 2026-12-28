@@ -328,7 +328,7 @@ async fn notes() {
         println!("created {NAME}");
         let outcome = AssertUnwindSafe(lab::notes(p, &vm)).catch_unwind().await;
         let cleanup = async {
-            wait(p, prov.delete_vm(&vm).await?, "delete").await?;
+            wait(p, prov.delete_vm(&vm, None).await?, "delete").await?;
             lab::gone(p, NAME).await
         };
         settle(outcome, cleanup.await)
@@ -344,7 +344,7 @@ async fn remove(p: &VsphereProvider, vm: &ObjectRef) -> Result<()> {
             if p.get_vm(vm).await?.summary.power != PowerState::Off {
                 wait(p, p.power(vm, PowerOp::Off).await?, "power off").await?;
             }
-            wait(p, prov.delete_vm(vm).await?, "delete").await
+            wait(p, prov.delete_vm(vm, None).await?, "delete").await
         };
         match attempt.await {
             Err(e)
@@ -1117,7 +1117,7 @@ async fn provisioning() {
                     wait(p, p.power(vm, PowerOp::Off).await?, "power off").await?;
                 }
                 let what = format!("delete {}", s.name);
-                wait(p, prov.delete_vm(vm).await?, &what).await?;
+                wait(p, prov.delete_vm(vm, None).await?, &what).await?;
             }
             for iso in &isos {
                 prov.delete_iso(iso).await?;

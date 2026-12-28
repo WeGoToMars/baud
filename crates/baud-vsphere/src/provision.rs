@@ -31,9 +31,9 @@ use baud_core::tuning::{
     VSPHERE_PRIV_BATCH,
 };
 use baud_core::{
-    DELETE_NEEDS_OFF, Error, ImageKind, IsoImage, NewVm, NewVmOptions, ObjectKind, ObjectRef,
-    Outage, Phase, Progress, Provisioning, Result, TaskHandle, Upload, VmSource, clean_name,
-    size_label,
+    Confirmed, DELETE_NEEDS_OFF, Error, ImageKind, IsoImage, NewVm, NewVmOptions, ObjectKind,
+    ObjectRef, Outage, Phase, Progress, Provisioning, Result, TaskHandle, Upload, VmSource,
+    clean_name, size_label,
 };
 use baud_image::{Meter, Outgoing};
 use futures::StreamExt as _;
@@ -613,7 +613,8 @@ impl Provisioning for VsphereProvider {
 
     /// `Destroy_Task`, which deletes the VM's files with it. Only a powered-off VM or a
     /// template; a suspended one is refused too.
-    async fn delete_vm(&self, vm: &ObjectRef) -> Result<TaskHandle> {
+    /// Nothing confirmed to check: a moref never names another VM, and no group goes with it.
+    async fn delete_vm(&self, vm: &ObjectRef, _: Option<&Confirmed>) -> Result<TaskHandle> {
         let inner = &self.inner;
         let op = "delete vm";
         inner.writable("deleting VMs")?;

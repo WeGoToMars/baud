@@ -43,8 +43,8 @@ mod upload;
 
 use baud_core::tuning::{SERVER_TASK_LIMIT, VCD_PAGE};
 use baud_core::{
-    Error, GuestOs, ImageKind, ImageStore, IsoImage, Media, NewVm, NewVmOptions, ObjectRef,
-    OsFamily, Phase, Progress, Provisioning, Result, TaskHandle, Upload, clean_name,
+    Confirmed, Error, GuestOs, ImageKind, ImageStore, IsoImage, Media, NewVm, NewVmOptions,
+    ObjectRef, OsFamily, Phase, Progress, Provisioning, Result, TaskHandle, Upload, clean_name,
 };
 use serde_json::Value;
 
@@ -358,8 +358,8 @@ impl Provisioning for VcdProvider {
     }
 
     /// Off only; deletes the vApp instead when the VM is its only one.
-    async fn delete_vm(&self, vm: &ObjectRef) -> Result<TaskHandle> {
-        self.delete(vm).await
+    async fn delete_vm(&self, vm: &ObjectRef, was: Option<&Confirmed>) -> Result<TaskHandle> {
+        self.delete(vm, was).await
     }
 }
 

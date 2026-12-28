@@ -111,6 +111,9 @@ pub struct ActionSet {
     /// What a change that can't be undone checks instead: every object has one, where only some
     /// have an `identity` (a Proxmox container has no creation time).
     pub revision: Revision,
+    /// The object's name, from the same read as `revision`: the list, read apart, may still
+    /// show an earlier object's. `None` where `revision` isn't needed or it has no name.
+    pub name: Option<String>,
     /// Cloud Director deletes a vApp with its last VM: the name of the vApp deleting this VM
     /// may take with it.
     pub deletes_group: Option<String>,

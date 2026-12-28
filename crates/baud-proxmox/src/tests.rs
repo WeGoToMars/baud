@@ -2,13 +2,13 @@
 //! refuses.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use baud_core::{
-    AuthError, ConnectionId, Error, ImageKind, LocalImage, NewVm, ObjectKind, ObjectRef, PowerOp,
-    Progress, Provider, Provisioning, TaskRef, Trust, VmSource, conformance,
+    AuthError, Confirmed, ConnectionId, Error, ImageKind, LocalImage, NewVm, ObjectKind, ObjectRef,
+    PowerOp, Progress, Provider, Provisioning, Revision, TaskRef, Trust, VmSource, conformance,
 };
 use baud_net::testing::{CERT_SHA256, Req, Resp, Sessions, tls_server};
 use secrecy::SecretString;
@@ -952,6 +952,7 @@ async fn a_disk_is_imported_then_its_upload_removed_and_the_disk_grown() {
     let calls = Arc::new(Mutex::new(Vec::<String>::new()));
     let seen = calls.clone();
     let uploaded = Mutex::new(String::new());
+    let smbios = Mutex::new(String::new());
     let url = tls_server(move |req| {
         let call = |what: &str| seen.lock().unwrap().push(format!("{what} {}", req.body));
         match (req.method.as_str(), api(req)) {
@@ -982,6 +983,9 @@ async fn a_disk_is_imported_then_its_upload_removed_and_the_disk_grown() {
                 )))
             }
             ("POST", "nodes/pve1/qemu") => {
+                *smbios.lock().unwrap() = url::form_urlencoded::parse(req.body.as_bytes())
+                    .find(|(k, _)| k == "smbios1")
+                    .map_or(String::new(), |(_, v)| v.into_owned());
                 call("create");
                 data(json!(UPID))
             }
@@ -990,7 +994,8 @@ async fn a_disk_is_imported_then_its_upload_removed_and_the_disk_grown() {
                 data(json!(null))
             }
             ("GET", "nodes/pve1/qemu/100/config") => {
-                data(json!({"scsi0": "local-lvm:vm-100-disk-0,iothread=1,size=1M"}))
+                let smbios = smbios.lock().unwrap().clone();
+                data(json!({"scsi0": "local-lvm:vm-100-disk-0,iothread=1,size=1M", "smbios1": smbios}))
             }
             ("PUT", "nodes/pve1/qemu/100/resize") => {
                 call("resize");
@@ -1120,6 +1125,8 @@ async fn notes_are_the_guests_description() {
 enum Holder {
     /// The VM this call made, left behind.
     Ours,
+    /// It, until it's stopped; then someone else's.
+    OursUntilStopped,
     /// Someone else's: PVE frees the id when a create fails, and the next VM gets it.
     Other,
     Nobody,
@@ -1139,6 +1146,7 @@ async fn failing_node(
     let calls = Arc::new(Mutex::new(Vec::<String>::new()));
     let seen = calls.clone();
     let smbios = Mutex::new(String::new());
+    let stopped = AtomicBool::new(false);
     let url = tls_server(move |req| {
         let path = api(req).to_owned();
         if req.method != "GET" {
@@ -1166,8 +1174,11 @@ async fn failing_node(
                 data(json!(format!("{NODE}:qmcreate:100:audit@pve!t:")))
             }
             ("GET", "nodes/pve1/qemu/100/config") => match holder {
+                Holder::OursUntilStopped if !stopped.load(SeqCst) => {
+                    data(json!({"smbios1": *smbios.lock().unwrap()}))
+                }
                 Holder::Ours => data(json!({"smbios1": *smbios.lock().unwrap()})),
-                Holder::Other => {
+                Holder::Other | Holder::OursUntilStopped => {
                     data(json!({"smbios1": "uuid=0b6fd2a5-5d0c-4a4e-9c1c-111111111111"}))
                 }
                 Holder::Unfinished => data(json!({"lock": "create"})),
@@ -1184,6 +1195,7 @@ async fn failing_node(
                 data(json!(format!("{NODE}:qmstart:100:audit@pve!t:")))
             }
             ("POST", "nodes/pve1/qemu/100/status/stop") => {
+                stopped.store(true, SeqCst);
                 data(json!(format!("{NODE}:qmstop:100:audit@pve!t:")))
             }
             ("DELETE", "nodes/pve1/qemu/100") => {
@@ -1200,13 +1212,17 @@ async fn failing_node(
 /// their VM, and one that can't be told apart is left and named.
 #[tokio::test]
 async fn a_failed_create_only_removes_the_vm_it_made() {
-    for (holder, removed, noted) in [
-        (Holder::Ours, true, false),
-        (Holder::Other, false, false),
-        (Holder::Nobody, false, false),
-        (Holder::Unfinished, false, true),
-        (Holder::Unreadable, false, true),
-    ] {
+    const STOP: &str = "POST nodes/pve1/qemu/100/status/stop";
+    const DELETE: &str = "DELETE nodes/pve1/qemu/100";
+    let cases: [(Holder, &[&str], bool); 6] = [
+        (Holder::Ours, &[STOP, DELETE], false),
+        (Holder::OursUntilStopped, &[STOP], false),
+        (Holder::Other, &[], false),
+        (Holder::Nobody, &[], false),
+        (Holder::Unfinished, &[], true),
+        (Holder::Unreadable, &[], true),
+    ];
+    for (holder, want, noted) in cases {
         let (p, calls) = failing_node("no space left", "OK", holder).await;
         let blank = VmSource::Blank {
             disk_gib: 1,
@@ -1219,19 +1235,77 @@ async fn a_failed_create_only_removes_the_vm_it_made() {
             .user_message();
         let calls = calls.lock().unwrap();
         let after: Vec<&str> = calls.iter().skip(1).map(String::as_str).collect();
-        let want: &[&str] = match removed {
-            true => &[
-                "POST nodes/pve1/qemu/100/status/stop",
-                "DELETE nodes/pve1/qemu/100",
-            ],
-            false => &[],
-        };
         assert_eq!(after, want, "{holder:?}");
         assert!(
             e.to_lowercase().contains("no space left"),
             "{holder:?}: {e}"
         );
         assert_eq!(e.contains("VM 100"), noted, "{holder:?}: {e}");
+    }
+}
+
+/// A new VM whose id another VM has by the time it's powered on: that one isn't started.
+#[tokio::test]
+async fn only_the_vm_it_made_is_powered_on() {
+    let (p, calls) = failing_node("OK", "OK", Holder::Other).await;
+    let blank = VmSource::Blank {
+        disk_gib: 1,
+        iso: None,
+    };
+    let spec = NewVm {
+        power_on: true,
+        ..new_vm(&p, blank)
+    };
+    let e = p.create_vm(spec, Progress::ignore()).await.unwrap_err();
+    assert!(e.user_message().contains("isn't the one baud made"), "{e}");
+    assert_eq!(*calls.lock().unwrap(), ["POST nodes/pve1/qemu"]);
+}
+
+/// A delete goes out only while the guest's config is the one confirmed, a container's too,
+/// and with nothing but `purge=1`: disks PVE doesn't list for the guest stay.
+#[tokio::test]
+async fn a_delete_checks_the_guest_again_last() {
+    const NOW: &str = "0123456789abcdef0123456789abcdef01234567";
+    let deletes = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sent = deletes.clone();
+    let url = tls_server(move |req| {
+        if let Some(r) = connect_calls(req) {
+            return r;
+        }
+        let path = api(req);
+        if req.method == "DELETE" {
+            sent.lock().unwrap().push(req.path.clone());
+            return data(json!("UPID:pve1:00001000:00002000:6B10A3A5:x:1:audit@pve!t:"));
+        }
+        match path {
+            "cluster/resources" => data(json!([
+                {"id": "qemu/101", "type": "qemu", "vmid": 101, "node": "pve1", "status": "stopped"},
+                {"id": "lxc/102", "type": "lxc", "vmid": 102, "node": "pve1", "status": "stopped"},
+            ])),
+            p if p.ends_with("/status/current") => data(json!({"status": "stopped"})),
+            p if p.ends_with("/config") => data(json!({"digest": NOW})),
+            _ => err(500, "unexpected"),
+        }
+    })
+    .url;
+    let p = provider(url, token()).await;
+    let was = |start: u64| Confirmed {
+        revision: Revision::At(start),
+        group: None,
+    };
+    for (kind, id) in [
+        (ObjectKind::Vm, "qemu/101"),
+        (ObjectKind::Container, "lxc/102"),
+    ] {
+        let vm = ObjectRef::new(p.info().conn, kind, id);
+        let e = p.delete_vm(&vm, Some(&was(7))).await.unwrap_err();
+        assert_eq!(e.user_message(), baud_core::VM_CHANGED);
+        assert!(deletes.lock().unwrap().is_empty(), "{id}");
+        p.delete_vm(&vm, Some(&was(0x0123_4567_89ab_cdef)))
+            .await
+            .unwrap();
+        let sent = std::mem::take(&mut *deletes.lock().unwrap());
+        assert_eq!(sent, [format!("/api2/json/nodes/pve1/{id}?purge=1")]);
     }
 }
 

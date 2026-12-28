@@ -62,6 +62,14 @@ pub enum GroupChange {
     Delete,
 }
 
+/// A change confirmed for a group that has other machines now.
+pub const GROUP_CHANGED: &str = "This vApp's VMs changed. Check the vApp and try again.";
+
+/// Whether `now` are the machines `was`, in any order.
+pub fn same_machines(was: &[ObjectRef], now: &[ObjectRef]) -> bool {
+    was.len() == now.len() && was.iter().all(|m| now.contains(m))
+}
+
 /// Why a group's snapshot isn't reverted to or removed: it isn't the one confirmed.
 pub const SNAPSHOT_REPLACED: &str =
     "Its snapshot was replaced or removed since you confirmed. Check it and try again.";
@@ -145,8 +153,14 @@ pub struct OrgUser {
 pub trait Groups: Send + Sync {
     /// The group's details and what the user may do to it now.
     async fn get(&self, group: &ObjectRef) -> Result<GroupDetail>;
-    /// Runs one control on the whole group.
-    async fn apply(&self, group: &ObjectRef, change: &GroupChange) -> Result<TaskHandle>;
+    /// Runs one control on the whole group. With `was`, the machines the user confirmed it
+    /// for, it's refused ([`GROUP_CHANGED`]) once the last read before the change lists others.
+    async fn apply(
+        &self,
+        group: &ObjectRef,
+        change: &GroupChange,
+        was: Option<&[ObjectRef]>,
+    ) -> Result<TaskHandle>;
     /// The enabled users of the group's org, by name: who [`GroupChange::Owner`] can give it to.
     async fn users(&self, group: &ObjectRef) -> Result<Vec<OrgUser>>;
     /// How long the group's org lets its leases run.

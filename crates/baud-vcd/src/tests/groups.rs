@@ -92,7 +92,7 @@ impl Fake {
     }
 
     async fn apply(&self, change: GroupChange) -> baud_core::Result<baud_core::TaskHandle> {
-        Groups::apply(&*self.p, &self.group(), &change).await
+        Groups::apply(&*self.p, &self.group(), &change, None).await
     }
 }
 
@@ -378,6 +378,20 @@ async fn a_group_power_off_is_an_undeploy() {
     );
 
     f.set(state([8, 8], false, &["power:powerOn", "remove"]));
+    // Confirmed for one machine, while the vApp's last read lists two.
+    let mut machines = Groups::get(&*f.p, &f.group()).await.unwrap().machines;
+    let one = &machines[..1];
+    let refused = Groups::apply(&*f.p, &f.group(), &GroupChange::Delete, Some(one)).await;
+    assert_eq!(
+        refused.unwrap_err().user_message(),
+        baud_core::GROUP_CHANGED
+    );
+    assert_eq!(f.writes(), Vec::<String>::new(), "nothing sent");
+    machines.reverse();
+    Groups::apply(&*f.p, &f.group(), &GroupChange::Delete, Some(&machines))
+        .await
+        .unwrap();
+    assert_eq!(f.writes(), [format!("DELETE {vapp}")]);
     let deleted = f.apply(GroupChange::Delete).await.unwrap();
     assert_eq!(deleted.info.state, TaskState::Running);
     assert_eq!(f.writes(), [format!("DELETE {vapp}")]);

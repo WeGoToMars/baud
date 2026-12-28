@@ -907,9 +907,11 @@ fn a_finished_delete_leaves_a_vm_made_again_alone() {
     let pve = ObjectRef::new(conn, ObjectKind::Vm, "vm-pve-test");
     let mut again = summary_of(&engine.snapshot(), &pve);
     let gate = mock.hold(Call::DeleteVmDone, Some(&pve));
+    load_permissions(&engine, &pve);
+    let seen = engine.snapshot().seen(&pve);
     // The delete's task holds the engine until it ends.
     let idle = Arc::strong_count(&engine.shared);
-    engine.delete_vm(pve.clone(), Seen::default(), |_| {});
+    engine.delete_vm(pve.clone(), seen, |_| {});
     gate.wait_entered();
     wait_for(&rx, |s| row(s, &pve).is_none());
     again.name = "new VM, same id".into();
@@ -954,8 +956,10 @@ fn a_vm_made_again_within_one_poll_survives_the_delete() {
     let mut again = summary_of(&engine.snapshot(), &pve);
     let record = engine.snapshot().record(&pve);
     let gate = mock.hold(Call::DeleteVmDone, Some(&pve));
+    load_permissions(&engine, &pve);
+    let seen = engine.snapshot().seen(&pve);
     let idle = Arc::strong_count(&engine.shared);
-    engine.delete_vm(pve.clone(), Seen::default(), |_| {});
+    engine.delete_vm(pve.clone(), seen, |_| {});
     gate.wait_entered();
     again.name = "new VM, same id".into();
     mock.put_vm(again);
@@ -1148,6 +1152,90 @@ fn a_delete_only_goes_to_the_vm_it_was_confirmed_for() {
     }
 }
 
+/// The list and a machine's permissions are read apart: a delete confirmed under the name of
+/// a machine another has replaced, unseen by the list, deletes nothing.
+#[test]
+fn a_delete_is_refused_when_the_list_names_another_machine() {
+    let (engine, _rx, mock, conn) = demo();
+    mock.reuse_ids();
+    let pve = ObjectRef::new(conn, ObjectKind::Vm, "vm-pve-test");
+    let mut vm = mock.take_vm(&pve).unwrap();
+    vm.name = "other people's database".into();
+    mock.set_vm(vm);
+    load_permissions(&engine, &pve);
+    let app = engine.snapshot();
+    assert_eq!(app.row(&pve).unwrap().vm.name, "pve-test");
+    let (tx, done) = mpsc::channel();
+    engine.delete_vm(pve.clone(), app.seen(&pve), move |r| _ = tx.send(r));
+    assert_eq!(
+        done.recv_timeout(WAIT).unwrap(),
+        Err(baud_core::VM_CHANGED.into())
+    );
+    assert_eq!(mock.calls(Call::DeleteVm), 0);
+}
+
+/// A machine replaced after the engine's own check, before the platform is asked to delete it,
+/// stays: the provider checks what was confirmed again.
+#[test]
+fn a_delete_is_refused_when_the_vm_is_replaced_during_the_check() {
+    let (engine, _rx, mock, conn) = demo();
+    mock.reuse_ids();
+    let pve = ObjectRef::new(conn, ObjectKind::Vm, "vm-pve-test");
+    load_permissions(&engine, &pve);
+    let seen = engine.snapshot().seen(&pve);
+    let gate = mock.hold(Call::AllowedActions, Some(&pve));
+    let (tx, done) = mpsc::channel();
+    engine.delete_vm(pve.clone(), seen, move |r| _ = tx.send(r));
+    gate.wait_entered();
+    let vm = mock.take_vm(&pve).unwrap();
+    mock.set_vm(vm);
+    gate.open();
+    assert_eq!(
+        done.recv_timeout(WAIT).unwrap(),
+        Err(baud_core::VM_CHANGED.into())
+    );
+    futures::executor::block_on(mock.get_vm(&pve)).expect("not deleted");
+}
+
+/// A delete confirmed for one machine doesn't take its vApp once that machine is the last in
+/// it; confirmed again as the last one, it does.
+#[test]
+fn a_delete_never_grows_to_the_vapp() {
+    let (engine, _rx, mock, _) = demo();
+    let app = engine.snapshot();
+    let rows = || app.vms().iter().filter(|r| r.vm.group.is_some());
+    let of = |g: &ObjectRef| -> Vec<ObjectRef> {
+        let its = rows().filter(|r| r.vm.group.as_ref().unwrap().r#ref == *g);
+        its.map(|r| r.vm.r#ref.clone()).collect()
+    };
+    let vm = rows()
+        .find(|r| {
+            let group = &r.vm.group.as_ref().unwrap().r#ref;
+            of(group).len() > 1 && r.vm.owned_by_me != Some(false)
+        })
+        .expect("a vApp with two machines")
+        .vm
+        .clone();
+    let mut off = vm.clone();
+    off.power = PowerState::Off;
+    mock.set_vm(off);
+    load_permissions(&engine, &vm.r#ref);
+    let seen = engine.snapshot().seen(&vm.r#ref);
+    assert_eq!(seen.group, None);
+    for other in of(&vm.group.as_ref().unwrap().r#ref) {
+        if other != vm.r#ref {
+            mock.take_vm(&other).unwrap();
+        }
+    }
+    let (tx, done) = mpsc::channel();
+    engine.delete_vm(vm.r#ref.clone(), seen, move |r| _ = tx.send(r));
+    assert_eq!(
+        done.recv_timeout(WAIT).unwrap(),
+        Err(baud_core::VAPP_GOES_TOO.into())
+    );
+    futures::executor::block_on(mock.get_vm(&vm.r#ref)).expect("not deleted");
+}
+
 /// Deleting a vApp from its confirmation deletes the machines it named, or nothing.
 #[test]
 fn a_vapp_delete_is_refused_once_it_has_other_machines() {
@@ -1174,7 +1262,20 @@ fn a_vapp_delete_is_refused_once_it_has_other_machines() {
     let seen = engine.snapshot().seen(&group);
     let mut added = first.clone();
     added.r#ref = ObjectRef::new(first.r#ref.conn, ObjectKind::Vm, "vm-added-since");
+    let new = added.r#ref.clone();
+    // Added once the engine has checked, before the platform is asked.
+    let gate = mock.hold(Call::GroupGet, Some(&group));
+    let (tx, done) = mpsc::channel();
+    let sent = move |r| _ = tx.send(r);
+    engine.change_group(group.clone(), seen, GroupChange::Delete, sent);
+    gate.wait_entered();
     mock.set_vm(added);
+    gate.open();
+    assert_eq!(
+        done.recv_timeout(WAIT).unwrap(),
+        Err(baud_core::GROUP_CHANGED.into())
+    );
+    futures::executor::block_on(mock.get_vm(&new)).expect("not deleted");
     let why = delete(seen);
     assert!(why.contains("VMs changed"), "{why}");
 }

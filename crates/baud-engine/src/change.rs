@@ -4,19 +4,17 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use baud_core::{Error, ObjectRef, Revision, TaskHandle};
+use baud_core::{Error, ObjectRef, Revision, TaskHandle, VM_CHANGED};
 
 use crate::connection::Session;
 use crate::history::follow;
+use crate::state::digest;
 use crate::vm::{Guard, VmRecord};
 use crate::{Op, Reply, Seen, Shared, caught, later, refresh_vm};
 
 /// A change by a dialog meant for one record of the VM, refused once the VM has another.
 pub(crate) const REPLACED: &str = "This VM was replaced. Check it and try again.";
 
-/// A change that can't be undone, on a VM that isn't as it was when the user confirmed it.
-pub(crate) const CHANGED: &str =
-    "This VM changed or was replaced since you confirmed. Check it and try again.";
 const UNCONFIRMED: &str = "Couldn't confirm this is still the same VM. Try again.";
 
 /// Refuses a change confirmed for one machine once the platform has made another under the
@@ -34,14 +32,17 @@ pub(crate) async fn same_machine(
         return Ok(());
     }
     let now = s.allowed_actions(vm).await.map_err(|e| e.user_message())?;
+    // The list may still name the machine this one replaced, which is then what the user saw.
+    let named = |name: &String| seen.name.is_none_or(|was| was == digest(name));
+    let named = now.name.as_ref().is_none_or(named);
     let refused = match (seen.identity, now.identity) {
         (Some(was), Some(now)) if was != now => REPLACED,
         (Some(_), None) => return Err(UNCONFIRMED.into()),
         _ if !lasting => return Ok(()),
         _ => match (seen.revision, now.revision) {
             (_, Revision::NotNeeded) => return Ok(()),
-            (Some(was), Revision::At(now)) if was == now => return Ok(()),
-            (Some(_), Revision::At(_)) => CHANGED,
+            (Some(was), Revision::At(now)) if was == now && named => return Ok(()),
+            (Some(_), Revision::At(_)) => VM_CHANGED,
             (None, _) | (_, Revision::Unreadable) => UNCONFIRMED,
         },
     };

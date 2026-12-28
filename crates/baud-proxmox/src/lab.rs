@@ -166,7 +166,12 @@ async fn remove(p: &ProxmoxProvider, vm: &ObjectRef, name: &str) -> Result<()> {
         wait(p, p.power(vm, PowerOp::Off).await?, "stop").await?;
     }
     let prov = p.provisioning().unwrap();
-    wait(p, prov.delete_vm(vm).await?, &format!("delete {}", vm.id)).await?;
+    wait(
+        p,
+        prov.delete_vm(vm, None).await?,
+        &format!("delete {}", vm.id),
+    )
+    .await?;
     match p.get_vm(vm).await {
         Err(Error::NotFound { .. }) => Ok(()),
         Ok(_) => Err(fail(format!("{} is still there", vm.id))),
@@ -333,7 +338,7 @@ async fn delete() {
             println!("verdict while off: {:?}", verdict().await?);
             wait(p, p.power(vm, PowerOp::On).await?, "power on").await?;
             println!("verdict while on: {:?}", verdict().await?);
-            let r = prov.delete_vm(vm).await.map(drop);
+            let r = prov.delete_vm(vm, None).await.map(drop);
             assert!(
                 matches!(r, Err(Error::InvalidState { .. })),
                 "delete while on: {r:?}"
@@ -343,14 +348,14 @@ async fn delete() {
             // The server refuses at once ("protection mode enabled"), not in the task.
             let config = config_path(p, vm).await?;
             call(p, Method::PUT, &config, &[("protection", "1")]).await?;
-            let r = prov.delete_vm(vm).await.map(drop);
+            let r = prov.delete_vm(vm, None).await.map(drop);
             call(p, Method::PUT, &config, &[("delete", "protection")]).await?;
             assert!(
                 matches!(r, Err(Error::InvalidState { .. })),
                 "delete while protected: {r:?}"
             );
 
-            wait(p, prov.delete_vm(vm).await?, "delete").await?;
+            wait(p, prov.delete_vm(vm, None).await?, "delete").await?;
             match p.get_vm(vm).await {
                 Err(Error::NotFound { .. }) => Ok(()),
                 other => Err(fail(format!(

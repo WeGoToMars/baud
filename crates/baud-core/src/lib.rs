@@ -45,7 +45,10 @@ pub use boot::{
 pub use console::{ConsoleEndpoint, Trust};
 pub use error::{AuthError, Error, ErrorCtx, Result};
 pub use format::{gib_label, size_label, span_label};
-pub use groups::{GroupChange, GroupDetail, Groups, LeaseLimits, OrgUser, SNAPSHOT_REPLACED};
+pub use groups::{
+    GROUP_CHANGED, GroupChange, GroupDetail, Groups, LeaseLimits, OrgUser, SNAPSHOT_REPLACED,
+    same_machines,
+};
 pub use guest::{
     Guest, GuestStatus, GuestToolsKind, Thumbnail, ToolsState, ToolsVersionStatus,
     vmware_tools_version,
@@ -68,9 +71,9 @@ pub use provider::{
     Snapshot, SnapshotFeatures, SnapshotSpec, Snapshots,
 };
 pub use provisioning::{
-    Choice, Compression, DELETE_NEEDS_OFF, GuestOs, ImageClass, ImageKind, ImageStore, LocalImage,
-    NewVm, NewVmOptions, OsFamily, Phase, Place, Progress, Provisioning, Step, Upload, VmSource,
-    VmdkVariant, clean_name,
+    Choice, Compression, Confirmed, DELETE_NEEDS_OFF, GuestOs, ImageClass, ImageKind, ImageStore,
+    LocalImage, NewVm, NewVmOptions, OsFamily, Phase, Place, Progress, Provisioning, Step, Upload,
+    VAPP_GOES_TOO, VM_CHANGED, VmSource, VmdkVariant, clean_name,
 };
 pub use task::{
     Change, ChangeHint, Outage, RemoteError, SHOWN, TaskHandle, TaskInfo, TaskRef, TaskState,

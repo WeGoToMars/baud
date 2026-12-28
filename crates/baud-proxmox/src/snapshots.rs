@@ -7,7 +7,7 @@ use baud_core::{
 use crate::ProxmoxProvider;
 use crate::convert::{self, GuestType, ctx, seg};
 use crate::model::SnapshotEntry;
-use crate::node::on_node;
+use crate::node::{on_node, on_node_once};
 
 #[async_trait::async_trait]
 impl Snapshots for ProxmoxProvider {
@@ -68,7 +68,7 @@ impl Snapshots for ProxmoxProvider {
 
     async fn revert(&self, snapshot: &ObjectRef) -> Result<TaskHandle> {
         let (guest, name) = &snapshot_parts(snapshot)?;
-        on_node(&self.inner, guest, |at| async move {
+        on_node_once(&self.inner, guest, |at| async move {
             let path = format!("{}/snapshot/{}/rollback", at.path(), seg(name));
             let data = self
                 .inner
@@ -86,7 +86,7 @@ impl Snapshots for ProxmoxProvider {
     /// would need a chain of tasks; that's refused rather than half done.
     async fn delete(&self, snapshot: &ObjectRef, children: bool) -> Result<TaskHandle> {
         let (guest, name) = &snapshot_parts(snapshot)?;
-        on_node(&self.inner, guest, |at| async move {
+        on_node_once(&self.inner, guest, |at| async move {
             if children {
                 let list: Vec<SnapshotEntry> = self
                     .inner

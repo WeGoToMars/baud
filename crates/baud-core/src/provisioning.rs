@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::actions::Revision;
 use crate::appliance::{Appliance, PropertyValues};
 use crate::boot::Firmware;
 use crate::error::{Error, Result};
@@ -463,13 +464,33 @@ pub trait Provisioning: Send + Sync {
     /// refuse here too. Where the platform keeps VMs in a container that would be left empty
     /// (a VCD vApp holding only this VM), the container goes as well. The task ends once the
     /// VM is gone; the change feed or the next read then drops it.
-    async fn delete_vm(&self, vm: &ObjectRef) -> Result<TaskHandle> {
-        let _ = vm;
+    ///
+    /// With `was`, what the user confirmed is checked again on the last reads before the
+    /// delete goes out, and it's refused ([`VM_CHANGED`], [`VAPP_GOES_TOO`]) once that differs.
+    /// No platform takes the condition with the delete itself, so a moment stays between them.
+    async fn delete_vm(&self, vm: &ObjectRef, was: Option<&Confirmed>) -> Result<TaskHandle> {
+        let _ = (vm, was);
         Err(Error::Unsupported {
             what: "deleting VMs",
         })
     }
 }
+
+/// What a delete was confirmed for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Confirmed {
+    /// The VM's [`crate::ActionSet::revision`]; `NotNeeded` checks nothing.
+    pub revision: Revision,
+    /// The group that may go with the VM, its last; `None` when only the VM may.
+    pub group: Option<ObjectRef>,
+}
+
+/// A change that can't be undone, on a VM that isn't as it was when the user confirmed it.
+pub const VM_CHANGED: &str =
+    "This VM changed or was replaced since you confirmed. Check it and try again.";
+
+/// A delete of one VM that would now take its vApp.
+pub const VAPP_GOES_TOO: &str = "This is now the last VM in its vApp, so deleting it deletes the vApp too. Check it and try again.";
 
 /// [`crate::Action::Delete`]'s `WrongState` hint for a VM that isn't off.
 pub const DELETE_NEEDS_OFF: &str = "Power off the machine before deleting it";

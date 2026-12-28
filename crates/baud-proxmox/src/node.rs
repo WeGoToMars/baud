@@ -46,6 +46,16 @@ impl Inner {
     }
 }
 
+/// Runs `f`, which can't be undone, on `vm`'s node, once: a guest found on another node after
+/// a refusal hasn't been checked to be the one the user confirmed.
+pub(crate) async fn on_node_once<T, F: Future<Output = Result<T>>>(
+    inner: &Inner,
+    vm: &ObjectRef,
+    f: impl FnOnce(Located) -> F,
+) -> Result<T> {
+    f(inner.locate(vm).await?).await
+}
+
 /// Runs `f` on `vm`'s node. A guest that migrated since the last resource read isn't on the
 /// node the cache names, which says the guest doesn't exist. Then the list is read again, and
 /// `f` runs once more if it names another node. A network error isn't retried: the request may

@@ -21,9 +21,11 @@
 mod job;
 mod plan;
 
+use std::collections::HashMap;
+
 use baud_core::{
-    Error, IsoImage, NewVm, NewVmOptions, ObjectKind, ObjectRef, Phase, Place, Progress,
-    Provisioning, Result, TaskHandle, Upload,
+    Confirmed, Error, IsoImage, NewVm, NewVmOptions, ObjectKind, ObjectRef, Phase, Place, Progress,
+    Provisioning, Result, Revision, TaskHandle, Upload, VM_CHANGED,
 };
 use futures::future::join_all;
 use reqwest::Method;
@@ -200,7 +202,7 @@ impl Provisioning for ProxmoxProvider {
     }
 
     /// Refuses unless the guest is stopped and idle; PVE refuses a protected guest itself.
-    async fn delete_vm(&self, vm: &ObjectRef) -> Result<TaskHandle> {
+    async fn delete_vm(&self, vm: &ObjectRef, was: Option<&Confirmed>) -> Result<TaskHandle> {
         let inner = &self.inner;
         let at = inner.locate(vm).await?;
         let s = inner.status(&at).await?;
@@ -214,6 +216,20 @@ impl Provisioning for ProxmoxProvider {
                 message: why.into(),
                 ctx: ctx("delete VM"),
             });
+        }
+        // Last, so nothing else is read between this and the delete.
+        if let Some(was) = was.filter(|w| w.revision != Revision::NotNeeded) {
+            let config: HashMap<String, serde_json::Value> = inner
+                .client
+                .get(&format!("{}/config", at.path()), "get guest config")
+                .await?;
+            let now = convert::revision(Some(&config));
+            if now != was.revision || now == Revision::Unreadable {
+                return Err(Error::InvalidState {
+                    message: VM_CHANGED.into(),
+                    ctx: ctx("delete VM"),
+                });
+            }
         }
         let data = inner
             .client

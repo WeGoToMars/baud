@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use baud_core::{
-    Change, ConnectionId, Error, HardwareChange, ImageKind, IsoImage, LocalImage, NewVm,
+    Change, Confirmed, ConnectionId, Error, HardwareChange, ImageKind, IsoImage, LocalImage, NewVm,
     ObjectKind, ObjectRef, OsFamily, Progress, PropertyValues, Provider, Provisioning,
     SnapshotSpec, Trust, VmSource, VmdkVariant, conformance,
 };
@@ -658,7 +658,13 @@ fn vm_json(at: &dyn Fn(&str) -> String) -> Value {
 /// A site with one VM ([`vm_json`]) in a vApp with two VMs and the network "VM Network". Every
 /// task it starts is running, and each task's first status read fails (503).
 fn one_vm(log: &Log) -> Server {
+    one_vm_until(log, 0)
+}
+
+/// [`one_vm`], alone in its vApp for the first `alone` reads of the vApp.
+fn one_vm_until(log: &Log, alone: usize) -> Server {
     let read_once = Mutex::new(HashSet::new());
+    let reads = AtomicUsize::new(0);
     log.serve(move |req, base| {
         let at = |p: &str| base.join(p).unwrap().to_string();
         let running = |id: &str| {
@@ -690,7 +696,10 @@ fn one_vm(log: &Log) -> Server {
             }
             ("GET", _) if p == vapp => {
                 let other = at("api/vApp/vm-99999999-2222-4333-8444-555555555555");
-                let kids = [json!({"href": at(&vm[1..])}), json!({"href": other})];
+                let mut kids = vec![json!({"href": at(&vm[1..])})];
+                if reads.fetch_add(1, SeqCst) >= alone {
+                    kids.push(json!({"href": other}));
+                }
                 reply(
                     200,
                     json!({"href": at(&vapp[1..]), "children": {"vm": kids}}),
@@ -717,7 +726,7 @@ fn one_vm(log: &Log) -> Server {
             }
             ("POST", _) if p == format!("{vm}/action/undeploy") => running("undeploy"),
             ("PUT", _) if p == format!("{vm}/networkConnectionSection/") => running("change"),
-            ("DELETE", _) if p == vm => running("change"),
+            ("DELETE", _) if p == vm || p == vapp => running("change"),
             _ => reply(404, json!({})),
         }
     })
@@ -842,7 +851,7 @@ async fn an_insert_survives_a_failed_read_of_its_eject() {
 async fn a_delete_survives_a_failed_read_of_its_undeploy() {
     let log = Log::default();
     let p = provider(one_vm(&log).url.clone()).await;
-    let handle = p.provisioning().unwrap().delete_vm(&vm(&p)).await;
+    let handle = p.provisioning().unwrap().delete_vm(&vm(&p), None).await;
     assert_eq!(
         handle.map_err(|e| e.user_message()).unwrap().info.operation,
         "Delete VM"
@@ -853,6 +862,51 @@ async fn a_delete_survives_a_failed_read_of_its_undeploy() {
         .filter(|r| r == "GET /api/task/undeploy")
         .count();
     assert_eq!(reads, 2, "the failed read and the one after it");
+}
+
+/// Deleting a VM takes its vApp only when that's what was confirmed, and only while the vApp
+/// holds no other VM, also once the undeploy before it is through.
+#[tokio::test]
+async fn a_delete_takes_the_vapp_only_as_confirmed() {
+    let vapp = |p: &VcdProvider, uuid: &str| Confirmed {
+        group: Some(ObjectRef::new(
+            p.info().conn,
+            ObjectKind::VmGroup,
+            format!("urn:vcloud:vapp:{uuid}"),
+        )),
+        ..Confirmed::default()
+    };
+    let other = "99999999-0000-4000-8000-000000000000";
+    // The reads that find it alone, the vApp confirmed, and what's deleted or why not.
+    for (alone, confirmed, expected) in [
+        (9, Some(VAPP), Ok(format!("vapp-{VAPP}"))),
+        (9, None, Err(baud_core::VAPP_GOES_TOO)),
+        (9, Some(other), Err(baud_core::VAPP_GOES_TOO)),
+        (1, Some(VAPP), Err(baud_core::GROUP_CHANGED)),
+        (0, Some(VAPP), Ok(format!("vm-{VM}"))),
+    ] {
+        let log = Log::default();
+        let p = provider(one_vm_until(&log, alone).url.clone()).await;
+        let was = confirmed.map_or_else(Confirmed::default, |uuid| vapp(&p, uuid));
+        let done = p
+            .provisioning()
+            .unwrap()
+            .delete_vm(&vm(&p), Some(&was))
+            .await;
+        let deleted: Vec<String> = (log.take().into_iter())
+            .filter(|r| r.starts_with("DELETE /api/vApp/"))
+            .collect();
+        match expected {
+            Ok(what) => {
+                done.unwrap();
+                assert_eq!(deleted, [format!("DELETE /api/vApp/{what}")]);
+            }
+            Err(why) => {
+                assert_eq!(done.unwrap_err().user_message(), why);
+                assert!(deleted.is_empty(), "{deleted:?}");
+            }
+        }
+    }
 }
 
 /// Notes are the VM's description: `get_vm` reads them from the VM itself (the query record

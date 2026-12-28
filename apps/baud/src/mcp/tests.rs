@@ -896,10 +896,10 @@ fn log_requests() {
 }
 
 /// The connection to the lab `lab` ("pve", "vcd" or "esxi"). Secrets come from the files its
-/// env variables name and are never printed; Proxmox's token secret is copied to a file in
+/// env variables name and are never printed; Proxmox's secret is copied to a file in
 /// `dir` that only its owner may read.
 pub(crate) fn lab_profile(lab: &str, dir: &std::path::Path) -> crate::config::Profile {
-    use crate::config::{SecretSource, endpoint};
+    use crate::config::{Login, SecretSource, endpoint};
     let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("set {k}"));
     let user = |k: &str| {
         let name = std::fs::read_to_string(var(k)).expect("the lab's user");
@@ -908,7 +908,8 @@ pub(crate) fn lab_profile(lab: &str, dir: &std::path::Path) -> crate::config::Pr
     let fingerprint = |k: &str| baud_net::normalize_fingerprint(&var(k));
     let (mut p, secret) = match lab {
         "pve" => {
-            // The token's secret, as the live Proxmox test reads it.
+            // The token or, with `BAUD_PVE_AUTH=password`, the account, as the live Proxmox
+            // tests read them.
             let creds =
                 std::fs::read_to_string(var("BAUD_PVE_ENV")).expect("the lab's credentials");
             let get = |k: &str| {
@@ -918,11 +919,14 @@ pub(crate) fn lab_profile(lab: &str, dir: &std::path::Path) -> crate::config::Pr
                 v.trim().trim_matches(['"', '\'']).to_owned()
             };
             let url = endpoint(&var("BAUD_PVE_URL")).unwrap();
-            let token = crate::config::Login::ApiToken;
-            let mut p =
-                crate::config::proxmox_profile("PVE lab".into(), url, token, get("PVE_TOKEN_ID"));
+            let password = std::env::var("BAUD_PVE_AUTH").is_ok_and(|a| a == "password");
+            let (login, user, secret) = match password {
+                true => (Login::Password, "PVE_BAUD_USER", "PVE_BAUD_PASSWORD"),
+                false => (Login::ApiToken, "PVE_TOKEN_ID", "PVE_TOKEN_SECRET"),
+            };
+            let mut p = crate::config::proxmox_profile("PVE lab".into(), url, login, get(user));
             p.fingerprint = fingerprint("BAUD_PVE_FINGERPRINT");
-            (p, private_file(dir.join("pve"), &get("PVE_TOKEN_SECRET")))
+            (p, private_file(dir.join("pve"), &get(secret)))
         }
         "vcd" => {
             let url = endpoint(&var("BAUD_VCD_ENDPOINT")).unwrap();

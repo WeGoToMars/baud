@@ -32,9 +32,26 @@ const GIB: u64 = 1 << 30;
 
 /// The VM a call makes. PVE frees the id when a create fails, and the next VM made gets it, so
 /// the id alone doesn't say whose VM it is: the UUID does.
+#[derive(Clone)]
 struct NewGuest {
     vmid: u32,
     uuid: String,
+}
+
+impl NewGuest {
+    /// Whether `config`, read under its id, is still its own. `None` when it has no UUID: PVE
+    /// writes the config's values, the UUID with them, once the disks are made.
+    fn owns(&self, config: &HashMap<String, Value>) -> Option<bool> {
+        let smbios = config.get("smbios1")?.as_str()?;
+        let uuid = smbios.split(',').find_map(|kv| kv.strip_prefix("uuid="))?;
+        Some(uuid.eq_ignore_ascii_case(&self.uuid))
+    }
+}
+
+fn not_ours(vmid: u32) -> Error {
+    invalid(format!(
+        "VM {vmid} isn't the one baud made: it was replaced or changed meanwhile"
+    ))
 }
 
 /// One long call: what it made on the server, so a failure can take it away again.
@@ -454,7 +471,8 @@ impl<'a> Job<'a> {
                 Err(e) => return Err(e),
             }
         };
-        self.vm = Some(NewGuest { vmid, uuid });
+        let made = NewGuest { vmid, uuid };
+        self.vm = Some(made.clone());
         let phase = if plan.importing {
             Phase::Importing
         } else {
@@ -484,6 +502,9 @@ impl<'a> Job<'a> {
                 .client()
                 .get(&format!("{path}/config"), "get VM config")
                 .await?;
+            if made.owns(&config) != Some(true) {
+                return Err(not_ours(vmid));
+            }
             let now = config
                 .get(key)
                 .and_then(Value::as_str)
@@ -505,7 +526,7 @@ impl<'a> Job<'a> {
         // The VM is finished: from here it stays, and starting it isn't canceled.
         self.vm = None;
         let started = if spec.power_on {
-            self.power_on(&path).await
+            self.power_on(&path, &made).await
         } else {
             Ok(())
         };
@@ -526,7 +547,14 @@ impl<'a> Job<'a> {
         ))
     }
 
-    async fn power_on(&self, path: &str) -> Result<()> {
+    async fn power_on(&self, path: &str, vm: &NewGuest) -> Result<()> {
+        let config = self
+            .client()
+            .get(&format!("{path}/config"), "get VM config")
+            .await?;
+        if vm.owns(&config) != Some(true) {
+            return Err(not_ours(vm.vmid));
+        }
         let reply = self
             .client()
             .call(
@@ -568,22 +596,18 @@ impl<'a> Job<'a> {
     async fn destroy(&self, vm: &NewGuest) -> Result<()> {
         let vmid = vm.vmid;
         let path = guest_path(&self.node, GuestType::Qemu, vmid);
-        let config: HashMap<String, Value> = match self
+        let ours = async || match self
             .client()
-            .get(&format!("{path}/config"), "get VM config")
+            .get::<HashMap<String, Value>>(&format!("{path}/config"), "get VM config")
             .await
         {
-            Ok(config) => config,
-            Err(Error::NotFound { .. }) => return Ok(()),
-            Err(e) => return Err(e),
+            Ok(config) => vm
+                .owns(&config)
+                .ok_or_else(|| invalid("Proxmox VE is still making it")),
+            Err(Error::NotFound { .. }) => Ok(false),
+            Err(e) => Err(e),
         };
-        // PVE writes the config's values, the UUID with them, once the disks are made.
-        let uuid = config
-            .get("smbios1")
-            .and_then(Value::as_str)
-            .and_then(|s| s.split(',').find_map(|kv| kv.strip_prefix("uuid=")))
-            .ok_or_else(|| invalid("Proxmox VE is still making it"))?;
-        if !uuid.eq_ignore_ascii_case(&vm.uuid) {
+        if !ours().await? {
             return Ok(());
         }
         match self
@@ -605,6 +629,10 @@ impl<'a> Job<'a> {
                 self.wait_reply(&reply, Phase::CleaningUp, false).await?;
             }
             _ => {}
+        }
+        // The stop takes a while, and the id may have gone to another VM since.
+        if !ours().await? {
+            return Ok(());
         }
         match self
             .client()

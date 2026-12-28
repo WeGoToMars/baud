@@ -204,12 +204,25 @@ pub fn ctime_from_meta(meta: &str) -> Option<SystemTime> {
 }
 
 /// The guest's state for a change that can't be undone: the start of the SHA-1 PVE sends with
-/// every config, a container's too.
+/// every config, a container's too. Only a whole digest counts. It says what the config holds,
+/// not which guest it is: a container made again from the very same config reads the same, and
+/// PVE gives nothing that tells the two apart (a VM's creation time does,
+/// [`baud_core::ActionSet::identity`]).
 pub fn revision(config: Option<&HashMap<String, serde_json::Value>>) -> Revision {
     config
-        .and_then(|c| c.get("digest")?.as_str()?.get(..16))
-        .and_then(|d| u64::from_str_radix(d, 16).ok())
+        .and_then(|c| c.get("digest")?.as_str())
+        .filter(|d| d.len() == 40 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|d| u64::from_str_radix(&d[..16], 16).ok())
         .map_or(Revision::Unreadable, Revision::At)
+}
+
+/// The guest's name in its config: a VM's `name`, a container's `hostname`.
+pub fn config_name(config: &HashMap<String, serde_json::Value>) -> Option<String> {
+    match config.get("name").or_else(|| config.get("hostname"))? {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
 }
 
 pub fn epoch(secs: Option<i64>) -> Option<SystemTime> {
@@ -762,6 +775,12 @@ mod tests {
             Revision::Unreadable
         );
         assert_eq!(revision(None), Revision::Unreadable);
+        for cut in [
+            "0123456789abcdef",
+            "0123456789abcdefzz23456789abcdef01234567",
+        ] {
+            assert_eq!(of(serde_json::json!({"digest": cut})), Revision::Unreadable);
+        }
     }
 
     #[test]

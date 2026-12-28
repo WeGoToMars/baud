@@ -10,7 +10,10 @@ use std::time::{Duration, SystemTime};
 use super::{DEMO_LEASE, Inner, MockProvider, after, lock, owned_by_other, refuse};
 use crate::actions::{Action, ActionSet, DenyReason, Verdict};
 use crate::error::{Error, Result};
-use crate::groups::{GroupChange, GroupDetail, Groups, LeaseLimits, OrgUser, SNAPSHOT_REPLACED};
+use crate::groups::{
+    GROUP_CHANGED, GroupChange, GroupDetail, Groups, LeaseLimits, OrgUser, SNAPSHOT_REPLACED,
+    same_machines,
+};
 use crate::ids::{ObjectKind, ObjectRef};
 use crate::provider::{Principal, Snapshot};
 use crate::provisioning::Choice;
@@ -219,9 +222,17 @@ impl MockProvider {
     }
 
     /// Runs `change` on the group's machines and announces the ones it changed.
-    fn apply_group(&self, group: &ObjectRef, change: &GroupChange) -> Result<TaskHandle> {
+    fn apply_group(
+        &self,
+        group: &ObjectRef,
+        change: &GroupChange,
+        was: Option<&[ObjectRef]>,
+    ) -> Result<TaskHandle> {
         const OP: &str = "change group";
         let detail = self.group_detail(group)?;
+        if was.is_some_and(|was| !same_machines(was, &detail.machines)) {
+            return Err(invalid(GROUP_CHANGED, OP));
+        }
         refuse(detail.actions.verdict(change.action()), OP)?;
         let mut name = detail.name.clone();
         let now = SystemTime::now();
@@ -378,9 +389,14 @@ impl Groups for MockProvider {
             .await
     }
 
-    async fn apply(&self, group: &ObjectRef, change: &GroupChange) -> Result<TaskHandle> {
+    async fn apply(
+        &self,
+        group: &ObjectRef,
+        change: &GroupChange,
+        was: Option<&[ObjectRef]>,
+    ) -> Result<TaskHandle> {
         self.reply(Call::GroupApply, Some(group), || {
-            self.apply_group(group, change)
+            self.apply_group(group, change, was)
         })
         .await
     }

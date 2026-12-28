@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -6,7 +8,7 @@ use baud_core::tuning::{PERMISSIONS_FRESH, SNAPSHOTS_FRESH};
 use baud_core::{
     ActionSet, AuthError, BootConfig, CdDrive, ConnectionId, Error, GuestStatus, LeaseInfo,
     NetworkConfig, ObjectKind, ObjectRef, PlatformKind, PowerOp, PowerState, Revision, Snapshot,
-    SnapshotFeatures, TaskInfo, VmDetail, VmSummary,
+    SnapshotFeatures, TaskInfo, VmDetail, VmGroup, VmSummary,
 };
 
 use crate::vm::{FACETS, Facet, OPS, Op};
@@ -114,13 +116,25 @@ pub struct Platform {
 /// the platform says the VM was made again under the same id. For a group, `record` names its
 /// machines, and the change is refused once the platform lists others. `Seen::default()`
 /// checks nothing, so a change that can't be undone is refused with it wherever the platform
-/// gives ids out again, and so is deleting a group.
+/// gives ids out again, and so is deleting a group, or a VM that would take its group with it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
     pub record: Option<u64>,
     pub identity: Option<u64>,
     /// [`Revision::At`], for a change that can't be undone.
     pub revision: Option<u64>,
+    /// The name it was listed under (hashed): the list and `revision` are read apart, so
+    /// the platform's name for that revision has to match it.
+    pub name: Option<u64>,
+    /// The group deleting it takes too ([`AppState::deleted_group`]), as its id, hashed.
+    pub group: Option<u64>,
+}
+
+/// Text as [`Seen`] holds it.
+pub(crate) fn digest(text: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
 }
 
 /// Everything the engine knows about one VM beyond its summary.
@@ -367,7 +381,18 @@ impl AppState {
                 Revision::At(n) => Some(n),
                 Revision::NotNeeded | Revision::Unreadable => None,
             }),
+            name: self.row(vm).map(|r| digest(&r.vm.name)),
+            group: self.deleted_group(vm).map(|g| digest(g.r#ref.id.as_str())),
         }
+    }
+
+    /// The group deleting `vm` takes with it: its own, where the platform deletes one with its
+    /// last machine, unless another listed machine is in it.
+    pub fn deleted_group(&self, vm: &ObjectRef) -> Option<&VmGroup> {
+        self.actions(vm)?.deletes_group.as_ref()?;
+        let group = self.row(vm)?.vm.group.as_ref()?;
+        let other = |o: &VmRow| o.vm.r#ref != *vm && o.vm.group.as_ref() == Some(group);
+        (!self.vms().iter().any(other)).then_some(group)
     }
 
     pub fn platform(&self, conn: ConnectionId) -> Option<&Platform> {
