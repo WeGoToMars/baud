@@ -13,7 +13,6 @@
 #[cfg(target_os = "macos")]
 mod macos;
 
-use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -28,14 +27,8 @@ use crate::{Modal, State};
 pub const SCHEME: &str = "vmrc";
 
 /// baud's app id, as `main` sets it: the bundle identifier on macOS, the desktop file's name on
-/// Linux. Every build holds this text, which tells a copy of baud whatever its file is called.
+/// Linux.
 pub const APP_ID: &str = "io.github.wegotomars.baud";
-
-/// baud's program, as it's released.
-const PROGRAM: &str = if cfg!(windows) { "baud.exe" } else { "baud" };
-
-/// The largest program to search for baud's id; baud's own is far smaller.
-const PROGRAM_BYTES: u64 = 256 << 20;
 
 /// Who opens vmrc:// links.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,33 +104,23 @@ impl System for Desktop {
     }
 }
 
-/// Whether `handler` is a copy of baud: by its app id or by its program.
+/// Whether `handler` is a copy of baud: by its app id, or on Windows, which has none, by its
+/// program's name.
 fn is_baud(handler: &UrlSchemeHandler) -> bool {
     let id = handler
         .id
         .as_deref()
         .map(|id| id.trim_end_matches(".desktop"));
-    id == Some(APP_ID) || handler.path.as_deref().is_some_and(is_baud_program)
+    id == Some(APP_ID) || handler.path.as_deref().is_some_and(named_baud)
 }
 
-/// Whether the program at `path` is baud: it has baud's name, as "baud-0.3.0 (1).exe" does, and
-/// holds its id. Of one that's gone, only the exact name is left to go by. When in doubt it isn't
-/// baud, and the owner is asked.
-fn is_baud_program(path: &Path) -> bool {
+/// Whether the program at `path` has baud's name, as "baud.exe" and "baud-0.3.0 (1).exe" do, and
+/// "baudline.exe" doesn't.
+fn named_baud(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    if !name.to_ascii_lowercase().starts_with("baud") {
-        return false;
-    }
-    match std::fs::metadata(path) {
-        Ok(file) if file.is_file() && file.len() <= PROGRAM_BYTES => {
-            let mut program = Vec::new();
-            let read = std::fs::File::open(path)
-                .and_then(|f| f.take(PROGRAM_BYTES).read_to_end(&mut program));
-            read.is_ok() && memchr::memmem::find(&program, APP_ID.as_bytes()).is_some()
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => name.eq_ignore_ascii_case(PROGRAM),
-        _ => false,
-    }
+    let name = name.to_ascii_lowercase();
+    name.strip_prefix("baud")
+        .is_some_and(|rest| !rest.starts_with(char::is_alphabetic))
 }
 
 /// What to call the app `handler` names.
@@ -373,28 +356,20 @@ pub fn switch(s: &State, k: &Kit) -> El {
 mod tests {
     use super::*;
 
-    /// A copy of baud has its name and holds its id: an app with only one of them isn't baud. Of
-    /// a program that's gone, only the name is left to go by.
+    /// A renamed copy counts as baud while its name still starts with "baud".
     #[test]
-    fn a_copy_of_baud_is_known_by_its_name_and_the_id_it_holds() {
-        let dir = tempfile::tempdir().unwrap();
-        let program = |name: &str, holds: &str| {
-            let path = dir.path().join(name);
-            std::fs::write(&path, format!("MZ\0\u{1}{holds}\0rest")).unwrap();
-            path
-        };
-        assert!(is_baud_program(&program("baud-0.2.0 (1).exe", APP_ID)));
-        assert!(!is_baud_program(&program(PROGRAM, "com.example.other")));
-        assert!(!is_baud_program(&program("vmrc.exe", "VMware")));
-        assert!(!is_baud_program(&program("launcher.exe", APP_ID)));
-        // It's there, but can't be read as a program.
-        let folder = dir.path().join("folder").join(PROGRAM);
-        std::fs::create_dir_all(&folder).unwrap();
-        assert!(!is_baud_program(&folder));
-        let gone = dir.path().join("gone");
-        assert!(is_baud_program(&gone.join(PROGRAM)));
-        assert!(!is_baud_program(&gone.join("vmrc.exe")));
-        // This build holds it too.
-        assert!(is_baud_program(&std::env::current_exe().unwrap()));
+    fn a_copy_of_baud_is_known_by_its_name() {
+        for name in [
+            "baud",
+            "baud.exe",
+            "Baud.EXE",
+            "baud-0.3.0 (1).exe",
+            "baud (2).exe",
+        ] {
+            assert!(named_baud(&Path::new("folder").join(name)), "{name}");
+        }
+        for name in ["vmrc.exe", "baudline.exe", "my-baud.exe"] {
+            assert!(!named_baud(&Path::new("baud").join(name)), "{name}");
+        }
     }
 }

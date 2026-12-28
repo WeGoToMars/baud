@@ -38,8 +38,6 @@ image = { version = "0.25", default-features = false, optional = true }
 # Agents' screenshots and bearer token.
 base64.workspace = true
 tempfile = "3"
-# Finds baud's app id in the program that opens vmrc:// links (rmcp builds it already).
-memchr = "2"
 # About baud's update check: which release is newer.
 semver = "1.0.28"
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display", "serde"] }
