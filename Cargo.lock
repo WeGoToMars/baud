@@ -227,7 +227,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "baud"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "baud-console",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "baud-console"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "baud-core",
  "baud-rfb",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "baud-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "futures",
@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "baud-engine"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "baud-core",
  "baud-image",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "baud-image"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "baud-core",
  "bytes",
@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "baud-net"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "baud-core",
  "futures",
@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "baud-proxmox"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "baud-core",
@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "baud-rfb"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "baud-core",
  "baud-net",
@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "baud-vcd"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "baud-vsphere"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "baud-console",
