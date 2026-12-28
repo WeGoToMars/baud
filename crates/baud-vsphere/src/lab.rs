@@ -198,19 +198,19 @@ async fn outage() {
             );
             assert!(read.is_err(), "the connection is cut");
             let start = Instant::now();
-            let (waited, ()) = tokio::join!(
-                crate::provision::wait_task(inner, &reply, "power on"),
+            let ((waited, took), ()) = tokio::join!(
+                async {
+                    let waited = crate::provision::wait_task(inner, &reply, "power on").await;
+                    (waited, start.elapsed())
+                },
                 async {
                     tokio::time::sleep(DOWN).await;
                     cut.send_replace(false);
                 }
             );
-            println!("the wait: {:?} after {:?}", waited.is_ok(), start.elapsed());
+            println!("the wait: {:?} after {took:?}", waited.is_ok());
             waited?;
-            assert!(
-                start.elapsed() >= DOWN,
-                "it ended while the network was down"
-            );
+            assert!(took >= DOWN, "it ended while the network was down");
             let now = p.get_vm(&vm).await?.summary.power;
             assert_eq!(now, PowerState::On);
             Ok(())

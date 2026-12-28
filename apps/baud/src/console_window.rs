@@ -231,9 +231,13 @@ pub fn reap(s: &mut State, tx: &mut Tx) {
 /// Puts slot `i`'s console, which is in no window, back where it was (`from`): its old tab, with
 /// that window showing what it showed then, or the main pane if that's free. Otherwise it gets a
 /// new window of the mode it had (a pop-out if it was in the main pane) and nowhere to go back
-/// to, so if that window fails too, the console ends with a notice saying `why`.
+/// to, so if that window fails too, the console ends with a notice saying `why`. A console that's
+/// recording takes the main pane instead of a second new window or ending, and closes the console
+/// there. It can't if the console there is recording too, or if it came from a link itself.
 fn rehost(s: &mut State, tx: &mut Tx, i: usize, from: Option<Origin>, why: &str) {
     let rowless = console(s, i).is_some_and(|c| c.rowless);
+    let records = |c: Option<&Console>| c.is_some_and(|c| c.recording.is_some());
+    let keeps = records(console(s, i)) && !rowless && !records(s.ui.console.as_ref());
     match from {
         Some(Origin::Window {
             key, at, active, ..
@@ -245,6 +249,26 @@ fn rehost(s: &mut State, tx: &mut Tx, i: usize, from: Option<Origin>, why: &str)
         }
         Some(Origin::Main) if s.ui.console.is_none() && !rowless => {
             s.ui.console = s.ui.console_windows.slots[i].take();
+        }
+        Some(Origin::Main) | None if keeps => {
+            let other = take_main(s);
+            let Some(c) = s.ui.console_windows.slots[i].take() else {
+                return;
+            };
+            let mut text = format!("Couldn't open a window for {}'s console\n{why}", c.name);
+            if let Some(other) = other {
+                text = format!(
+                    "{text}\n{}'s console closed to keep the recording.",
+                    other.name
+                );
+                other.end();
+            }
+            s.select_vm(&c.vm);
+            s.ui.console = Some(c);
+            s.dispatch(baud_engine::Command::Notify(
+                baud_engine::NoticeKind::Error,
+                text,
+            ));
         }
         Some(Origin::Window { mode, .. }) => new_window(s, tx, mode, i, None),
         Some(Origin::Main) => new_window(s, tx, Mode::PopOut, i, None),

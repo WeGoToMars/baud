@@ -70,6 +70,9 @@ rustPlatform.buildRustPackage {
     "baud"
   ];
 
+  # Lets baud take vmrc:// links, or ask to, when it starts, as the released builds do.
+  env.BAUD_OFFICIAL_BUILD = "1";
+
   # Workspace tests expect Vulkan lavapipe and an in-memory credential store, covered by CI.
   doCheck = false;
 

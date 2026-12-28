@@ -74,7 +74,7 @@ user = "administrator@vsphere.local"
 
 - **Secrets**: Stored in the OS keychain or referenced via `password_file` / `secret_file` (inline passwords are rejected).
 - **Capture & favorites**: Stored in `[capture]` and `[favorites]` in `connections.toml` and managed in the UI.
-- **vmrc:// links**: Opened by baud when no other app handles them. If another app (such as VMware Remote Console) does, baud asks at each launch until you choose, and saves the choice in `[links]`. Debug builds never claim the links on their own. Change this in **About baud** (the app menu on macOS, the bottom of the sidebar elsewhere).
+- **vmrc:// links**: Opened by baud when no other app handles them. If another app (such as VMware Remote Console) does, baud asks at each launch until you choose, and saves the choice in `[links]`. Builds made with `cargo build` never claim the links on their own. Change this in **About baud** (the app menu on macOS, the bottom of the sidebar elsewhere).
 - **Update check**: **About baud** checks GitHub for a newer release each time it opens.
 - **Logs**: Written to `baud.log` in `~/Library/Logs/baud` (macOS), `%LOCALAPPDATA%\baud\Logs` (Windows), or `~/.local/state/baud/logs` (Linux); filter with `BAUD_LOG`.
 

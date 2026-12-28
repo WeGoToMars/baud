@@ -83,6 +83,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       TARGET: ${{ matrix.target }}
+      # Lets baud take vmrc:// links, or ask to, when it starts (apps/baud/src/link_handler.rs).
+      BAUD_OFFICIAL_BUILD: "1"
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

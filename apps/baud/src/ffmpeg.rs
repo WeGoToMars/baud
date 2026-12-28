@@ -10,9 +10,9 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -42,7 +42,7 @@ const SOFTWARE: &[&str] = &["libx264", "libopenh264"];
 /// The time between frames: at most [`RECORDING_FPS`] a second.
 const FRAME_GAP: Duration = Duration::from_nanos(1_000_000_000 / RECORDING_FPS as u64);
 
-/// How long an encoder gets to show it works.
+/// How long ffmpeg gets to list its encoders, and each encoder to show it works.
 const ENCODER_TRY: Duration = Duration::from_secs(10);
 
 /// An ffmpeg that runs, and the H.264 encoders to try with it, best first.
@@ -62,16 +62,52 @@ pub fn find(chosen: Option<&Path>) -> Option<Ffmpeg> {
         Some(p) => p.to_owned(),
         None => search(std::env::var_os("PATH").as_deref(), &usual_dirs())?,
     };
-    let listed = command(&path)
-        .args(["-hide_banner", "-encoders"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    let listed = encoders(&String::from_utf8_lossy(&listed.stdout), HARDWARE);
+    let listed = encoders(&listing(&path, ENCODER_TRY)?, HARDWARE);
     let encoders = working(&path, listed);
     Some(Ffmpeg { path, encoders })
+}
+
+/// What `ffmpeg -encoders` prints, or `None` if that fails or takes longer than `limit`.
+fn listing(path: &Path, limit: Duration) -> Option<String> {
+    let deadline = Instant::now() + limit;
+    let mut child = command(path)
+        .args(["-hide_banner", "-encoders"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (send, printed) = mpsc::channel();
+    // Not joined: a program ffmpeg started can keep this pipe open after ffmpeg exits.
+    std::thread::spawn(move || {
+        let mut text = Vec::new();
+        if stdout.read_to_end(&mut text).is_ok() {
+            let _ = send.send(text);
+        }
+    });
+    let text = printed.recv_timeout(limit);
+    let ok = finished(child, deadline).is_some_and(|s| s.success());
+    let text = text.ok().filter(|_| ok)?;
+    Some(String::from_utf8_lossy(&text).into_owned())
+}
+
+/// How `child` ended, or `None` if it was still running at `deadline`. Then it's killed, and a
+/// thread waits for it to exit, which can take a while.
+fn finished(mut child: Child, deadline: Instant) -> Option<ExitStatus> {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                std::thread::spawn(move || child.wait());
+                return None;
+            }
+        }
+    }
 }
 
 /// Those of `listed` that encode a picture on this computer. ffmpeg lists every encoder it was
@@ -80,7 +116,7 @@ pub fn find(chosen: Option<&Path>) -> Option<Ffmpeg> {
 fn working(path: &Path, listed: Vec<&'static str>) -> Vec<&'static str> {
     let works: Vec<bool> = std::thread::scope(|s| {
         let tries: Vec<_> = (listed.iter())
-            .map(|e| s.spawn(move || encodes(path, e).unwrap_or(false)))
+            .map(|e| s.spawn(move || encodes(path, e, ENCODER_TRY).unwrap_or(false)))
             .collect();
         (tries.into_iter())
             .map(|t| t.join().unwrap_or(false))
@@ -93,9 +129,9 @@ fn working(path: &Path, listed: Vec<&'static str>) -> Vec<&'static str> {
     tried.filter_map(|(e, works)| works.then_some(e)).collect()
 }
 
-/// Whether `encoder` makes a video of two black frames within [`ENCODER_TRY`], run as a
-/// recording runs it.
-fn encodes(path: &Path, encoder: &str) -> io::Result<bool> {
+/// Whether `encoder` makes a video of two black frames within `limit`, run as a recording
+/// runs it.
+fn encodes(path: &Path, encoder: &str, limit: Duration) -> io::Result<bool> {
     let dir = tempfile::tempdir()?;
     let out = dir.path().join("try.mp4");
     let mut child = command(path)
@@ -105,8 +141,9 @@ fn encodes(path: &Path, encoder: &str) -> io::Result<bool> {
         .stderr(Stdio::null())
         .spawn()?;
     let stdin = child.stdin.take();
-    // On its own thread: an ffmpeg that hangs would block the writes too.
-    let feed = std::thread::spawn(move || {
+    // On its own thread, which isn't joined: an ffmpeg that hangs would block the writes too, and
+    // a program ffmpeg started can keep this pipe open after ffmpeg exits.
+    std::thread::spawn(move || {
         let black = Capture {
             width: 640,
             height: 480,
@@ -115,19 +152,7 @@ fn encodes(path: &Path, encoder: &str) -> io::Result<bool> {
         let Some(mut stdin) = stdin else { return };
         let _ = pam(&mut stdin, &black).and_then(|()| pam(&mut stdin, &black));
     });
-    let deadline = Instant::now() + ENCODER_TRY;
-    let status = loop {
-        match child.try_wait()? {
-            Some(status) => break Some(status),
-            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            None => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let _ = feed.join();
+    let status = finished(child, Instant::now() + limit);
     Ok(status.is_some_and(|s| s.success()) && file_size(&out) > 0)
 }
 

@@ -13,6 +13,7 @@
 #[cfg(target_os = "macos")]
 mod macos;
 
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -32,6 +33,9 @@ pub const APP_ID: &str = "io.github.wegotomars.baud";
 
 /// baud's program, as it's released.
 const PROGRAM: &str = if cfg!(windows) { "baud.exe" } else { "baud" };
+
+/// The largest program to search for baud's id; baud's own is far smaller.
+const PROGRAM_BYTES: u64 = 256 << 20;
 
 /// Who opens vmrc:// links.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,8 +111,7 @@ impl System for Desktop {
     }
 }
 
-/// Whether `handler` is a copy of baud: by its app id, by the id its program holds, or, for a
-/// program that's gone, by its file name. Reads the whole program.
+/// Whether `handler` is a copy of baud: by its app id or by its program.
 fn is_baud(handler: &UrlSchemeHandler) -> bool {
     let id = handler
         .id
@@ -117,10 +120,23 @@ fn is_baud(handler: &UrlSchemeHandler) -> bool {
     id == Some(APP_ID) || handler.path.as_deref().is_some_and(is_baud_program)
 }
 
+/// Whether the program at `path` is baud: it has baud's name, as "baud-0.3.0 (1).exe" does, and
+/// holds its id. Of one that's gone, only the exact name is left to go by. When in doubt it isn't
+/// baud, and the owner is asked.
 fn is_baud_program(path: &Path) -> bool {
-    match std::fs::read(path) {
-        Ok(program) => memchr::memmem::find(&program, APP_ID.as_bytes()).is_some(),
-        Err(_) => (path.file_name()).is_some_and(|n| n.eq_ignore_ascii_case(PROGRAM)),
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if !name.to_ascii_lowercase().starts_with("baud") {
+        return false;
+    }
+    match std::fs::metadata(path) {
+        Ok(file) if file.is_file() && file.len() <= PROGRAM_BYTES => {
+            let mut program = Vec::new();
+            let read = std::fs::File::open(path)
+                .and_then(|f| f.take(PROGRAM_BYTES).read_to_end(&mut program));
+            read.is_ok() && memchr::memmem::find(&program, APP_ID.as_bytes()).is_some()
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => name.eq_ignore_ascii_case(PROGRAM),
+        _ => false,
     }
 }
 
@@ -177,8 +193,9 @@ impl Default for Links {
 /// and takes them or asks.
 pub fn on_ready(s: &mut State, handle: AppHandle<State>) {
     s.ui.links.handle = Some(handle);
-    // A build from source leaves the links with the installed baud: About baud switches it on.
-    let from_source = cfg!(debug_assertions) && !cfg!(test);
+    // A build made with `cargo build` leaves the links alone until they're switched on in About
+    // baud. CI and the Nix package set `BAUD_OFFICIAL_BUILD`.
+    let from_source = option_env!("BAUD_OFFICIAL_BUILD").is_none() && !cfg!(test);
     if s.ui.links.settings.vmrc.is_none() && !from_source {
         read(s, true);
     }
@@ -356,10 +373,10 @@ pub fn switch(s: &State, k: &Kit) -> El {
 mod tests {
     use super::*;
 
-    /// A copy of baud is one whatever its file is called, and another app isn't one even as
-    /// `baud.exe`. Of a program that's gone, only the name is left to go by.
+    /// A copy of baud has its name and holds its id: an app with only one of them isn't baud. Of
+    /// a program that's gone, only the name is left to go by.
     #[test]
-    fn a_copy_of_baud_is_known_by_the_id_it_holds() {
+    fn a_copy_of_baud_is_known_by_its_name_and_the_id_it_holds() {
         let dir = tempfile::tempdir().unwrap();
         let program = |name: &str, holds: &str| {
             let path = dir.path().join(name);
@@ -369,6 +386,11 @@ mod tests {
         assert!(is_baud_program(&program("baud-0.2.0 (1).exe", APP_ID)));
         assert!(!is_baud_program(&program(PROGRAM, "com.example.other")));
         assert!(!is_baud_program(&program("vmrc.exe", "VMware")));
+        assert!(!is_baud_program(&program("launcher.exe", APP_ID)));
+        // It's there, but can't be read as a program.
+        let folder = dir.path().join("folder").join(PROGRAM);
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(!is_baud_program(&folder));
         let gone = dir.path().join("gone");
         assert!(is_baud_program(&gone.join(PROGRAM)));
         assert!(!is_baud_program(&gone.join("vmrc.exe")));
