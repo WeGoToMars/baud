@@ -508,7 +508,7 @@ fn close_dialog(s: &State, host: &Host, k: &Kit, layer: &mut Vec<El>) {
                 .build(k)
                 .key("window-close-ok"),
         );
-    let mut dialog = Dialog::new("window-close", title);
+    let mut dialog = Dialog::alert("window-close", title);
     if !what.is_empty() {
         dialog = dialog.description(what);
     }
@@ -734,7 +734,8 @@ fn pip_view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .fill(Color::BLACK)
         .hover_group_pointer()
-        .window_drag()
+        // A press that only just misses a button doesn't move the window.
+        .window_drag_thresholded()
         .child(screen)
         .children(recording)
         .child(controls)

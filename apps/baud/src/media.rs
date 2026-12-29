@@ -291,8 +291,7 @@ fn on_search_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     };
     let row = option_key(&id);
     choose(s, &id);
-    tx.focus(row.clone(), true);
-    tx.scroll_into_view(row);
+    tx.focus_and_reveal(row, true);
     true
 }
 

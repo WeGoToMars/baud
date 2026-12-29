@@ -137,7 +137,9 @@ pub fn strip(
         let c = console(s, i)?;
         let (id, key) = (c.id, host.key.clone());
         let status = status(c);
-        let tab = TabItem::new(id.to_string(), title(s, c))
+        let title = title(s, c);
+        let tab = TabItem::new(id.to_string(), title.clone())
+            .close_label(format!("Close {title}"))
             .status(status)
             .marked(host.menu.is_some_and(|(m, _)| m == id));
         let tab = match c.recording {

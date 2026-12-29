@@ -73,6 +73,23 @@ fn edits_markdown_with_real_input_and_opens_its_links() {
     assert_eq!(rt.take_url_requests(), ["https://example.com/runbook"]);
 }
 
+/// Anyone who can edit a VM can write its notes, so a click opens only web and mail links.
+#[test]
+fn opens_only_web_and_mail_links() {
+    let (mut rt, _, _) = open_notes("agentbox");
+    edit(
+        &mut rt,
+        "[Call](tel:1234567) [Text](sms:1234567) [Mail](MAILTO:ops@example.com)",
+    );
+    rt.click("notes-save");
+    rt.wait_for("the links", |ui| ui.find("tel:1234567").is_some());
+    rt.click("tel:1234567");
+    rt.click("sms:1234567");
+    assert!(rt.take_url_requests().is_empty());
+    rt.click("MAILTO:ops@example.com");
+    assert_eq!(rt.take_url_requests().len(), 1);
+}
+
 /// The conflict's diff as it stands: their lines (old side) and the draft's (new side), each
 /// as the diff lists them.
 fn sides(rt: &rune::Runtime<crate::State>) -> (Vec<String>, Vec<String>) {

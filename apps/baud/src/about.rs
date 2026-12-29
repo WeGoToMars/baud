@@ -133,7 +133,13 @@ fn shown(notes: Option<&str>, k: &Kit) -> El {
         .missing_image(MissingImage::AltText)
         .on_link_tx(|_: &mut State, url: &str, tx: &mut Tx| {
             // Only web and mail links open; others do nothing.
-            let _ = tx.open_url_redacted(url);
+            let scheme = url.split(':').next().unwrap_or_default();
+            if ["http", "https", "mailto"]
+                .iter()
+                .any(|s| scheme.eq_ignore_ascii_case(s))
+            {
+                let _ = tx.open_url_redacted(url);
+            }
         })
         .build(k)
         .key("notes")

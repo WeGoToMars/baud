@@ -36,7 +36,7 @@ fn disabled(rt: &rune::Runtime<crate::State>, key: &str) -> bool {
 }
 
 fn busy(rt: &rune::Runtime<crate::State>, row: &str) -> bool {
-    fn progress(element: &serde_json::Value) -> bool {
+    fn progress(element: &rune::rune_json::Value) -> bool {
         element["role"] == "progress-indicator"
             || element["children"]
                 .as_array()

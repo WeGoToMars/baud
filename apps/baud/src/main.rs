@@ -677,6 +677,11 @@ mod tests {
 
     use crate::testing::{SIZE, demo};
 
+    // Rune has this module only with `dx12-backend`; without it, Windows draws on the CPU.
+    #[cfg(windows)]
+    #[allow(unused_imports)]
+    use rune::gpu::dx12 as _;
+
     /// The OS won't wait for cleanup at session end, so sign-out completes before quit returns.
     #[test]
     fn session_end_signs_out_before_quit_returns() {

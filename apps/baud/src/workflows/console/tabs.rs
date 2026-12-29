@@ -6,6 +6,7 @@ use std::sync::Arc;
 use baud_core::mock::{Call, MockProvider};
 use baud_core::{ConnectionId, PowerState, Provider, VmSummary};
 use baud_engine::Engine;
+use rune::rune_json::Value;
 use rune::{
     Ime, Key, KeyEvent, KeyFallback, Mods, PhysicalKeyCode, Runtime, ShortcutsInhibitStatus,
 };
@@ -69,6 +70,17 @@ fn slot(rt: &Rt, name: &str) -> usize {
 fn tab(rt: &Rt, name: &str) -> String {
     let c = console_window::console(&rt.state, slot(rt, name)).unwrap();
     format!("t-{}", c.id)
+}
+
+/// The accessibility node of the tab named `name`.
+fn tab_node(rt: &Runtime<State>, name: &str) -> Option<Value> {
+    fn find(v: &Value, name: &str) -> Option<Value> {
+        if v["role"] == "tab" && v["name"] == name {
+            return Some(v.clone());
+        }
+        v["children"].as_array()?.iter().find_map(|c| find(c, name))
+    }
+    find(&rt.accessibility_json(), name)
 }
 
 fn svec<const N: usize>(names: [&str; N]) -> Vec<String> {
@@ -177,10 +189,10 @@ fn opens_consoles_in_tabs_and_shows_one_opened_again() {
         tabs(&rt, WINDOW),
         (svec(["agentbox", "ubuntu-26"]), "ubuntu-26".into())
     );
-    let (tab_a, tab_b) = (tab(&rt, "agentbox"), tab(&rt, "ubuntu-26"));
+    let tab_b = tab(&rt, "ubuntu-26");
     in_window(&mut rt, WINDOW, |w| {
-        assert_eq!(node(w, &tab_a)["name"], "agentbox");
-        assert_eq!(node(w, &tab_b)["name"], "ubuntu-26");
+        assert!(tab_node(w, "agentbox").is_some());
+        assert!(tab_node(w, "ubuntu-26").is_some());
         assert_eq!(w.window_title(), Some("ubuntu-26"));
     });
 
@@ -480,7 +492,8 @@ fn a_ticket_for_a_closed_tab_reaches_no_console() {
     rt.click("console-tab");
     let (tab_b, freed) = (tab(&rt, "ubuntu-26"), slot(&rt, "ubuntu-26"));
     in_window(&mut rt, WINDOW, |w| {
-        assert_eq!(node(w, &tab_b)["description"], "Connecting");
+        let tab = tab_node(w, "ubuntu-26").unwrap();
+        assert_eq!(tab["description"], "Connecting");
         tab_menu(w, &tab_b, "console-tab/close");
     });
     let c = open_in_tab(&mut rt, &provider, &network, "pve-test");

@@ -22,8 +22,7 @@ strip = "debuginfo"
 
 [workspace.package]
 edition = "2024"
-# Follows the Rust that Rune builds with (its rust-toolchain.toml, 1.99.1 at this rev): Rune
-# declares no minimum and is only built with that one. Raise it with each Rune bump.
+# Rune's own minimum. Raise it with Rune's.
 rust-version = "1.99"
 license = "MIT"
 version = "0.3.1"
@@ -76,28 +75,37 @@ png = "0.18"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "__rustls-tls"] }
 zune-jpeg = "0.5"
 
-# Rune is pre-release: pin one `dev` rev everywhere. Every line below must share the same URL
-# and rev (Cargo does not inherit a dependency's [patch.crates-io]). When bumping, copy the
-# patch list from Rune's root Cargo.toml at the new rev.
-# Keep desktop graphics fallbacks and file dialogs. Devtools are opt-in via baud/tooling.
-rune = { git = "https://github.com/anomalyco/rune", rev = "4e62763f9731decf3f09a1fcb73ad3b3d2b53f70", default-features = false, features = [
+# Rune is pre-release: pin one `dev` rev, the same for both crates.
+# Name every feature baud needs. baud still compiles without some of them, but text fields stop
+# taking text without `text-edit`, and Windows draws on the CPU without `dx12-backend`. Devtools
+# are opt-in via baud/tooling.
+rune = { git = "https://github.com/anomalyco/rune", rev = "07b9b9a9f52bfc7787478f05a8893f7b6962de58", default-features = false, features = [
     "accessibility",
     "cpu-boot",
+    "css-grid",
     "dbus",
+    "dx12-backend",
     "embedded-fonts",
-    "gles",
+    "full-runtime",
+    "icons",
+    "layer-effects",
     "metal-backend",
-    "wgpu-metal-fallback",
     "native-file-dialog",
+    "partial-damage",
     "png",
+    "retained-paint",
     "svg",
-    "wayland-csd-title",
+    "text-edit",
+    "virtual-list",
     "x11",
 ] }
-# VM notes, connection reordering and usage charts. Leave the other studio widgets off.
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "4e62763f9731decf3f09a1fcb73ad3b3d2b53f70", default-features = false, features = ["markdown", "sortable", "chart"] }
-
-[patch.crates-io]
-wgpu = { git = "https://github.com/anomalyco/rune", rev = "4e62763f9731decf3f09a1fcb73ad3b3d2b53f70" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "4e62763f9731decf3f09a1fcb73ad3b3d2b53f70" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "4e62763f9731decf3f09a1fcb73ad3b3d2b53f70" }
+# Only the widgets baud uses.
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "07b9b9a9f52bfc7787478f05a8893f7b6962de58", default-features = false, features = [
+    "chart",
+    "extra-widgets",
+    "markdown",
+    "menu",
+    "shell-layout",
+    "sortable",
+    "table",
+] }

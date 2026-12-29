@@ -4,7 +4,6 @@
   makeWrapper,
   fontconfig,
   icu,
-  libglvnd,
   libxkbcommon,
   libx11,
   libxcb,
@@ -18,7 +17,7 @@ let
   cargoLock = lib.importTOML (root + "/Cargo.lock");
 
   # Rune is pinned to one git commit, so every crate from it shares one source hash.
-  runeHash = "sha256-CBBLg1cH/NNqNpjvurJNSiK91sqPT0608eeRqPzVEqI=";
+  runeHash = "sha256-+4r/GslKGMS/GkEDPcssgM2HPbbKnponbVoepRrMHIY=";
   runeCrates = builtins.filter (
     pkg: lib.hasPrefix "git+https://github.com/anomalyco/rune" (pkg.source or "")
   ) cargoLock.package;
@@ -29,13 +28,12 @@ let
     }) runeCrates
   );
 
-  # Opened at run time. libglvnd supplies libEGL for the GLES fallback; ICU breaks Thai, Lao,
-  # Khmer, Burmese and Japanese text into words and sorts names by locale. On X11, Rune talks to
-  # the server through libxcb and uses libX11 only for input methods.
+  # Opened at run time. ICU breaks Thai, Lao, Khmer, Burmese and Japanese text into words and sorts
+  # names by locale. On X11, Rune talks to the server through libxcb and uses libX11 only for input
+  # methods.
   runtimeLibs = [
     fontconfig
     icu
-    libglvnd
     libxkbcommon
     libx11
     libxcb
