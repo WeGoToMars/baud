@@ -15,10 +15,33 @@ members = [
 
 # Release builds keep symbol names for panic backtraces. Panics still unwind, so a failing
 # engine task or subscriber need not take down the app and its sessions.
+# Small size matters more here than build time.
 [profile.release]
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 strip = "debuginfo"
+
+# Built for speed instead: what draws (Rune's releases do the same) and what decodes the console.
+[profile.release.package]
+rune-cpu-boot.opt-level = 3
+rune-layout.opt-level = 3
+rune-motion.opt-level = 3
+rune-paint.opt-level = 3
+rune-shape.opt-level = 3
+rune-svg.opt-level = 3
+baud-console.opt-level = 3
+baud-rfb.opt-level = 3
+flate2.opt-level = 3
+miniz_oxide.opt-level = 3
+zune-jpeg.opt-level = 3
+
+# Close to a release and much faster to build: `cargo build --profile local -p baud`.
+[profile.local]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
 
 [workspace.package]
 edition = "2024"
