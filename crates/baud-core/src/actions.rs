@@ -87,6 +87,19 @@ impl Verdict {
     }
 }
 
+/// The state of an object a change that can't be undone was confirmed for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Revision {
+    /// The platform never gives an id out again: the id says which object it is.
+    #[default]
+    NotNeeded,
+    /// It does, and which object has the id now couldn't be read.
+    Unreadable,
+    /// The object's configuration, as a digest: another object's differs, and so does this
+    /// one's once it's edited.
+    At(u64),
+}
+
 /// What the user may do to one object right now.
 #[derive(Clone, Debug, Default)]
 pub struct ActionSet {
@@ -95,6 +108,12 @@ pub struct ActionSet {
     /// hands a deleted VMID out again at once): its creation time. A destructive change
     /// confirmed for one is refused for the other.
     pub identity: Option<u64>,
+    /// What a change that can't be undone checks instead: every object has one, where only some
+    /// have an `identity` (a Proxmox container has no creation time).
+    pub revision: Revision,
+    /// The object's name, from the same read as `revision`: the list, read apart, may still
+    /// show an earlier object's. `None` where `revision` isn't needed or it has no name.
+    pub name: Option<String>,
     /// Cloud Director deletes a vApp with its last VM: the name of the vApp deleting this VM
     /// may take with it.
     pub deletes_group: Option<String>,

@@ -58,7 +58,7 @@ pub struct RecordUi {
     /// Every recording's thread that may still be finishing its file, for quitting to wait on.
     threads: Vec<JoinHandle<()>>,
     /// Recordings started whose files aren't finished yet, across all windows.
-    running: usize,
+    pub(crate) running: usize,
     pub keep_awake: KeepAwake,
 }
 

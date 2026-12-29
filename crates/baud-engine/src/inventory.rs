@@ -6,10 +6,11 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use baud_core::{Change, ChangeHint, ConnectionId, Error, ObjectRef, VmSummary};
 
-use crate::connection::{Conn, Live, Session};
+use crate::connection::{Conn, Live, Session, SummaryRead};
 use crate::vm::{Facet, Guard};
 use crate::{AppState, ConnStatus, NoticeKind, Shared, load, record_task};
 
@@ -158,7 +159,7 @@ fn finish_list(
 fn merge_list(live: &mut Live, ticket: u64, mine: bool, listed: Vec<VmSummary>) {
     let newer = |live: &Live, vm: &ObjectRef| {
         live.record(vm).is_some_and(|r| r.observed > ticket)
-            || live.summary_reads.get(vm).is_some_and(|t| *t > ticket)
+            || live.summary_read(vm).is_some_and(|t| t > ticket)
             || live.removed.get(vm).is_some_and(|t| *t > ticket)
     };
     let listed: Vec<VmSummary> = listed.into_iter().filter(|vm| vm.listed(mine)).collect();
@@ -177,7 +178,7 @@ fn merge_list(live: &mut Live, ticket: u64, mine: bool, listed: Vec<VmSummary>) 
     let stale: Vec<ObjectRef> = live
         .summary_reads
         .iter()
-        .filter(|(vm, t)| **t < ticket && !present.contains(vm) && live.record(vm).is_none())
+        .filter(|(vm, r)| r.ticket < ticket && !present.contains(vm) && live.record(vm).is_none())
         .map(|(vm, _)| vm.clone())
         .collect();
     for vm in stale {
@@ -188,14 +189,14 @@ fn merge_list(live: &mut Live, ticket: u64, mine: bool, listed: Vec<VmSummary>) 
         if observed || live.removed.get(&vm).is_some_and(|t| *t > ticket) {
             continue;
         }
-        if live.summary_reads.get(&vm).is_some_and(|t| *t > ticket) {
+        if live.summary_read(&vm).is_some_and(|t| t > ticket) {
             // A read on its way decides; if it fails, this list's verdict stands.
             if let Some(record) = live.record_mut(&vm) {
                 record.omitted = Some(authoritative);
             }
         } else {
             // An older read's answer must not undo this.
-            if live.summary_reads.get(&vm).is_some_and(|t| *t < ticket) {
+            if live.summary_read(&vm).is_some_and(|t| t < ticket) {
                 live.summary_reads.remove(&vm);
             }
             apply_omission(live, &vm, authoritative);
@@ -233,7 +234,7 @@ fn publish_vm(
     let vm = summary.r#ref.clone();
     shared.update_live(session, |_, live| {
         if let Some(ticket) = expected {
-            if live.summary_reads.get(&vm) != Some(&ticket) {
+            if live.summary_read(&vm) != Some(ticket) {
                 return false;
             }
             live.summary_reads.remove(&vm);
@@ -275,7 +276,11 @@ fn begin_summary_read(
         }
         let seq = live.next_seq();
         ticket = Some(seq);
-        live.summary_reads.insert(vm.clone(), seq);
+        let read = SummaryRead {
+            ticket: seq,
+            started: SystemTime::now(),
+        };
+        live.summary_reads.insert(vm.clone(), read);
         hint.is_some_and(|power| live.amend(vm, seq, |summary| summary.power = power))
     });
     ticket
@@ -294,7 +299,7 @@ async fn finish_summary_read(
         Ok(detail) => publish_vm(shared, session, detail.summary, Some(ticket), create),
         Err(error) => {
             shared.update_live(session, |_, live| {
-                if live.summary_reads.get(vm) != Some(&ticket) {
+                if live.summary_read(vm) != Some(ticket) {
                     return false;
                 }
                 live.summary_reads.remove(vm);

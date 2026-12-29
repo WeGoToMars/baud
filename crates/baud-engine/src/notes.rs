@@ -31,6 +31,7 @@ impl Engine {
         let how = How {
             op: Op::Notes,
             seen,
+            lasting: false,
             needs: |_| None,
             notice: None,
         };

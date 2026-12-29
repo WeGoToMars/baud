@@ -33,14 +33,14 @@ On other glibc-based distributions, unpack `baud-*-unknown-linux-gnu.tar.gz` and
 The flake builds baud from source for x86_64 and aarch64 Linux. Pin a release by its tag:
 
 ```sh
-nix run github:WeGoToMars/baud/v0.3.0          # run a release
-nix profile add github:WeGoToMars/baud/v0.3.0  # install it
+nix run github:WeGoToMars/baud/v0.3.1          # run a release
+nix profile add github:WeGoToMars/baud/v0.3.1  # install it
 ```
 
 In a NixOS flake:
 
 ```nix
-inputs.baud.url = "github:WeGoToMars/baud/v0.3.0";
+inputs.baud.url = "github:WeGoToMars/baud/v0.3.1";
 
 # in a module
 environment.systemPackages = [ inputs.baud.packages.${pkgs.stdenv.hostPlatform.system}.default ];

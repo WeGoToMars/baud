@@ -1,7 +1,8 @@
 //! Deleting a VM, with its vApp when it's the only one.
 
 use baud_core::{
-    DELETE_NEEDS_OFF, DenyReason, Error, ObjectRef, PowerState, Result, TaskHandle, Verdict,
+    Confirmed, DELETE_NEEDS_OFF, DenyReason, Error, GROUP_CHANGED, ObjectRef, PowerState, Result,
+    TaskHandle, VAPP_GOES_TOO, Verdict,
 };
 use serde_json::Value;
 
@@ -44,19 +45,18 @@ pub(crate) struct Removal {
     pub undeploy: Option<String>,
 }
 
+/// Whether the vApp `v` holds the VM at `vm_href` and no other.
+fn lone(v: &Value, vm_href: &str) -> bool {
+    let uuid = |h: &str| convert::href_uuid(h, "vm-").map(str::to_ascii_lowercase);
+    let (me, kids) = (uuid(vm_href), list(v, "/children/vm"));
+    !kids.is_empty() && me.is_some() && kids.iter().all(|c| text(c, "href").and_then(uuid) == me)
+}
+
 /// The [`Removal`] for the VM `vm` (its JSON at `vm_href`) in `vapp` (href and JSON), when known.
 pub(crate) fn removal(vm: &Value, vm_href: &str, vapp: Option<(&str, &Value)>) -> Removal {
-    let uuid = |h: &str| convert::href_uuid(h, "vm-").map(str::to_ascii_lowercase);
-    let me = uuid(vm_href);
-    // Only a vApp seen to hold this VM and no other goes.
-    let lone = |v: &Value| {
-        let kids = list(v, "/children/vm");
-        !kids.is_empty()
-            && me.is_some()
-            && kids.iter().all(|c| text(c, "href").and_then(uuid) == me)
-    };
     match vapp {
-        Some((href, v)) if lone(v) => {
+        // Only a vApp seen to hold this VM and no other goes.
+        Some((href, v)) if lone(v, vm_href) => {
             let undeploy = if deployed(v) {
                 Some(href.to_owned())
             } else {
@@ -75,8 +75,13 @@ pub(crate) fn removal(vm: &Value, vm_href: &str, vapp: Option<(&str, &Value)>) -
 }
 
 impl VcdProvider {
-    /// Undeploys (when `removal` says to) and sends the `DELETE`; see [`removal`].
-    pub(super) async fn delete(&self, vm: &ObjectRef) -> Result<TaskHandle> {
+    /// Undeploys (when `removal` says to) and sends the `DELETE`; see [`removal`]. The vApp
+    /// goes only if `was` names it, and after an undeploy only if it still holds no other VM.
+    pub(super) async fn delete(
+        &self,
+        vm: &ObjectRef,
+        was: Option<&Confirmed>,
+    ) -> Result<TaskHandle> {
         let op = "delete vm";
         let path = self.inner.vm_path(vm)?;
         let json = self.inner.vm_entity(vm, "get vm").await?;
@@ -96,6 +101,17 @@ impl VcdProvider {
             None => None,
         };
         let plan = removal(&json, &vm_href, vapp_href.as_deref().zip(vapp.as_ref()));
+        let takes_vapp = plan.href != vm_href;
+        if let Some(was) = was.filter(|_| takes_vapp) {
+            let urn = convert::vapp_urn_of(&plan.href);
+            let confirmed = was.group.as_ref().map(|g| g.id.as_str());
+            if !(urn.as_deref().zip(confirmed)).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)) {
+                return Err(Error::InvalidState {
+                    message: VAPP_GOES_TOO.into(),
+                    ctx: ctx(op),
+                });
+            }
+        }
         if let Some(target) = &plan.undeploy {
             let entity = if *target == vm_href {
                 Some(&json)
@@ -110,6 +126,16 @@ impl VcdProvider {
                 .post(&link, Some((UNDEPLOY_TYPE, UNDEPLOY_XML.to_owned())), op)
                 .await?;
             self.inner.finish(&task).await?;
+            // A VM can join the vApp meanwhile.
+            if takes_vapp {
+                let now: Value = self.client().get(&plan.href, "get vapp").await?;
+                if !lone(&now, &vm_href) {
+                    return Err(Error::InvalidState {
+                        message: GROUP_CHANGED.into(),
+                        ctx: ctx(op),
+                    });
+                }
+            }
         }
         let task: TaskJson = self.client().delete(&plan.href, op).await?;
         Ok(self.inner.handle(&task, vm, None, "Delete VM"))

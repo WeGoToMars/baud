@@ -543,6 +543,32 @@ fn activity_cancel_stops_only_bauds_own_uploads() {
     let crafted = json!({"id": format!("task/{id}")});
     let why = error(&lab.call("activity_cancel", crafted));
     assert!(why.contains("only a person can"), "{why}");
+    // The owner started it, or another agent's session, whatever its name: an agent needs the
+    // owner's leave. Refused, it goes on.
+    lab.rt().state.mcp.started.insert(id, u64::MAX);
+    let engine_id = format!("transfer/{id}");
+    let policy = &mut lab.rt().state.mcp.settings.policy;
+    _ = policy.set_rule(
+        Key::CancelTransfer,
+        policy::Scope::All,
+        Some(policy::Value::Deny),
+    );
+    let why = error(&lab.call("activity_cancel", json!({"id": engine_id})));
+    assert!(why.contains("Blocked by the owner"), "{why}");
+    let running = |lab: &mut Lab| {
+        lab.rt()
+            .state
+            .app
+            .transfer(id)
+            .is_some_and(|t| t.is_running())
+    };
+    assert!(running(&mut lab));
+    let policy = &mut lab.rt().state.mcp.settings.policy;
+    _ = policy.set_rule(
+        Key::CancelTransfer,
+        policy::Scope::All,
+        Some(policy::Value::Allow),
+    );
     let call = lab.start("activity_cancel", json!({"id": format!("transfer/{id}")}));
     // The held upload goes on once it's been told to stop, and then cleans up.
     let mut gate = Some(gate);
@@ -554,6 +580,27 @@ fn activity_cancel_stops_only_bauds_own_uploads() {
     });
     let stopped = answer(&stopped);
     assert_eq!(stopped["state"], "canceled", "{stopped}");
+}
+
+/// The last machine of a vApp takes the vApp with it, so a rule that blocks deleting the vApp
+/// blocks deleting the machine too.
+#[test]
+fn a_vapps_deny_covers_deleting_its_last_machine() {
+    let mut lab = lab(Mode::Full, (1024, 768));
+    let group = (lab.rt().state.app.vms().iter())
+        .find(|r| r.vm.name == "pve-test")
+        .and_then(|r| r.vm.group.clone())
+        .expect("in a vApp");
+    let scope = policy::Scope::Machine {
+        vm: group.r#ref,
+        identity: None,
+        name: group.name,
+    };
+    let policy = &mut lab.rt().state.mcp.settings.policy;
+    _ = policy.set_rule(Key::Delete, scope, Some(policy::Value::Deny));
+    let why = error(&lab.call("vm_delete", json!({"vm": "pve-test"})));
+    assert!(why.contains("a rule on pve-lab blocks it"), "{why}");
+    assert_eq!(lab.mock.calls(Call::DeleteVm), 0);
 }
 
 /// What the platform or the window's dialog refuses on a vApp comes back before anyone is

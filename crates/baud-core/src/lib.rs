@@ -34,7 +34,7 @@ pub mod tuning;
 mod vm;
 pub mod vmrc;
 
-pub use actions::{Action, ActionSet, DenyReason, Verdict};
+pub use actions::{Action, ActionSet, DenyReason, Revision, Verdict};
 pub use appliance::{
     Appliance, ApplianceHardware, ApplianceProperty, ApplianceSize, ApplianceVm, PropertyKind,
     PropertyValues, property_id,
@@ -45,7 +45,10 @@ pub use boot::{
 pub use console::{ConsoleEndpoint, Trust};
 pub use error::{AuthError, Error, ErrorCtx, Result};
 pub use format::{gib_label, size_label, span_label};
-pub use groups::{GroupChange, GroupDetail, Groups, LeaseLimits, OrgUser};
+pub use groups::{
+    GROUP_CHANGED, GroupChange, GroupDetail, Groups, LeaseLimits, OrgUser, SNAPSHOT_REPLACED,
+    same_machines,
+};
 pub use guest::{
     Guest, GuestStatus, GuestToolsKind, Thumbnail, ToolsState, ToolsVersionStatus,
     vmware_tools_version,
@@ -68,13 +71,13 @@ pub use provider::{
     Snapshot, SnapshotFeatures, SnapshotSpec, Snapshots,
 };
 pub use provisioning::{
-    Choice, Compression, DELETE_NEEDS_OFF, GuestOs, ImageClass, ImageKind, ImageStore, LocalImage,
-    NewVm, NewVmOptions, OsFamily, Phase, Place, Progress, Provisioning, Step, Upload, VmSource,
-    VmdkVariant, clean_name,
+    Choice, Compression, Confirmed, DELETE_NEEDS_OFF, GuestOs, ImageClass, ImageKind, ImageStore,
+    LocalImage, NewVm, NewVmOptions, OsFamily, Phase, Place, Progress, Provisioning, Step, Upload,
+    VAPP_GOES_TOO, VM_CHANGED, VmSource, VmdkVariant, clean_name,
 };
 pub use task::{
-    Change, ChangeHint, RemoteError, SHOWN, TaskHandle, TaskInfo, TaskRef, TaskState, Tasks,
-    poll_until_done, polling_feed, spell_out,
+    Change, ChangeHint, Outage, RemoteError, SHOWN, TaskHandle, TaskInfo, TaskRef, TaskState,
+    Tasks, poll_until_done, polling_feed, spell_out,
 };
 pub use time::{parse_rfc3339, rfc3339_utc};
 pub use vm::{

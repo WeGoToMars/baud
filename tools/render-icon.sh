@@ -1,5 +1,5 @@
 #!/bin/sh
-# Renders assets/baud.icon (from XCode Icon Composer)
+# Renders assets/baud.icon (from Xcode Icon Composer)
 # Needs Xcode and Python 3 with Pillow.
 set -eu
 cd "$(dirname "$0")/.."

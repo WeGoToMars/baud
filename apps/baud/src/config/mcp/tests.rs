@@ -231,3 +231,65 @@ fn reads_the_token_and_refuses_a_file_others_can_read() {
     std::fs::write(&file, "\n").unwrap();
     assert!(read_token(&file).unwrap_err().contains("empty"));
 }
+
+/// A save writes only what baud changed: a rule, a mode and a connection's mode the owner wrote
+/// by hand since launch stay, and so does the comment above a rule baud changes.
+#[test]
+fn a_save_keeps_what_the_owner_changed_by_hand() {
+    let lab = ConnectionId::stable("lab").0;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("connections.toml");
+    let rule = |note: &str, key: &str, value: &str| {
+        format!("\n# {note}\n[[mcp.rule]]\nkey = \"{key}\"\nvalue = \"{value}\"\nscope = \"all\"\n")
+    };
+    let (rename, off) = (
+        rule("names", "rename", "allow"),
+        rule("power", "power_off", "ask"),
+    );
+    std::fs::write(&file, format!("[mcp]\nmode = \"full\"\n{rename}{off}")).unwrap();
+    let mut p = load_from(&file).mcp.policy;
+    let modes = format!("\n[mcp.connection_modes]\n{lab} = \"read-only\"\n");
+    let delete = rule("mine", "delete", "deny");
+    let head = "[mcp]\nmode = \"ask\"\n";
+    // One of the rules baud read at launch, too.
+    let off = rule("power", "power_off", "deny");
+    std::fs::write(&file, format!("{head}{rename}{off}{delete}{modes}")).unwrap();
+    p.set_rule(Key::Rename, Scope::All, Some(Value::Deny))().unwrap();
+    let renamed = rule("names", "rename", "deny");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        format!("{head}{renamed}{off}{delete}{modes}")
+    );
+}
+
+/// Rules the owner wrote in a form baud can't read stop a save instead of going: one may block.
+#[test]
+fn a_save_never_drops_rules_it_cant_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("connections.toml");
+    std::fs::write(&file, "[mcp]\nmode = \"full\"\n").unwrap();
+    let mut p = load_from(&file).mcp.policy;
+    let one = "[mcp]\nmode = \"full\"\n\n[mcp.rule]\nkey = \"delete\"\nvalue = \"deny\"\nscope = \"all\"\n";
+    std::fs::write(&file, one).unwrap();
+    let why = p.set_rule(Key::Rename, Scope::All, Some(Value::Deny))().unwrap_err();
+    assert!(why.contains("[[mcp.rule]]"), "{why}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), one);
+}
+
+/// A file baud can't read at all starts agents at Read only too, and a change made then never
+/// goes over what the owner wrote, even once they've fixed it.
+#[test]
+fn a_broken_file_isnt_written_over_once_its_fixed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("connections.toml");
+    let good = "[mcp]\nmode = \"ask\"\n\n[[mcp.rule]]\nkey = \"delete\"\nvalue = \"deny\"\nscope = \"all\"\n";
+    std::fs::write(&file, format!("{good}[broken")).unwrap();
+    let loaded = load_from(&file);
+    assert_eq!(loaded.problems.len(), 1);
+    assert_eq!(loaded.mcp.unreadable, loaded.problems);
+    let mut p = loaded.mcp.policy;
+    assert_eq!(p.mode, Mode::ReadOnly);
+    std::fs::write(&file, good).unwrap();
+    p.set_mode(Mode::Full)().unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), good);
+}

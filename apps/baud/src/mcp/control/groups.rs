@@ -42,7 +42,7 @@ const CHANGED: &str = "the vApp's machines changed while baud checked them; call
 impl Handler {
     /// Changes a whole group.
     #[tool(
-        description = "Changes a whole vApp (a Cloud Director group of machines) at once: power (off also stops its runtime lease), discard suspended state, rename, renew or set leases, take, revert or remove its snapshot, give it to another owner, or delete it with its machines. group_get shows what's allowed. Returns its machines as vm_list shows them, or `state: \"running\"`.",
+        description = "Changes a whole vApp (a Cloud Director group of machines) at once. It can change its power (off also stops its runtime lease), discard its suspended state, rename it, renew or set its leases, take, revert or remove its snapshot, change its owner, or delete it with its machines. group_get shows what's allowed. Returns its machines as vm_list shows them, or `state: \"running\"`.",
         input_schema = input::<GroupChangeParams>(),
         annotations(destructive_hint = true, open_world_hint = false)
     )]
@@ -160,8 +160,13 @@ pub async fn group_change(b: &Bridge, p: GroupChangeParams) -> Result<Value, Too
         lines.extend(more(&change));
         lines.join(" ")
     };
+    let snapshot = match &change {
+        GroupChange::RevertSnapshot(at) | GroupChange::RemoveSnapshot(at) => Some(at.clone()),
+        _ => None,
+    };
     let need = Need {
         also: Some(also),
+        snapshot,
         ..Need::vm(key, group.clone())
     };
     let doing = format!("{} {name}", change.label());
@@ -281,8 +286,15 @@ async fn checked(
                 quiesce: false,
             })
         }
-        Change::RevertSnapshot => GroupChange::RevertSnapshot,
-        Change::RemoveSnapshot => GroupChange::RemoveSnapshot,
+        Change::RevertSnapshot | Change::RemoveSnapshot => {
+            let Some(snapshot) = d.snapshot.as_ref().map(|s| s.r#ref.clone()) else {
+                return Err(refused("The vApp has no snapshot"));
+            };
+            match change {
+                Change::RevertSnapshot => GroupChange::RevertSnapshot(snapshot),
+                _ => GroupChange::RemoveSnapshot(snapshot),
+            }
+        }
         Change::Owner(user) => {
             let read = move |p: Arc<dyn Provider>| async move {
                 p.groups().ok_or_else(no_groups)?.users(&group).await

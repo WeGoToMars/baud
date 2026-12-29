@@ -5,10 +5,11 @@
 
 use std::sync::Arc;
 
-use baud_core::{Change, ChangeHint, Error, ObjectRef};
+use baud_core::{Change, ChangeHint, Confirmed, Error, ObjectRef, Revision};
 
 use crate::connection::Session;
 use crate::inventory::apply_change;
+use crate::state::digest;
 use crate::vm::{Guard, Op};
 use crate::{Engine, How, Seen, Shared, change, refresh_vm, says};
 
@@ -33,13 +34,24 @@ impl Engine {
         let how = How {
             op: Op::Delete,
             seen,
+            lasting: true,
             needs: |s| s.provisioning().is_none().then(unsupported),
             notice: Some(self.shared.named("Delete", &vm)),
+        };
+        let group = {
+            let app = self.snapshot();
+            let group = app.row(&vm).and_then(|r| r.vm.group.as_ref());
+            let confirmed = group.filter(|g| seen.group == Some(digest(g.r#ref.id.as_str())));
+            confirmed.map(|g| g.r#ref.clone())
+        };
+        let was = Confirmed {
+            revision: seen.revision.map_or(Revision::NotNeeded, Revision::At),
+            group,
         };
         let send = |s: Session, vm: ObjectRef, _| {
             says(async move {
                 let p = s.provisioning().ok_or_else(unsupported)?;
-                p.delete_vm(&vm).await
+                p.delete_vm(&vm, Some(&was)).await
             })
         };
         change(&self.shared, vm, how, |_| {}, send, reread, done);

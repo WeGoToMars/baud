@@ -13,7 +13,7 @@ use std::time::{Instant, SystemTime};
 
 use baud_core::tuning::GROUP_FRESH;
 use baud_core::{Action, GroupChange, GroupDetail, ObjectRef, PowerOp, PowerState, VmGroup};
-use baud_engine::{AppState, Command, Op, VmRow};
+use baud_engine::{AppState, Command, Op, Seen, VmRow};
 use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 
@@ -180,7 +180,7 @@ pub fn card_menu(g: &VmGroup, s: &State, place: Place, k: &Kit, layer: &mut Vec<
 /// Why the vApp's details couldn't be read, with Retry.
 fn unread(group: &ObjectRef, why: &str, k: &Kit) -> El {
     let retry = Command::LoadGroup(group.clone());
-    let says = text("Couldn’t read the vApp")
+    let says = text("Couldn't read the vApp")
         .font(k.ty.small)
         .color(k.c.text_muted)
         .wrap()
@@ -209,7 +209,7 @@ type Entry = (
 const DISCARD: [Entry; 1] = [(
     Action::DiscardSuspended,
     "vapp-discard",
-    "Discard vApp’s suspended state",
+    "Discard vApp's suspended state",
     "Its suspended machines lose their saved memory",
     |s, g| confirm(s, g, GroupChange::DiscardSuspended),
 )];
@@ -252,14 +252,14 @@ const SNAPSHOT: [Entry; 3] = [
         "vapp-snapshot-revert",
         "Revert vApp to snapshot…",
         "Changes since the snapshot are lost",
-        |s, g| confirm(s, g, GroupChange::RevertSnapshot),
+        |s, g| confirm_snapshot(s, g, GroupChange::RevertSnapshot),
     ),
     (
         Action::SnapshotDelete,
         "vapp-snapshot-remove",
         "Remove vApp snapshot…",
         "",
-        |s, g| confirm(s, g, GroupChange::RemoveSnapshot),
+        |s, g| confirm_snapshot(s, g, GroupChange::RemoveSnapshot),
     ),
 ];
 
@@ -362,7 +362,11 @@ fn run(s: &mut State, group: &ObjectRef, op: PowerOp) {
     if op.is_destructive() {
         confirm(s, group, GroupChange::Power(op));
     } else {
-        s.dispatch(Command::ChangeGroup(group.clone(), GroupChange::Power(op)));
+        s.dispatch(Command::ChangeGroup(
+            group.clone(),
+            GroupChange::Power(op),
+            Seen::default(),
+        ));
     }
 }
 
@@ -376,14 +380,25 @@ pub fn confirm(s: &mut State, group: &ObjectRef, change: GroupChange) {
         return;
     };
     let owner = members(app, group).find_map(|r| crate::power::Owner::of(&r.vm));
+    let seen = app.seen(group);
     let group = group.clone();
     s.ui.open(Modal::Confirm(Confirm::Group {
         group,
         change,
+        seen,
         title,
         about: what,
         owner,
     }));
+}
+
+/// [`confirm`] for a change to the snapshot the vApp has now, and no later one.
+fn confirm_snapshot(s: &mut State, group: &ObjectRef, change: fn(ObjectRef) -> GroupChange) {
+    let detail = s.app.group_detail(group).and_then(|c| c.ok());
+    let snapshot = detail.and_then(|d| Some(d.snapshot.as_ref()?.r#ref.clone()));
+    if let Some(snapshot) = snapshot {
+        confirm(s, group, change(snapshot));
+    }
 }
 
 /// The confirmation's title and what it says `change` does to `d`'s vApp, for the changes
@@ -405,11 +420,11 @@ pub(crate) fn warning(
             format!("Discard the suspended state of {name}?"),
             "Its suspended machines lose their saved memory.".into(),
         ),
-        GroupChange::RevertSnapshot => (
+        GroupChange::RevertSnapshot(_) => (
             format!("Revert {name} to “{snapshot}”?"),
             "Changes since then are lost.".into(),
         ),
-        GroupChange::RemoveSnapshot => {
+        GroupChange::RemoveSnapshot(_) => {
             (format!("Remove the snapshot “{snapshot}”?"), String::new())
         }
         GroupChange::Delete => (

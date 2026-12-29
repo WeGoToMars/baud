@@ -4,36 +4,50 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use baud_core::{Error, ObjectRef, TaskHandle};
+use baud_core::{Error, ObjectRef, Revision, TaskHandle, VM_CHANGED};
 
 use crate::connection::Session;
 use crate::history::follow;
+use crate::state::digest;
 use crate::vm::{Guard, VmRecord};
 use crate::{Op, Reply, Seen, Shared, caught, later, refresh_vm};
 
 /// A change by a dialog meant for one record of the VM, refused once the VM has another.
 pub(crate) const REPLACED: &str = "This VM was replaced. Check it and try again.";
 
+const UNCONFIRMED: &str = "Couldn't confirm this is still the same VM. Try again.";
+
 /// Refuses a change confirmed for one machine once the platform has made another under the
 /// same id (the feed may not know yet); the old machine's permissions go, to be read again.
+/// A `lasting` change goes only to the exact VM it was confirmed for. It's refused when that
+/// can't be read on a platform that reuses ids.
 pub(crate) async fn same_machine(
     sh: &Shared,
     s: &Session,
     vm: &ObjectRef,
     seen: Seen,
+    lasting: bool,
 ) -> Result<(), String> {
-    let Some(identity) = seen.identity else {
+    if seen.identity.is_none() && !lasting {
         return Ok(());
-    };
-    let now = s.allowed_actions(vm).await;
-    match now.map_err(|e| e.user_message())?.identity {
-        Some(now) if now == identity => Ok(()),
-        Some(_) => {
-            sh.update_live(s, |_, l| l.record_mut(vm).map(VmRecord::forget).is_some());
-            Err(REPLACED.into())
-        }
-        None => Err("Couldn't confirm this is still the same VM. Try again.".into()),
     }
+    let now = s.allowed_actions(vm).await.map_err(|e| e.user_message())?;
+    // The list may still name the machine this one replaced, which is then what the user saw.
+    let named = |name: &String| seen.name.is_none_or(|was| was == digest(name));
+    let named = now.name.as_ref().is_none_or(named);
+    let refused = match (seen.identity, now.identity) {
+        (Some(was), Some(now)) if was != now => REPLACED,
+        (Some(_), None) => return Err(UNCONFIRMED.into()),
+        _ if !lasting => return Ok(()),
+        _ => match (seen.revision, now.revision) {
+            (_, Revision::NotNeeded) => return Ok(()),
+            (Some(was), Revision::At(now)) if was == now && named => return Ok(()),
+            (Some(_), Revision::At(_)) => VM_CHANGED,
+            (None, _) | (_, Revision::Unreadable) => UNCONFIRMED,
+        },
+    };
+    sh.update_live(s, |_, l| l.record_mut(vm).map(VmRecord::forget).is_some());
+    Err(refused.into())
 }
 
 /// How [`change`] runs one change to a VM.
@@ -42,6 +56,8 @@ pub(crate) struct How {
     pub(crate) op: Op,
     /// The record and machine it was meant for.
     pub(crate) seen: Seen,
+    /// It can't be undone ([`same_machine`]).
+    pub(crate) lasting: bool,
     /// Why not, when the platform can't make this change.
     pub(crate) needs: fn(&Session) -> Option<Error>,
     /// With a subject ("Renew lease of ubuntu"), a failure also shows as the notice "{subject}
@@ -100,7 +116,7 @@ pub(crate) fn change<S, R>(
     let work = move |reply: Reply<Result<(), String>>| async move {
         let guard = ticket.guard();
         let result = async {
-            same_machine(&sh, &s, &vm, how.seen).await?;
+            same_machine(&sh, &s, &vm, how.seen, how.lasting).await?;
             guard.record(&sh, &s, &vm)?;
             let task = send(s.clone(), vm.clone(), guard).await?;
             let origin = Some((vm.clone(), guard));

@@ -290,3 +290,51 @@ fn canceling_one_activity_row_leaves_the_other_upload_running() {
             .any(|s| s == "disabled")
     );
 }
+
+/// The dialog can close behind the system's file picker: the file picked then goes nowhere.
+#[test]
+fn a_file_picked_after_the_dialog_closed_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = iso_file(dir.path(), "late.iso");
+    let (mut rt, provider) = demo((1240.0, 1300.0));
+    open_picker(&mut rt, &provider);
+    rt.click("iso-upload");
+    assert!(rt.file_dialog().is_some());
+    rt.update(|s, _| crate::dialog::close(s));
+    rt.resolve_file_dialog(Some(file)).unwrap();
+    rt.frame(0.0);
+    assert!(modal!(rt.state, Media).is_none());
+}
+
+/// Once its path is edited, the file read before no longer counts: Upload waits for Return,
+/// which reads the file the path names now.
+#[test]
+fn an_edited_path_is_read_again_before_the_upload() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first, second) = (
+        iso_file(dir.path(), "a.iso"),
+        iso_file(dir.path(), "a.iso2"),
+    );
+    let (mut rt, provider) = demo((1240.0, 1300.0));
+    open_picker(&mut rt, &provider);
+    choose(&mut rt, &first);
+    let waits = |rt: &Rt| {
+        states(rt, "iso-upload-submit")
+            .iter()
+            .any(|s| s == "disabled")
+    };
+    assert!(!waits(&rt));
+    rt.click("iso-upload-path");
+    rt.key(KeyEvent::from(Key::End));
+    rt.ime(Ime::Commit("2".into()));
+    rt.frame(0.0);
+    assert!(waits(&rt));
+    assert!(rt.find("iso-upload-image").is_none());
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.wait_for("the file read again", |ui| {
+        ui.find("iso-upload-image").is_some()
+    });
+    let picker = modal!(rt.state, Media).unwrap();
+    let image = picker.upload.as_ref().unwrap().image.as_ref();
+    assert_eq!(image.unwrap().ready().unwrap().path, second);
+}

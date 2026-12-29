@@ -322,9 +322,12 @@ pub fn grow_first_disk(devices: &Node, kib: u64) -> Option<String> {
     Some(disk_edit(disk, kib))
 }
 
-/// A `deviceChange` growing `disk`, as the VM reports it, to `kib`.
+/// A `deviceChange` growing `disk`, as the VM reports it, to `kib`. Its I/O shares and limits are
+/// left out, which keeps them: ESXi lets only its vCenter send those.
 pub fn disk_edit(disk: &Node, kib: u64) -> String {
     let mut disk = disk.clone();
+    disk.children
+        .retain(|c| !matches!(c.name.as_str(), "shares" | "storageIOAllocation"));
     if let Some(c) = disk.child_mut("capacityInKB") {
         c.text = kib.to_string();
     }

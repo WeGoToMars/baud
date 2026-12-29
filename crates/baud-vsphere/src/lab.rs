@@ -30,15 +30,22 @@ use crate::{VsphereConfig, VsphereProvider};
 /// Logs in. The password comes only from `BAUD_VSPHERE_PASSWORD_FILE`; the certificate is
 /// `BAUD_VSPHERE_FINGERPRINT`, else the one the server shows, pinned for the run.
 async fn connect() -> Arc<VsphereProvider> {
+    connect_to(server()).await
+}
+
+fn server() -> url::Url {
+    var("BAUD_VSPHERE_URL")
+        .expect("set BAUD_VSPHERE_URL")
+        .parse()
+        .expect("BAUD_VSPHERE_URL isn't a URL")
+}
+
+async fn connect_to(endpoint: url::Url) -> Arc<VsphereProvider> {
     let file = |name: &str| {
         let path = var(&format!("{name}_FILE"))?;
         let s = baud_core::read_secret_file(Path::new(&path));
         Some(s.unwrap_or_else(|e| panic!("can't read the file {name}_FILE names: {}", e.kind())))
     };
-    let endpoint: url::Url = var("BAUD_VSPHERE_URL")
-        .expect("set BAUD_VSPHERE_URL")
-        .parse()
-        .expect("BAUD_VSPHERE_URL isn't a URL");
     let user = match file("BAUD_VSPHERE_USER") {
         Some(u) => u.expose_secret().trim().to_owned(),
         None => var("BAUD_VSPHERE_USER").expect("set BAUD_VSPHERE_USER_FILE or _USER"),
@@ -111,6 +118,106 @@ async fn relogin() {
         println!("listed {before} VMs, ended the session, listed {after} (logged in again)");
         assert_eq!(before, after);
         Ok(())
+    })
+    .await;
+}
+
+/// A relay to the server that can be cut: while `down`, it drops its connections and refuses
+/// new ones.
+async fn relay(down: tokio::sync::watch::Receiver<bool>) -> url::Url {
+    let mut url = server();
+    let host = url.host_str().unwrap().to_owned();
+    let port = url.port_or_known_default().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let own = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut near, _)) = listener.accept().await {
+            let (mut down, host) = (down.clone(), host.clone());
+            tokio::spawn(async move {
+                if *down.borrow() {
+                    return;
+                }
+                let Ok(mut far) = tokio::net::TcpStream::connect((host, port)).await else {
+                    return;
+                };
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut near, &mut far) => {}
+                    _ = down.wait_for(|down| *down) => {}
+                }
+            });
+        }
+    });
+    url.set_host(Some("127.0.0.1")).unwrap();
+    url.set_port(Some(own)).unwrap();
+    url
+}
+
+/// The network goes away for 8 s just after the server takes a task (`BAUD_VSPHERE_OUTAGE=1`):
+/// the wait goes on and ends with the task's own result. The scratch VM is deleted.
+#[tokio::test]
+#[ignore = "needs vCenter, ESXi or vcsim"]
+async fn outage() {
+    const NAME: &str = "baud-test-outage";
+    const DOWN: Duration = Duration::from_secs(8);
+    let (cut, down) = tokio::sync::watch::channel(false);
+    let connected = async { connect_to(relay(down).await).await };
+    lab::run(Some("BAUD_VSPHERE_OUTAGE"), connected, async |p| {
+        if vms(p, NAME).await?.iter().any(|v| v.name == NAME) {
+            return Err(fail(format!("a VM named {NAME} exists; not touching it")));
+        }
+        let prov = p.provisioning().ok_or_else(|| fail("no provisioning"))?;
+        let place = prov.options().await?.places.into_iter().next();
+        let place = place.ok_or_else(|| fail("nowhere to create VMs"))?;
+        let spec = NewVm {
+            name: NAME.into(),
+            place: place.r#ref,
+            storage: None,
+            network: None,
+            cpus: Some(1),
+            memory_mib: Some(256),
+            guest_os: Some("otherLinux64Guest".into()),
+            firmware: None,
+            nested_virtualization: false,
+            source: VmSource::Blank {
+                disk_gib: 1,
+                iso: None,
+            },
+            power_on: false,
+            group: None,
+        };
+        let vm = prov.create_vm(spec, Progress::ignore()).await?;
+        let checks = AssertUnwindSafe(async {
+            let inner = &p.inner;
+            let on = vim::simple("PowerOnVM_Task", &crate::vm_moref(&vm)?);
+            let reply = inner.client.call(&on, "power on").await?;
+            cut.send_replace(true);
+            let read = vms(p, NAME).await;
+            println!(
+                "a read during the outage: {:?}",
+                read.as_ref().map(Vec::len)
+            );
+            assert!(read.is_err(), "the connection is cut");
+            let start = Instant::now();
+            let ((waited, took), ()) = tokio::join!(
+                async {
+                    let waited = crate::provision::wait_task(inner, &reply, "power on").await;
+                    (waited, start.elapsed())
+                },
+                async {
+                    tokio::time::sleep(DOWN).await;
+                    cut.send_replace(false);
+                }
+            );
+            println!("the wait: {:?} after {took:?}", waited.is_ok());
+            waited?;
+            assert!(took >= DOWN, "it ended while the network was down");
+            let now = p.get_vm(&vm).await?.summary.power;
+            assert_eq!(now, PowerState::On);
+            Ok(())
+        });
+        let outcome = checks.catch_unwind().await;
+        cut.send_replace(false);
+        settle(outcome, remove(p, &vm).await)
     })
     .await;
 }
@@ -221,7 +328,7 @@ async fn notes() {
         println!("created {NAME}");
         let outcome = AssertUnwindSafe(lab::notes(p, &vm)).catch_unwind().await;
         let cleanup = async {
-            wait(p, prov.delete_vm(&vm).await?, "delete").await?;
+            wait(p, prov.delete_vm(&vm, None).await?, "delete").await?;
             lab::gone(p, NAME).await
         };
         settle(outcome, cleanup.await)
@@ -237,7 +344,7 @@ async fn remove(p: &VsphereProvider, vm: &ObjectRef) -> Result<()> {
             if p.get_vm(vm).await?.summary.power != PowerState::Off {
                 wait(p, p.power(vm, PowerOp::Off).await?, "power off").await?;
             }
-            wait(p, prov.delete_vm(vm).await?, "delete").await
+            wait(p, prov.delete_vm(vm, None).await?, "delete").await
         };
         match attempt.await {
             Err(e)
@@ -948,7 +1055,7 @@ async fn provisioning() {
 
             println!("canceled import from a disk image:");
             let source = VmSource::Disk {
-                image,
+                image: image.clone(),
                 grow_to_gib: None,
                 store: None,
             };
@@ -998,6 +1105,23 @@ async fn provisioning() {
                 };
                 create(ova, "ova2").await?;
             }
+
+            println!("VM whose disk can't be grown:");
+            // More than the 62 TB a virtual disk can be.
+            let source = VmSource::Disk {
+                image,
+                grow_to_gib: Some(100_000),
+                store: None,
+            };
+            let refused = prov
+                .create_vm(spec("ungrown", None, source), Progress::ignore())
+                .await;
+            let kept = vms(p, &format!("{ours}ungrown")).await?;
+            made.extend(kept.iter().map(|v| v.r#ref.clone()));
+            let e = refused.err().ok_or_else(|| fail("the disk grew"))?;
+            println!("    {}", e.user_message());
+            assert!(e.user_message().contains("its disk couldn't be grown"));
+            assert_eq!(kept.len(), 1, "the VM stays");
             Ok(())
         };
         let outcome = AssertUnwindSafe(steps()).catch_unwind().await;
@@ -1010,7 +1134,7 @@ async fn provisioning() {
                     wait(p, p.power(vm, PowerOp::Off).await?, "power off").await?;
                 }
                 let what = format!("delete {}", s.name);
-                wait(p, prov.delete_vm(vm).await?, &what).await?;
+                wait(p, prov.delete_vm(vm, None).await?, &what).await?;
             }
             for iso in &isos {
                 prov.delete_iso(iso).await?;

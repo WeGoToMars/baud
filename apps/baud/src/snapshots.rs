@@ -454,9 +454,11 @@ fn take(s: &mut State) {
     let (vm, seen) = (f.vm.clone(), f.seen);
     s.ui.modal = Modal::None;
     match (vm.kind, &s.engine) {
-        (ObjectKind::VmGroup, _) => {
-            s.dispatch(Command::ChangeGroup(vm, GroupChange::TakeSnapshot(spec)))
-        }
+        (ObjectKind::VmGroup, _) => s.dispatch(Command::ChangeGroup(
+            vm,
+            GroupChange::TakeSnapshot(spec),
+            seen,
+        )),
         (_, Some(e)) => e.change_snapshot(vm, seen, SnapshotOp::Create(spec), |_| {}),
         (_, None) => {}
     }

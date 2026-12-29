@@ -111,7 +111,8 @@ async fn a_failed_request_says_what_happened() {
     let listen = || async { TcpListener::bind("127.0.0.1:0").await.unwrap() };
     let url = |l: &TcpListener| format!("http://{}/", l.local_addr().unwrap());
     let http = http_client(&Trust::WebPki).unwrap();
-    let http = http.timeout(Duration::from_secs(1));
+    // Windows tries a refused connection again for 2 s before it says so.
+    let http = http.timeout(Duration::from_secs(if cfg!(windows) { 4 } else { 1 }));
     let http = http.dns_resolver(Arc::new(NoSuchName)).build().unwrap();
     let shown = |to: String| {
         let http = http.clone();

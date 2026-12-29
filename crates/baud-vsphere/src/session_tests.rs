@@ -23,7 +23,7 @@ fn method(req: &Req) -> &str {
     body.split([' ', '>', '/']).next().unwrap_or_default()
 }
 
-fn soap(status: u16, body: &str) -> Resp {
+pub(crate) fn soap(status: u16, body: &str) -> Resp {
     Resp::new(status, vim::envelope(body))
 }
 
@@ -31,12 +31,14 @@ fn soap(status: u16, body: &str) -> Resp {
 /// `key<n>`, and logout ends them. An ended session gets a `NotAuthenticated` fault or, from the
 /// property collector, one in `missingSet`. `reply` answers signed-in calls by method;
 /// `None` answers with a made-up MoRef. `p` is signed in.
-struct Vc {
-    p: Arc<VsphereProvider>,
+pub(crate) struct Vc {
+    pub p: Arc<VsphereProvider>,
     sessions: Arc<Sessions>,
 }
 
-async fn vcenter(reply: impl Fn(&str, &Req) -> Option<Resp> + Send + Sync + 'static) -> Vc {
+pub(crate) async fn vcenter(
+    reply: impl Fn(&str, &Req) -> Option<Resp> + Send + Sync + 'static,
+) -> Vc {
     let sessions = Arc::new(Sessions::default());
     let s = sessions.clone();
     let server = tls_server(move |req| {
@@ -672,4 +674,34 @@ async fn a_clone_ticket_opens_one_console_and_signs_out() {
     assert_eq!(taken(&calls), all[..2]);
     let offered = offers.lock().unwrap();
     assert!(offered.values().all(|&n| n == 1), "a ticket offered twice");
+}
+
+/// A create or import waits through a gateway's 502s for the task it started: the server is
+/// still working on it. An answer that isn't an outage ends the wait.
+#[tokio::test]
+async fn a_task_wait_survives_failed_reads() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let seen = reads.clone();
+    let vc = vcenter(move |method, req| {
+        if method != "RetrievePropertiesEx" {
+            return None;
+        }
+        if req.body.contains(">task-1<") {
+            return Some(Resp::new(403, ""));
+        }
+        Some(match seen.fetch_add(1, SeqCst) {
+            0 | 1 => Resp::new(502, ""),
+            _ => Resp::new(200, include_str!("../fixtures/vc_task_info.xml")),
+        })
+    })
+    .await;
+    let wait = async |id: &str| {
+        let reply = format!("<R><returnval type=\"Task\">{id}</returnval></R>");
+        let reply = crate::xml::response(&vim::envelope(&reply));
+        crate::provision::wait_task(&vc.p.inner, &reply, "test").await
+    };
+    wait("task-73").await.unwrap();
+    assert_eq!(reads.load(SeqCst), 3);
+    let e = wait("task-1").await.unwrap_err();
+    assert!(!e.is_retryable(), "{e:?}");
 }

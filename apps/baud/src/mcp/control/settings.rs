@@ -31,7 +31,7 @@ use crate::mcp::{Handler, ToolError, input, json};
 impl Handler {
     /// Changes a machine's virtual hardware.
     #[tool(
-        description = "Changes a VM's CPUs, memory, disk sizes (grow only), video memory, guest OS type or hardware virtualization, or adds an empty disk. What's left out stays. Each value is first checked against the platform's limits (vm_get's hardware part, detail \"full\"), and problems come back per parameter. Most changes need the VM off.",
+        description = "Changes a VM's CPUs, memory, disk sizes (grow only), video memory, guest OS type or hardware virtualization, or adds an empty disk. Anything you leave out stays as it is. Values are checked first against the platform's limits (vm_get's hardware part, detail \"full\"), with an error for each bad parameter. Most changes need the VM off.",
         input_schema = input::<HardwareParams>(),
         annotations(destructive_hint = false, open_world_hint = false)
     )]

@@ -215,6 +215,36 @@ fn a_window_that_fails_to_open_puts_its_console_back() {
     assert!(console(&rt.state, a).is_some());
 }
 
+/// A recording moves out of the main pane for another console. When its window can't open, it
+/// takes the main pane back, and the other console closes.
+#[test]
+fn a_recording_whose_window_fails_to_open_carries_on() {
+    let mut rt = rt(None, SIZE);
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = console_for("a");
+    a.recording = Some(crate::ffmpeg::tests::idle(dir.path()));
+    let b = console_for("b");
+    let key = format!("console-popout-{}", rt.state.ui.console_windows.opened());
+    rt.update(move |_, tx| {
+        let spec = SharedWindowSpec::<State>::new(key, "squat", (100.0, 100.0), |_, _| el());
+        tx.open_shared_window(spec);
+    });
+    rt.frame(0.0);
+    rt.update(move |s, tx| {
+        s.ui.console = Some(a);
+        assert_eq!(keep_recording(s), None);
+        s.ui.console = Some(b);
+        reap(s, tx);
+    });
+    rt.frame(0.0);
+    rt.frame(0.0);
+    let main = rt.state.ui.console.as_ref().expect("a console");
+    assert_eq!(main.name, "a");
+    assert!(main.recording.is_some(), "it still records");
+    assert_eq!(consoles(&rt.state).count(), 0);
+    assert!(rt.state.ui.console_windows.hosts().is_empty());
+}
+
 fn svec<const N: usize>(names: [&str; N]) -> Vec<String> {
     names.map(str::to_owned).to_vec()
 }

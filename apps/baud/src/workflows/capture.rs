@@ -362,3 +362,47 @@ fn replace_number(rt: &mut Rt, key: &str, number: &str) {
     rt.ime(Ime::Commit(number.into()));
     rt.frame(0.0);
 }
+
+/// Opening another machine's console while the main window's records moves the recording to a
+/// window of its own, where it goes on.
+#[test]
+fn a_recording_goes_on_when_another_console_opens() {
+    use crate::console::{self, Place};
+    let Some(ffmpeg) = crate::ffmpeg::find(None).filter(|f| !f.encoders.is_empty()) else {
+        let required = std::env::var("BAUD_REQUIRE_TEST_TOOLS").as_deref() == Ok("1");
+        assert!(!required, "ffmpeg with an H.264 encoder is required");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("connections.toml");
+    let folder = dir.path().join("videos");
+    std::fs::write(&config, "[capture]\nfolder = \"videos\"\n").unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    let (mut rt, provider, _peer) = open_console(&config);
+    rt.state.ui.record.ffmpeg = console::record::Probe::Found(ffmpeg);
+    rt.frame(0.0);
+    rt.click("console-rec");
+    let recorded = |s: &crate::State| {
+        let mut all = console::all(s);
+        let (place, c) = all.find(|(_, c)| c.recording.is_some())?;
+        Some((place, c.recording.as_ref()?.bytes()))
+    };
+    rt.pump_until("the video", |s| recorded(s).is_some_and(|(_, n)| n > 0));
+
+    let other = baud_core::ObjectRef::new(
+        provider.info().conn,
+        baud_core::ObjectKind::Vm,
+        "vm-pfsense",
+    );
+    let vm = other.clone();
+    rt.update(move |s, _| console::open(s, vm, "pfsense-edge".into()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.ui.console.as_ref().map(|c| &c.vm), Some(&other));
+    let (place, _) = recorded(&rt.state).expect("it still records");
+    assert_eq!(place, Place::Slot(0));
+    assert_eq!(rt.shared_window_keys(), ["console-popout-0"]);
+
+    rt.update(move |s, _| console::close_at(s, place));
+    rt.pump_until("the file", |s| s.ui.record.running == 0);
+    assert!(std::fs::metadata(output(&folder, "mp4")).unwrap().len() > 0);
+}

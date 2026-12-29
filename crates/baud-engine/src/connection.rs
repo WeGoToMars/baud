@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::ops::Deref;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use baud_core::tuning::LOGOUT_TIMEOUT;
 use baud_core::{ConnectionId, Error, ObjectRef, Provider};
@@ -97,14 +98,26 @@ pub(crate) struct Live {
     pub(crate) removed: HashMap<ObjectRef, u64>,
     /// Summary reads on their way (feed hints, rereads after a change). They may be about VMs
     /// without a record yet.
-    pub(crate) summary_reads: HashMap<ObjectRef, u64>,
+    pub(crate) summary_reads: HashMap<ObjectRef, SummaryRead>,
     /// A summary was added, changed or removed since the last publish.
     pub(crate) rows_dirty: bool,
     /// What this session knows about each group beyond its machines.
     pub(crate) groups: HashMap<ObjectRef, Arc<crate::GroupView>>,
 }
 
+/// A summary read on its way: the ticket its answer carries, and when it started.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SummaryRead {
+    pub(crate) ticket: u64,
+    pub(crate) started: SystemTime,
+}
+
 impl Live {
+    /// The ticket of the summary read of `vm` on its way.
+    pub(crate) fn summary_read(&self, vm: &ObjectRef) -> Option<u64> {
+        self.summary_reads.get(vm).map(|r| r.ticket)
+    }
+
     fn new(session: Session) -> Self {
         Self {
             session,

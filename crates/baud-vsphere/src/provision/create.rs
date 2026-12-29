@@ -6,7 +6,7 @@ use baud_image::{Outgoing, Package, Staging};
 use super::import::{self, Placement};
 use super::inventory::{self, Inventory};
 use super::spec::{self, Overrides};
-use super::{DEFAULT_GUEST, GIB, destroy_if_present, guests, invalid, wait_task, with_cleanup};
+use super::{DEFAULT_GUEST, GIB, guests, invalid, wait_task};
 use crate::VsphereProvider;
 use crate::convert::{self, ctx};
 use crate::vim::{self, MoRef};
@@ -175,10 +175,18 @@ impl VsphereProvider {
         let vm = import::run(&self.inner, name, &pkg, &placement(r), &overrides, progress).await?;
         if let Some(gib) = grow_to_gib.filter(|g| g.saturating_mul(GIB) > capacity) {
             progress.report(Phase::Creating, 0, None);
-            if let Err(e) = self.inner.grow_disk(&vm, gib).await {
-                progress.report(Phase::CleaningUp, 0, None);
-                let cleanup = destroy_if_present(&self.inner, &vm).await;
-                return Err(with_cleanup(e, cleanup, name, &[]));
+            let grown = self.inner.grow_disk(&vm, gib).await;
+            // After a cancel, `create_vm` removes the VM, whether its disk grew or not.
+            if let Err(e) = grown
+                && !progress.is_canceled()
+            {
+                return Err(Error::InvalidState {
+                    message: format!(
+                        "The VM was created, but its disk couldn't be grown. {}",
+                        e.user_message()
+                    ),
+                    ctx: ctx("grow disk"),
+                });
             }
         }
         Ok(vm)

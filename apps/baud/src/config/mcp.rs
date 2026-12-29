@@ -82,16 +82,32 @@ pub(super) fn read(doc: &DocumentMut, path: &Path, problems: &mut Vec<String>) -
     entries(doc, path, &mut s, problems);
     s.unreadable = problems[start..].to_vec();
     if !s.unreadable.is_empty() {
-        // A skipped Deny or mode would leave agents more than the file gives them, and so would
-        // a rule that allows or asks where the skipped one blocked. Nothing is written back
-        // either: that would put this stand-in over what the owner wrote.
-        s.policy.mode = Mode::ReadOnly;
-        s.policy.connection_modes.clear();
-        s.policy.rules.retain(|r| r.value == Value::Deny);
-        s.policy.file = None;
+        block(&mut s);
     }
     s.saved = s.policy.clone();
     s
+}
+
+/// The settings of a file baud can't read at all, for `why`.
+pub(super) fn unread(why: String) -> Settings {
+    let mut s = Settings {
+        unreadable: vec![why],
+        ..Settings::default()
+    };
+    block(&mut s);
+    s.saved = s.policy.clone();
+    s
+}
+
+/// Read only everywhere, with only the rules that block, and nothing written back.
+fn block(s: &mut Settings) {
+    // A skipped Deny or mode would leave agents more than the file gives them, and so would
+    // a rule that allows or asks where the skipped one blocked. Nothing is written back
+    // either: that would put this stand-in over what the owner wrote.
+    s.policy.mode = Mode::ReadOnly;
+    s.policy.connection_modes.clear();
+    s.policy.rules.retain(|r| r.value == Value::Deny);
+    s.policy.file = None;
 }
 
 /// Reads `[mcp]` into `s`, reporting each entry it can't read.
@@ -180,7 +196,8 @@ fn rules(a: &[Table], p: &mut Policy, problems: &mut Vec<String>) {
                     "mcp.rule {n}: another rule sets its key there; skipped"
                 ));
             }
-            Some(r) => p.put(r.key, r.scope, Some(r.value), None),
+            // Not `put`: what the file says isn't a change to save.
+            Some(r) => p.rules.push(r),
             None => problems.push(format!(
                 "mcp.rule {n}: its key, value or scope isn't one baud knows; skipped"
             )),
@@ -227,32 +244,60 @@ fn rule(t: &Table) -> Option<Rule> {
     })
 }
 
-/// Writes `p`'s mode, connection modes and lasting rules into `file`, keeping the rest, and
-/// the entries baud couldn't read as the owner wrote them; the returned work writes it, off
+/// Writes what baud changed of `p` ([`Policy::touched`]) into `file`: its mode, connection
+/// modes and lasting rules. The rest stays as the owner has it, with what they changed there by
+/// hand and the entries baud can't read; the returned work writes it, off
 /// the UI thread ([`write::edit`]).
 pub fn save(file: &Path, p: &Policy) -> impl FnOnce() -> Result<(), String> + Send + 'static {
-    let mode = p.mode.name();
-    let mut modes: Vec<_> = (p.connection_modes.iter())
-        .map(|(conn, mode)| (conn.0.to_string(), mode.name()))
+    let touched = p.touched.clone();
+    let mode = touched.mode.then(|| p.mode.name());
+    let mut modes: Vec<_> = (touched.connection_modes.iter())
+        .map(|conn| (*conn, p.connection_modes.get(conn).map(|m| m.name())))
         .collect();
-    modes.sort();
-    let lasting = p.rules.iter().filter(|r| r.until.is_none());
-    let rules: Vec<Table> = lasting.map(table).collect();
+    modes.sort_by_key(|(conn, _)| conn.0);
+    let lasting = (p.rules.iter()).filter(|r| r.until.is_none() && touched.rule(r.key, &r.scope));
+    let mut rules: Vec<(Key, Scope, Table)> = lasting
+        .map(|r| (r.key, r.scope.clone(), table(r)))
+        .collect();
     write::edit(file, move |doc| {
         let mcp = write::table_mut(doc.as_table_mut(), "mcp")?;
-        write::set(mcp, "mode", mode);
+        if let Some(mode) = mode {
+            write::set(mcp, "mode", mode);
+        }
         let conns = write::table_mut(mcp, "connection_modes")?;
-        let set = |conn: &str| modes.iter().any(|(c, _)| c == conn);
-        conns.retain(|conn, item| set(conn) || connection_mode(conn, item).is_none());
         for (conn, mode) in modes {
-            write::set(conns, &conn, mode);
+            let id = conn.0.to_string();
+            // The owner may have written the id in another case.
+            conns.retain(|key, _| connection(key) != Some(conn) || mode.is_some() && key == id);
+            if let Some(mode) = mode {
+                write::set(conns, &id, mode);
+            }
         }
         if conns.is_empty() {
             mcp.remove("connection_modes");
         }
-        let old = mcp.get("rule").and_then(rule_tables).unwrap_or_default();
-        let unread = old.into_iter().filter(|t| rule(t).is_none());
-        let tables = unread.chain(rules).collect();
+        let old = match mcp.get("rule") {
+            // Writing over it would drop what the owner meant, a Deny included.
+            Some(item) => rule_tables(item).ok_or("mcp.rule should be [[mcp.rule]] tables")?,
+            None => Vec::new(),
+        };
+        // A changed rule keeps its place and the comment above it.
+        let mut tables = Vec::new();
+        for t in old {
+            let Some(r) = rule(&t).filter(|r| touched.rule(r.key, &r.scope)) else {
+                tables.push(t);
+                continue;
+            };
+            let changed = rules
+                .iter()
+                .position(|(key, scope, _)| *key == r.key && scope.is(&r.scope));
+            if let Some(i) = changed {
+                let mut new = rules.remove(i).2;
+                *new.decor_mut() = t.decor().clone();
+                tables.push(new);
+            }
+        }
+        tables.extend(rules.into_iter().map(|(.., t)| t));
         write::set_tables(mcp, "rule", tables);
         Ok(())
     })

@@ -140,15 +140,25 @@ fn open_form(s: &mut State, tx: &mut Tx) {
 
 fn pick_file(_: &mut State, tx: &mut Tx) {
     choose_file(tx, &ISOS, probe, |s, why| {
-        form_mut(s).image = Some(Load::Failed(why));
+        if let Some(f) = open_form_mut(s) {
+            f.image = Some(Load::Failed(why));
+        }
     });
+}
+
+/// The upload form, unless it closed behind the file picker.
+fn open_form_mut(s: &mut State) -> Option<&mut UploadForm> {
+    match &mut s.ui.modal {
+        Modal::Media(p) => p.upload.as_mut(),
+        _ => None,
+    }
 }
 
 /// Reads what the file at `path` is; anything but an ISO is refused. A file read fills in its
 /// name.
 fn probe(s: &mut State, path: PathBuf) {
     let attempt = s.ui.seq.next();
-    let f = form_mut(s);
+    let Some(f) = open_form_mut(s) else { return };
     f.path = TextEdit::new(path.display().to_string());
     f.image = Some(Load::Loading(attempt));
     f.clash = None;
@@ -182,6 +192,9 @@ fn only_iso(image: LocalImage) -> Result<LocalImage, String> {
 /// What stops Upload, for its tooltip; `None` when it can go.
 fn problem(p: &IsoPicker, f: &UploadForm) -> Option<String> {
     match &f.image {
+        None if !f.path.text.trim().is_empty() => {
+            return Some("Press Return to read the file".into());
+        }
         None => return Some("Choose an ISO".into()),
         Some(Load::Loading(_)) => return Some("Reading the file…".into()),
         Some(Load::Failed(why)) => return Some(why.clone()),
@@ -393,8 +406,18 @@ pub(super) fn dialog(p: &IsoPicker, f: &UploadForm, k: &Kit, layer: &mut Vec<El>
 
 fn form(p: &IsoPicker, f: &UploadForm, k: &Kit, popups: &mut Vec<El>) -> El {
     let path: fn(&mut State) -> &mut TextEdit = |s| &mut form_mut(s).path;
+    let edited: fn(&mut State) = |s| form_mut(s).image = None;
     let image = f.image.as_ref();
-    let mut file = file_field("iso-upload", &f.path, image, path, probe, pick_file, k);
+    let mut file = file_field(
+        "iso-upload",
+        &f.path,
+        image,
+        path,
+        edited,
+        probe,
+        pick_file,
+        k,
+    );
     if f.drop_hover {
         file = file.fill(k.c.surface_raised_hover);
     }

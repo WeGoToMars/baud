@@ -152,14 +152,20 @@ pub fn load() -> Loaded {
 
 /// Reads the profiles file at `path`.
 pub fn load_from(path: &Path) -> Loaded {
-    let unread = |problem| (DocumentMut::new(), Vec::new(), vec![problem]);
-    let (doc, profiles, mut problems) = open(path).unwrap_or_else(unread);
+    let file = open(path);
+    let unread = file.as_ref().err().cloned();
+    let nothing = |problem| (DocumentMut::new(), Vec::new(), vec![problem]);
+    let (doc, profiles, mut problems) = file.unwrap_or_else(nothing);
+    let agents = match unread {
+        Some(why) => mcp::unread(why),
+        None => mcp::read(&doc, path, &mut problems),
+    };
     Loaded {
         capture: capture::read(&doc, path, &mut problems),
         console_typing: console_typing::read(&doc, path, &mut problems),
         favorites: favorites::read(&doc, path, &mut problems),
         links: links::read(&doc, path, &mut problems),
-        mcp: mcp::read(&doc, path, &mut problems),
+        mcp: agents,
         profiles,
         problems,
     }

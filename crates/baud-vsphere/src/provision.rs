@@ -31,8 +31,9 @@ use baud_core::tuning::{
     VSPHERE_PRIV_BATCH,
 };
 use baud_core::{
-    DELETE_NEEDS_OFF, Error, ImageKind, IsoImage, NewVm, NewVmOptions, ObjectKind, ObjectRef,
-    Phase, Progress, Provisioning, Result, TaskHandle, Upload, VmSource, clean_name, size_label,
+    Confirmed, DELETE_NEEDS_OFF, Error, ImageKind, IsoImage, NewVm, NewVmOptions, ObjectKind,
+    ObjectRef, Outage, Phase, Progress, Provisioning, Result, TaskHandle, Upload, VmSource,
+    clean_name, size_label,
 };
 use baud_image::{Meter, Outgoing};
 use futures::StreamExt as _;
@@ -107,8 +108,13 @@ async fn destroy_if_present(inner: &Inner, vm: &MoRef) -> Result<()> {
     }
 }
 
-/// Waits for the task a reply names; returns its `result`.
-async fn wait_task(inner: &Inner, resp: &Node, op: &'static str) -> Result<Option<Node>> {
+/// Waits for the task a reply names, through an outage too: the server is still working on it.
+/// Returns its `result`.
+pub(crate) async fn wait_task(
+    inner: &Inner,
+    resp: &Node,
+    op: &'static str,
+) -> Result<Option<Node>> {
     let task = resp
         .child("returnval")
         .and_then(convert::moref)
@@ -121,8 +127,12 @@ async fn wait_task(inner: &Inner, resp: &Node, op: &'static str) -> Result<Optio
         &[ObjSpec::One(&task)],
     );
     let started = Instant::now();
+    let mut outage = Outage::default();
     loop {
-        let resp = inner.retrieve(&spec, None, op).await?;
+        let Some(resp) = outage.ride_out(inner.retrieve(&spec, None, op).await)? else {
+            tokio::time::sleep(baud_core::tuning::TASK_POLL).await;
+            continue;
+        };
         let info = crate::first_prop(&resp, "info")
             .flatten()
             .ok_or(Error::NotFound { ctx: ctx(op) })?;
@@ -603,7 +613,8 @@ impl Provisioning for VsphereProvider {
 
     /// `Destroy_Task`, which deletes the VM's files with it. Only a powered-off VM or a
     /// template; a suspended one is refused too.
-    async fn delete_vm(&self, vm: &ObjectRef) -> Result<TaskHandle> {
+    /// Nothing confirmed to check: a moref never names another VM, and no group goes with it.
+    async fn delete_vm(&self, vm: &ObjectRef, _: Option<&Confirmed>) -> Result<TaskHandle> {
         let inner = &self.inner;
         let op = "delete vm";
         inner.writable("deleting VMs")?;

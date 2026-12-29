@@ -5,12 +5,14 @@
 //! through. The other knobs a test sets on the server's state and feed live here too.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 use futures::channel::oneshot;
 
 use super::{Inner, MockProvider, lock};
+use crate::actions::Revision;
 use crate::ids::ObjectRef;
 use crate::task::{Change, ChangeHint};
 use crate::vm::VmSummary;
@@ -87,6 +89,8 @@ pub(super) struct Holds {
     /// Each VM's `ActionSet::identity`, numbered when first asked for, and the last number
     /// given. A VM taken away and set again is another machine.
     identities: Mutex<(HashMap<ObjectRef, Option<u64>>, u64)>,
+    /// Whether ids are given out again ([`MockProvider::reuse_ids`]).
+    reuses_ids: AtomicBool,
 }
 
 /// One held call. Opening or dropping the gate lets it through.
@@ -162,6 +166,24 @@ impl MockProvider {
     /// can't read the VM's config.
     pub fn hide_identity(&self, vm: &ObjectRef) {
         lock(&self.holds.identities).0.insert(vm.clone(), None);
+    }
+
+    /// Undoes [`Self::hide_identity`].
+    pub fn show_identity(&self, vm: &ObjectRef) {
+        self.forget_identity(vm);
+    }
+
+    /// From now on ids may be given out again, as on Proxmox: `allowed_actions` tells each VM's
+    /// revision, until [`Self::hide_identity`].
+    pub fn reuse_ids(&self) {
+        self.holds.reuses_ids.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn revision(&self, vm: &ObjectRef) -> Revision {
+        if !self.holds.reuses_ids.load(Ordering::SeqCst) {
+            return Revision::NotNeeded;
+        }
+        self.identity(vm).map_or(Revision::Unreadable, Revision::At)
     }
 
     /// Forgets the VM's identity: a VM set again under its ref is another machine.

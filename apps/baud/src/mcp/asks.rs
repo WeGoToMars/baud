@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use baud_core::tuning::{ASK_TEXT_CHARS, ASKS_WAITING, CONSOLE_GRANT};
 use baud_core::{ConnectionId, ObjectRef};
+use baud_engine::Seen;
 use tokio::sync::watch;
 
 use super::policy::{Key, Machine, Policy, Save, Scope, Value};
@@ -24,13 +25,16 @@ pub const TOO_MANY: &str = "Too many requests wait for the owner in baud; wait f
 /// Why nothing can be set for one machine: its identity couldn't be read.
 pub const NO_MACHINE: &str = "Can't be set for this machine alone";
 
-/// Which call an ask is for. The same tool, arguments and machine make the same call; a
-/// machine made again under the same id (`Machine::identity`) is another machine.
+/// Which call an ask is for: its tool, arguments, machine, [`Seen`] state and snapshot. A
+/// replaced or edited machine, a group with other machines, or another snapshot with the same
+/// name makes it a different call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fingerprint {
     tool: String,
     args: u64,
     machine: Option<(ObjectRef, Option<u64>)>,
+    seen: Seen,
+    snapshot: Option<ObjectRef>,
 }
 
 impl Fingerprint {
@@ -43,7 +47,26 @@ impl Fingerprint {
             tool: tool.to_owned(),
             args: KEYS.get_or_init(RandomState::new).hash_one(canonical_args),
             machine: machine.map(|m| (m.r#ref.clone(), m.identity)),
+            seen: Seen::default(),
+            snapshot: None,
         }
+    }
+
+    /// The call on the machine or group as `seen`, and on `snapshot` if it acts on one.
+    pub fn on(self, seen: Seen, snapshot: Option<ObjectRef>) -> Self {
+        Self {
+            seen,
+            snapshot,
+            ..self
+        }
+    }
+
+    /// Whether `other` is the same request about what has since become something else.
+    fn supersedes(&self, other: &Fingerprint) -> bool {
+        let at = |f: &Fingerprint| f.machine.as_ref().map(|(vm, _)| vm.clone());
+        self != other
+            && (&self.tool, self.args) == (&other.tool, other.args)
+            && at(self) == at(other)
     }
 }
 
@@ -236,6 +259,15 @@ impl Asks {
     fn join(&self, mut ask: Ask) -> Result<Outcome, (String, watch::Receiver<AskState>)> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let mut records = self.records();
+        // The same request for what is no longer there: no call can use its answer now.
+        records.retain(|r| {
+            let gone =
+                ask.fingerprint.supersedes(&r.ask.fingerprint) && r.state.receiver_count() == 0;
+            if gone {
+                r.state.send_replace(AskState::Withdrawn);
+            }
+            !gone
+        });
         let Some(i) = (records.iter()).position(|r| r.ask.fingerprint == ask.fingerprint) else {
             let pending = records
                 .iter()
@@ -294,9 +326,9 @@ impl Asks {
         policy: &mut Policy,
         now: Instant,
     ) -> Result<Option<Save>, String> {
-        let records = self.records();
-        let pending = |r: &&Record| r.ask.id == id && *r.state.borrow() == AskState::Pending;
-        let r = (records.iter().find(pending)).ok_or("This request is no longer waiting.")?;
+        let mut records = self.records();
+        let pending = |r: &&mut Record| r.ask.id == id && *r.state.borrow() == AskState::Pending;
+        let r = (records.iter_mut().find(pending)).ok_or("This request is no longer waiting.")?;
         let ask = &r.ask;
         let save = match &answer {
             Answer::Approve | Answer::Deny(_) => None,
@@ -326,6 +358,11 @@ impl Asks {
                 Some(policy.save())
             }
         };
+        // The grant alone gives the console: once it ends, before the agent calls again too,
+        // the call asks anew. What else the owner approved with it stays approved.
+        if answer == Answer::ThirtyMinutes {
+            r.ask.keys.retain(|k| *k != Key::Console);
+        }
         r.state.send_replace(match answer {
             Answer::Deny(why) => AskState::Denied(why),
             _ => AskState::Approved,

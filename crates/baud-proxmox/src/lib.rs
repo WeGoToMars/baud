@@ -527,8 +527,12 @@ impl Provider for ProxmoxProvider {
         )
         .with(baud_core::Action::EditBoot, boot.clone())
         .with(baud_core::Action::Reconfigure, boot);
-        // A deleted VMID is handed out again at once; the creation time tells the guests apart.
-        set.identity = config.ok().and_then(|c| {
+        // A deleted VMID is handed out again at once; the creation time tells the guests apart,
+        // where there is one: containers and older VMs have none.
+        let config = config.ok();
+        set.revision = convert::revision(config.as_ref());
+        set.name = config.as_ref().and_then(convert::config_name);
+        set.identity = config.and_then(|c| {
             let ctime = convert::ctime_from_meta(c.get("meta")?.as_str()?)?;
             Some(ctime.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
         });

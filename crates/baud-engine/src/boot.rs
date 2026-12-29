@@ -101,6 +101,7 @@ pub(crate) fn power(
     let how = How {
         op: Op::Power,
         seen,
+        lasting: false,
         needs: |_| None,
         notice: Some(notice),
     };
@@ -166,6 +167,7 @@ impl Engine {
         let how = How {
             op: Op::Boot,
             seen,
+            lasting: false,
             // The send says when there are none; the dialog opens only on options it read.
             needs: |_| None,
             notice: None,

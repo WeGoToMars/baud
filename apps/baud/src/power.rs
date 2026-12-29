@@ -160,15 +160,7 @@ pub fn owner(vm: &VmSummary) -> Option<&str> {
 /// The vApp deleting `r` takes with it: the one its actions name, unless another listed
 /// machine is in it.
 pub(crate) fn deleted_with(app: &AppState, r: &VmRow) -> Option<String> {
-    let group = r.vm.group.as_ref();
-    let others = app
-        .vms()
-        .iter()
-        .any(|o| o.vm.r#ref != r.vm.r#ref && o.vm.group.as_ref() == group);
-    if group.is_some() && others {
-        return None;
-    }
-    app.actions(&r.vm.r#ref)?.deletes_group.clone()
+    app.deleted_group(&r.vm.r#ref).map(|g| g.name.clone())
 }
 
 /// What the Delete confirmation says.

@@ -1,6 +1,6 @@
 [package]
 name = "baud-image"
-description = "Local VM images for baud: format detection, conversion to stream-optimized VMDK (reading through imago), OVF/OVA, and streaming upload bodies"
+description = "Local VM images for baud: format detection, OVF/OVA, conversion to stream-optimized VMDK, and streaming uploads"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

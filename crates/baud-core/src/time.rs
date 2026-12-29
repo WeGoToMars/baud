@@ -115,8 +115,9 @@ mod tests {
         assert_eq!(vim, vcd);
         let utc = parse_rfc3339("2026-12-03T04:48:58.333508768Z").unwrap();
         assert_eq!(
-            utc.duration_since(UNIX_EPOCH).unwrap().subsec_nanos(),
-            333_508_768
+            utc.duration_since(UNIX_EPOCH).unwrap().subsec_nanos() / 100,
+            3_335_087,
+            "to the 100 ns Windows keeps"
         );
         assert_eq!(
             parse_rfc3339("2026-12-02T21:34:49Z").unwrap(),

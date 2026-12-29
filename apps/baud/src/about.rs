@@ -27,7 +27,8 @@ use crate::dialog::{Apply, failure};
 use crate::view::{Section, skeleton};
 use crate::{State, format};
 
-/// The notes of one machine (or vApp) being edited.
+/// The notes of one machine (or vApp) being edited. Each keeps its own draft, so looking at or
+/// editing another's doesn't lose it.
 pub struct NotesEdit {
     pub vm: ObjectRef,
     /// The machine when Edit was pressed: the save can't land on another machine.
@@ -99,7 +100,7 @@ pub fn notes_outline(k: &Kit) -> El {
 /// The notes of `obj`, a machine or a vApp, as the server has them: "Notes" with `edit` beside
 /// it over the notes, or the editor while it's open on `obj`.
 pub fn notes(s: &State, obj: &ObjectRef, notes: Option<&str>, edit: Option<El>, k: &Kit) -> El {
-    let editing = s.ui.notes.as_ref().filter(|e| &e.vm == obj);
+    let editing = s.ui.notes.get(obj);
     let mut head = row()
         .w_full()
         .center_y()
@@ -180,16 +181,17 @@ fn theirs(app: &AppState, obj: &ObjectRef) -> Option<String> {
 
 fn start(s: &mut State, vm: ObjectRef) {
     let was = theirs(&s.app, &vm);
-    s.ui.notes = Some(NotesEdit {
+    let ed = NotesEdit {
         text: TextEdit::new(was.clone().unwrap_or_default()),
         seen: s.app.seen(&vm),
-        vm,
+        vm: vm.clone(),
         was,
         apply: Apply::Idle,
         conflict: false,
         diff: DiffState::default(),
         diffed: None,
-    });
+    };
+    s.ui.notes.insert(vm, ed);
 }
 
 /// Diffs from `theirs` to the draft while they conflict, unless the diff already shows them.
@@ -208,27 +210,28 @@ fn rediff(ed: &mut NotesEdit, theirs: Option<String>) {
 
 /// Called with every new snapshot: a conflict's diff follows their notes as they're read again.
 pub fn on_snapshot(s: &mut State) {
-    if let Some(ed) = &mut s.ui.notes {
+    for ed in s.ui.notes.values_mut() {
         rediff(ed, theirs(&s.app, &ed.vm));
     }
 }
 
-/// The open editor, for its handlers: Rune runs them only while it's drawn.
-fn editing(s: &mut State) -> &mut NotesEdit {
-    s.ui.notes.as_mut().expect("the editor is open")
+/// The open editor of `vm`'s notes, for its handlers: Rune runs them only while it's drawn.
+fn editing<'s>(s: &'s mut State, vm: &ObjectRef) -> &'s mut NotesEdit {
+    s.ui.notes.get_mut(vm).expect("the editor is open")
 }
 
 fn editor(s: &State, ed: &NotesEdit, k: &Kit) -> El {
-    let small = |label: &str, variant, on: fn(&mut State)| {
+    let small = |label: &str, variant, on: fn(&mut State, &ObjectRef)| {
+        let vm = ed.vm.clone();
         Button::new(label)
             .variant(variant)
             .control_size(ControlSize::Small)
-            .on_press(on)
+            .on_press(move |s: &mut State| on(s, &vm))
     };
     let running = ed.apply.running();
     let mut out = col().key("notes-editor").w_full().gap(8.0);
     let buttons = if ed.conflict {
-        out = out.child(conflict(s, k));
+        out = out.child(conflict(ed, s, k));
         [
             small("Keep theirs", ButtonVariant::Ghost, close)
                 .build(k)
@@ -238,6 +241,7 @@ fn editor(s: &State, ed: &NotesEdit, k: &Kit) -> El {
                 .key("notes-overwrite"),
         ]
     } else {
+        let (typed, changed) = (ed.vm.clone(), ed.vm.clone());
         let area = TextArea::new(&ed.text)
             .label("Notes")
             .description("Markdown")
@@ -245,8 +249,8 @@ fn editor(s: &State, ed: &NotesEdit, k: &Kit) -> El {
             .auto_grow(6, 20)
             .return_inserts_newline(true)
             .read_only(running)
-            .on_edit(|s: &mut State| &mut editing(s).text)
-            .on_change(|s: &mut State, _| editing(s).apply.edited())
+            .on_edit(move |s: &mut State| &mut editing(s, &typed).text)
+            .on_change(move |s: &mut State, _| editing(s, &changed).apply.edited())
             .build(k)
             .key("notes-text");
         out = out.child(area);
@@ -281,11 +285,12 @@ fn editor(s: &State, ed: &NotesEdit, k: &Kit) -> El {
 }
 
 /// What Overwrite would change: their notes to the draft, line by line, wrapped.
-fn conflict(s: &State, k: &Kit) -> El {
+fn conflict(ed: &NotesEdit, s: &State, k: &Kit) -> El {
+    let (shown, scrolled) = (ed.vm.clone(), ed.vm.clone());
     let (font, color) = (k.ty.small_medium, k.c.text_muted);
     let diff = DiffView::new(
-        |s: &State| &s.ui.notes.as_ref().expect("the editor is open").diff,
-        |s: &mut State| &mut editing(s).diff,
+        move |s: &State| &s.ui.notes.get(&shown).expect("the editor is open").diff,
+        move |s: &mut State| &mut editing(s, &scrolled).diff,
     )
     .key("notes-diff")
     // The draft's own face, not the kit's code font: notes are prose.
@@ -306,31 +311,28 @@ fn conflict(s: &State, k: &Kit) -> El {
         .child(diff)
 }
 
-fn close(s: &mut State) {
-    s.ui.notes = None;
+fn close(s: &mut State, vm: &ObjectRef) {
+    s.ui.notes.remove(vm);
 }
 
 /// Saves the draft over theirs: the save now checks the server still has theirs.
-fn overwrite(s: &mut State) {
-    let Some(vm) = s.ui.notes.as_ref().map(|e| e.vm.clone()) else {
-        return;
-    };
-    let now = theirs(&s.app, &vm);
-    let ed = editing(s);
+fn overwrite(s: &mut State, vm: &ObjectRef) {
+    let now = theirs(&s.app, vm);
+    let ed = editing(s, vm);
     ed.was = now;
     ed.conflict = false;
-    save(s);
+    save(s, vm);
 }
 
 /// Sends the draft, unless a save is on its way; a draft that changes nothing just closes.
-fn save(s: &mut State) {
+fn save(s: &mut State, vm: &ObjectRef) {
     let attempt = s.ui.seq.next();
-    let Some(ed) = s.ui.notes.as_mut().filter(|e| !e.apply.running()) else {
+    let Some(ed) = s.ui.notes.get_mut(vm).filter(|e| !e.apply.running()) else {
         return;
     };
     let notes = ed.text.text.clone();
     if notes == ed.was.as_deref().unwrap_or_default() {
-        s.ui.notes = None;
+        s.ui.notes.remove(vm);
         return;
     }
     ed.apply = Apply::Running(attempt);
@@ -344,10 +346,10 @@ fn save(s: &mut State) {
     let (Some(engine), Some(post)) = (&s.engine, s.post.clone()) else {
         return;
     };
-    let named = name.clone();
+    let (named, of) = (name.clone(), vm.clone());
     let done = move |result| {
         post(Box::new(move |s: &mut State| {
-            saved(s, attempt, &name, result)
+            saved(s, &of, attempt, &name, result)
         }));
     };
     if vm.kind == ObjectKind::VmGroup {
@@ -365,13 +367,13 @@ fn save(s: &mut State) {
 
 /// How the save `attempt` went: done closes the editor, a change on the server shows the diff,
 /// and a refusal shows under the box (or, once the editor is gone, as a notice).
-fn saved(s: &mut State, attempt: Attempt, name: &str, result: Result<(), String>) {
+fn saved(s: &mut State, vm: &ObjectRef, attempt: Attempt, name: &str, result: Result<(), String>) {
     let ours =
         s.ui.notes
-            .as_mut()
+            .get_mut(vm)
             .filter(|e| matches!(e.apply, Apply::Running(a) if a == attempt));
     match (ours, result) {
-        (Some(_), Ok(())) => s.ui.notes = None,
+        (Some(_), Ok(())) => drop(s.ui.notes.remove(vm)),
         (Some(ed), Err(why)) if why == NOTES_CHANGED => {
             ed.apply = Apply::Idle;
             ed.conflict = true;

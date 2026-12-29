@@ -206,6 +206,9 @@ impl NewVmForm {
             Source::CatalogIso => {}
             Source::File => match &self.image {
                 Some(Load::Loading(_)) => return Some("Reading the file…".into()),
+                None if !self.path.text.trim().is_empty() => {
+                    return Some("Press Return to read the file".into());
+                }
                 None => return Some("Drop a file or enter its path".into()),
                 Some(Load::Failed(why)) => return Some(why.clone()),
                 Some(Load::Ready(image))
@@ -356,6 +359,18 @@ impl NewVmForm {
         self.fit_store();
     }
 
+    /// Drops a guest OS picked on another connection that this one doesn't offer: each platform
+    /// has its own ids.
+    fn fit_guest_os(&mut self) {
+        let Some(o) = self.options.ready() else {
+            return;
+        };
+        let listed = |os: &String| o.guest_os.iter().any(|g| g.id == *os);
+        if !self.guest_os.as_ref().is_some_and(listed) {
+            self.guest_os = None;
+        }
+    }
+
     /// Keeps the store a choice the source can use.
     fn fit_store(&mut self) {
         let stores = self.stores();
@@ -486,6 +501,7 @@ fn load(s: &mut State, conn: ConnectionId, attempt: Attempt) {
         }
         let Load::Ready(o) = &f.options else { return };
         let place = o.places.first().map(|p| p.r#ref.clone());
+        f.fit_guest_os();
         f.pick_place(place);
         if f.source == Source::CatalogIso {
             load_isos(s);
@@ -562,7 +578,8 @@ fn edit(s: &mut State, f: impl FnOnce(&mut NewVmForm)) {
     form.apply.edited();
 }
 
-/// Switches the dialog to another connection, keeping what was typed and the file.
+/// Switches the dialog to another connection, keeping what was typed, the file, and the guest OS
+/// if the new connection offers it.
 fn switch_connection(s: &mut State, id: String) {
     let Some(conn) = connections(s)
         .into_iter()
@@ -584,4 +601,40 @@ fn switch_connection(s: &mut State, id: String) {
     f.store = None;
     f.apply.edited();
     load(s, conn, attempt);
+}
+
+#[cfg(test)]
+mod tests {
+    use baud_core::mock::MockProvider;
+
+    use super::*;
+    use crate::testing::{SIZE, demo, modal};
+
+    /// A guest OS picked on one connection stays on another only where that one offers it: a
+    /// Proxmox id would be refused, or misread, by Cloud Director.
+    #[test]
+    fn switching_connection_drops_a_guest_os_it_doesnt_offer() {
+        let (mut rt, _provider) = demo(SIZE);
+        let second = MockProvider::demo(ConnectionId::new());
+        let other = second.info().conn;
+        rt.state.engine.as_ref().unwrap().add_provider(second);
+        rt.pump_until("both connections", |s| connections(s).len() == 2);
+        rt.update(|s, _| open(s));
+        let loaded = |s: &State| {
+            modal!(s, NewVm).is_some_and(|f| f.options().is_some() && f.place().is_some())
+        };
+        rt.pump_until("the options", loaded);
+        let first = modal!(rt.state, NewVm).unwrap().conn;
+        assert_ne!(first, other);
+        let offered = (modal!(rt.state, NewVm).unwrap().options().unwrap().guest_os[0].id).clone();
+        for (os, to, kept) in [(offered.as_str(), other, true), ("l26", first, false)] {
+            rt.update(move |s, _| {
+                form_mut(s).guest_os = Some(os.to_owned());
+                switch_connection(s, to.0.to_string());
+            });
+            rt.pump_until("the new options", loaded);
+            let f = modal!(rt.state, NewVm).unwrap();
+            assert_eq!((f.conn, f.guest_os.is_some()), (to, kept), "{os}");
+        }
+    }
 }

@@ -7,12 +7,13 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use crate::actions::Revision;
 use crate::error::{Error, Result};
 use crate::ids::{ObjectKind, ObjectRef};
 use crate::media::{InsertedMedia, IsoImage};
 use crate::provisioning::{
-    Choice, GuestOs, ImageKind, ImageStore, NewVm, NewVmOptions, OsFamily, Phase, Place, Progress,
-    Provisioning, Upload, VmSource,
+    Choice, Confirmed, GuestOs, ImageKind, ImageStore, NewVm, NewVmOptions, OsFamily, Phase, Place,
+    Progress, Provisioning, Upload, VmSource,
 };
 use crate::task::{Change, ChangeHint, TaskHandle};
 use crate::vm::{GuestAgentState, PowerState, VmSummary};
@@ -397,9 +398,17 @@ impl Provisioning for MockProvider {
         Ok(())
     }
 
-    async fn delete_vm(&self, vm: &ObjectRef) -> Result<TaskHandle> {
+    async fn delete_vm(&self, vm: &ObjectRef, was: Option<&Confirmed>) -> Result<TaskHandle> {
         self.reply(Call::DeleteVm, Some(vm), || ()).await;
         self.failing("delete VM")?;
+        let refused = |message: &str| Error::InvalidState {
+            message: message.into(),
+            ctx: Self::ctx("delete VM"),
+        };
+        if was.is_some_and(|w| w.revision != Revision::NotNeeded && w.revision != self.revision(vm))
+        {
+            return Err(refused(crate::provisioning::VM_CHANGED));
+        }
         // The guard goes before the hold below.
         let info = {
             let mut inner = self.lock();
@@ -415,6 +424,17 @@ impl Provisioning for MockProvider {
                     message: crate::provisioning::DELETE_NEEDS_OFF.into(),
                     ctx: Self::ctx("delete VM"),
                 });
+            }
+            if let (Some(was), Some(g)) = (was, &row.group) {
+                let alone = inner
+                    .vms
+                    .iter()
+                    .filter(|v| v.group.as_ref() == Some(g))
+                    .count()
+                    == 1;
+                if alone && was.group.as_ref() != Some(&g.r#ref) {
+                    return Err(refused(crate::provisioning::VAPP_GOES_TOO));
+                }
             }
             let name = inner.vms.remove(at).name;
             self.forget_identity(vm);

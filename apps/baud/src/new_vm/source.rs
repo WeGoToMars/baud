@@ -8,9 +8,9 @@ use rune_kit::{Button, ButtonVariant, Callout, Kit, Spinner, TextInput};
 
 use super::view::picker;
 use super::{NewVmForm, edit, form_mut, probe};
-use crate::State;
 use crate::dialog::{Apply, Load, field};
 use crate::view::skeleton;
+use crate::{Modal, State};
 
 pub(super) fn catalog_iso(f: &NewVmForm, k: &Kit, popups: &mut Vec<El>) -> El {
     match &f.isos {
@@ -70,12 +70,17 @@ pub(super) fn catalog_iso(f: &NewVmForm, k: &Kit, popups: &mut Vec<El>) -> El {
 pub(super) fn file(f: &NewVmForm, k: &Kit, popups: &mut Vec<El>) -> El {
     let choose = |_: &mut State, tx: &mut Tx| {
         choose_file(tx, &IMAGES, probe, |s, why| {
-            form_mut(s).apply = Apply::Failed(why)
+            // The dialog may have closed behind the file picker.
+            if let Modal::NewVm(f) = &mut s.ui.modal {
+                f.apply = Apply::Failed(why);
+            }
         });
     };
     let path: fn(&mut State) -> &mut TextEdit = |s| &mut form_mut(s).path;
+    let edited: fn(&mut State) = |s| edit(s, |f| f.image = None);
     let image = f.image.as_ref();
-    let mut c = file_field("newvm", &f.path, image, path, probe, choose, k).key("newvm-file");
+    let mut c =
+        file_field("newvm", &f.path, image, path, edited, probe, choose, k).key("newvm-file");
     if f.drop_hover {
         c = c.fill(k.c.surface_raised_hover);
     }
@@ -131,13 +136,15 @@ pub(super) fn file(f: &NewVmForm, k: &Kit, popups: &mut Vec<El>) -> El {
 }
 
 /// A local file's field: its path, read on Return or chosen with Choose… (`choose`), then what
-/// `probe` made of the file. Keys: `{key}-path`, `-choose`, `-probing`, `-probe-failed` and
+/// `probe` made of the file. Typing calls `edited`, which drops what was read of the last one. Keys: `{key}-path`, `-choose`, `-probing`, `-probe-failed` and
 /// `-image`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn file_field(
     key: &str,
     path: &TextEdit,
     image: Option<&Load<LocalImage>>,
     edit: fn(&mut State) -> &mut TextEdit,
+    edited: fn(&mut State),
     probe: fn(&mut State, PathBuf),
     choose: fn(&mut State, &mut Tx),
     k: &Kit,
@@ -146,6 +153,7 @@ pub(crate) fn file_field(
         .label("File")
         .placeholder("Drop a file here, or type its path")
         .on_edit(edit)
+        .on_change(move |s: &mut State, _| edited(s))
         .on_submit(move |s: &mut State, _| {
             let typed = edit(s).text.trim().to_owned();
             if !typed.is_empty() {
@@ -216,7 +224,7 @@ pub fn describe(image: &LocalImage) -> String {
 /// probe sniffs content, so the extensions only steer.
 pub(crate) type Kinds = (&'static str, &'static str, &'static [&'static str]);
 
-/// Everything `probe` reads.
+/// Every kind of file `probe` recognizes. It refuses VHD, VHDX and VDI, and says why.
 const IMAGES: Kinds = (
     "Choose an ISO, disk image or appliance",
     "ISOs, disk images and appliances",
@@ -227,7 +235,7 @@ const IMAGES: Kinds = (
 );
 
 /// Opens the system file picker on `kinds` and hands the file the user picks to `picked`, or
-/// why the picker didn't open to `failed`.
+/// why the picker didn't open to `failed`. The dialog that asked may be gone by then.
 pub(crate) fn choose_file(
     tx: &mut Tx,
     &(title, filter, extensions): &Kinds,

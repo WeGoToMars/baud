@@ -116,10 +116,10 @@ fn others_combines_with_the_key_stricter_first() {
     );
 }
 
-/// Proxmox hands a deleted VMID to the next machine: a rule made for the old one is dropped
-/// when the new one is checked, instead of applying to it.
+/// Proxmox hands a deleted VMID to the next machine: a rule made for the old one doesn't hold
+/// for the new one, and a call still on the old one leaves the new one's rules alone.
 #[test]
-fn a_rule_for_a_machine_made_again_is_dropped() {
+fn a_rule_holds_only_for_the_machine_it_was_made_for() {
     let lab = conn("pve");
     let old = machine(lab, "qemu/100", Some(1_764_921_600));
     let mut p = Policy::default();
@@ -127,11 +127,39 @@ fn a_rule_for_a_machine_made_again_is_dropped() {
     assert_eq!(value(&mut p, &call(OFF, &old)), Value::Allow);
     let new = machine(lab, "qemu/100", Some(1_764_999_999));
     assert_eq!(value(&mut p, &call(OFF, &new)), Value::Ask);
-    assert!(
-        p.rules.is_empty(),
-        "dropped, not just skipped: {:?}",
-        p.rules
-    );
+    p.mode = Mode::Full;
+    _ = p.set_rule(OFF, new.scope().unwrap(), Some(Value::Deny));
+    assert_eq!(value(&mut p, &call(OFF, &old)), Value::Allow);
+    assert_eq!(value(&mut p, &call(OFF, &new)), Value::Deny);
+}
+
+/// A rule written by hand for a VMID, with no identity: its Allow would reach every later
+/// machine under the id, so it never holds. Its Deny does, and so does an Allow where ids are
+/// never given out again.
+#[test]
+fn an_allow_that_names_no_machine_never_holds_where_ids_come_back() {
+    let vm = machine(conn("pve"), "qemu/100", Some(7));
+    let unread = Machine {
+        identity: None,
+        ..vm.clone()
+    };
+    let scope = Scope::Machine {
+        vm: vm.r#ref.clone(),
+        identity: None,
+        name: String::new(),
+    };
+    let mut p = Policy::default();
+    _ = p.set_rule(OFF, scope.clone(), Some(Value::Allow));
+    assert_eq!(value(&mut p, &call(OFF, &vm)), Value::Ask);
+    assert_eq!(value(&mut p, &call(OFF, &unread)), Value::Ask);
+    let lasting = Machine {
+        reuses_ids: false,
+        ..unread.clone()
+    };
+    assert_eq!(value(&mut p, &call(OFF, &lasting)), Value::Allow);
+    _ = p.set_rule(OFF, scope, Some(Value::Deny));
+    assert_eq!(value(&mut p, &call(OFF, &vm)), Value::Deny);
+    assert_eq!(value(&mut p, &call(OFF, &unread)), Value::Deny);
 }
 
 /// Console access: an approval covers one call, 30 minutes runs out and is never saved,
@@ -380,4 +408,57 @@ fn a_group_holds_to_its_machines_rules_the_strictest_winning() {
         (d.value(), &d.checks[1].source),
         (Value::Deny, &Source::Rule(this(&c)))
     );
+}
+
+/// While a machine's identity can't be read, its Deny and Ask still hold, as it may be the same
+/// machine; its Allow doesn't, as it may be another.
+#[test]
+fn a_machines_deny_holds_while_its_identity_cant_be_read() {
+    let vm = machine(conn("pve"), "qemu/100", Some(1_764_921_600));
+    let unread = Machine {
+        identity: None,
+        ..vm.clone()
+    };
+    for (rule, mode, expected) in [
+        (Value::Deny, Mode::Full, Value::Deny),
+        (Value::Ask, Mode::Full, Value::Ask),
+        (Value::Allow, Mode::Ask, Value::Ask),
+    ] {
+        let mut p = Policy {
+            mode,
+            ..Policy::default()
+        };
+        _ = p.set_rule(OFF, vm.scope().unwrap(), Some(rule));
+        assert_eq!(value(&mut p, &call(OFF, &unread)), expected, "{rule:?}");
+        assert_eq!(value(&mut p, &call(OFF, &vm)), rule, "read again");
+    }
+}
+
+/// 30 minutes of console access stands over the machine's own Ask or Deny, which stays in the
+/// file and holds again once the time runs out or the owner ends it.
+#[test]
+fn a_console_grant_gives_way_to_the_saved_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("connections.toml");
+    let vm = machine(conn("lab"), "vm-1", None);
+    let look = call(Key::Console, &vm);
+    let start = Instant::now();
+    for rule in [Value::Ask, Value::Deny] {
+        let mut p = Policy {
+            mode: Mode::Full,
+            file: Some(file.clone()),
+            ..Policy::default()
+        };
+        let own = vm.scope().unwrap();
+        p.set_rule(Key::Console, own, Some(rule))().unwrap();
+        let until = start + CONSOLE_GRANT;
+        p.grant_console(&vm, until).unwrap()().unwrap();
+        assert_eq!(decide(&look, &mut p, start).value(), Value::Allow);
+        let saved = crate::config::load_from(&file).mcp.policy.rules;
+        assert_eq!(saved.iter().map(|r| r.value).collect::<Vec<_>>(), [rule]);
+        let mut ended = p.clone();
+        ended.end_grant(&vm.r#ref);
+        assert_eq!(decide(&look, &mut ended, start).value(), rule, "ended");
+        assert_eq!(decide(&look, &mut p, until).value(), rule, "ran out");
+    }
 }

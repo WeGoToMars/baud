@@ -1,13 +1,14 @@
 //! PVE JSON → the platform-neutral model. Pure functions, tested against replies captured
 //! from the lab node (`fixtures/`).
 
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use baud_core::{
     Action, ActionSet, ConnectionId, DELETE_NEEDS_OFF, DenyReason, Error, ErrorCtx,
-    GuestAgentState, ObjectKind, ObjectRef, OsFamily, PowerOp, PowerState, RemoteError, Snapshot,
-    TaskInfo, TaskRef, TaskState, Verdict, VmGroup, VmSummary,
+    GuestAgentState, ObjectKind, ObjectRef, OsFamily, PowerOp, PowerState, RemoteError, Revision,
+    Snapshot, TaskInfo, TaskRef, TaskState, Verdict, VmGroup, VmSummary,
 };
 
 use crate::model::{
@@ -80,13 +81,10 @@ pub fn guest_path(node: &str, t: GuestType, vmid: u32) -> String {
     format!("nodes/{}/{}/{vmid}", seg(node), t.as_str())
 }
 
-/// `DELETE` here removes the guest with its disks, its jobs and ACL entries, and any disk on
-/// its storages that still names it.
+/// `DELETE` here removes the guest with the disks its config lists, its jobs and ACL entries. Other
+/// disks named after its id stay: another guest may use them, or someone may have kept them.
 pub fn destroy_path(node: &str, t: GuestType, vmid: u32) -> String {
-    format!(
-        "{}?purge=1&destroy-unreferenced-disks=1",
-        guest_path(node, t, vmid)
-    )
+    format!("{}?purge=1", guest_path(node, t, vmid))
 }
 
 const BUSY: &str = "The guest is busy (locked by a running job)";
@@ -203,6 +201,28 @@ pub fn ctime_from_meta(meta: &str) -> Option<SystemTime> {
         .find_map(|kv| kv.strip_prefix("ctime="))
         .and_then(|s| s.parse::<u64>().ok())
         .map(|s| SystemTime::UNIX_EPOCH + Duration::from_secs(s))
+}
+
+/// The start of the SHA-1 digest PVE sends with every config, for changes that can't be undone.
+/// Only a complete digest counts. It shows whether the config changed, not whether the guest was
+/// replaced: a container made again from an identical config has the same digest, and PVE offers
+/// nothing to tell them apart. A VM also has its creation time
+/// ([`baud_core::ActionSet::identity`]).
+pub fn revision(config: Option<&HashMap<String, serde_json::Value>>) -> Revision {
+    config
+        .and_then(|c| c.get("digest")?.as_str())
+        .filter(|d| d.len() == 40 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|d| u64::from_str_radix(&d[..16], 16).ok())
+        .map_or(Revision::Unreadable, Revision::At)
+}
+
+/// The guest's name in its config: a VM's `name`, a container's `hostname`.
+pub fn config_name(config: &HashMap<String, serde_json::Value>) -> Option<String> {
+    match config.get("name").or_else(|| config.get("hostname"))? {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
 }
 
 pub fn epoch(secs: Option<i64>) -> Option<SystemTime> {
@@ -738,6 +758,29 @@ mod tests {
 
     fn conn() -> ConnectionId {
         ConnectionId::new()
+    }
+
+    /// Any guest can be told from another made under its id by its config's digest; one whose
+    /// config can't be read can't.
+    #[test]
+    fn a_guests_revision_is_its_configs_digest() {
+        let of =
+            |config: serde_json::Value| revision(Some(&serde_json::from_value(config).unwrap()));
+        let container = serde_json::json!({
+            "hostname": "ct", "digest": "0123456789abcdef0123456789abcdef01234567",
+        });
+        assert_eq!(of(container), Revision::At(0x0123_4567_89ab_cdef));
+        assert_eq!(
+            of(serde_json::json!({"hostname": "ct"})),
+            Revision::Unreadable
+        );
+        assert_eq!(revision(None), Revision::Unreadable);
+        for cut in [
+            "0123456789abcdef",
+            "0123456789abcdefzz23456789abcdef01234567",
+        ] {
+            assert_eq!(of(serde_json::json!({"digest": cut})), Revision::Unreadable);
+        }
     }
 
     #[test]

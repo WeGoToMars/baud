@@ -1,4 +1,4 @@
-//! Agents' calls for tests, each made as a served tool makes one: into Calls, leave from
+//! Agents' calls for tests, each made as a served tool makes one: into Calls, permission from
 //! [`permit`](super::permit), then the engine, against the real app without the server's HTTP.
 //! A test plays the tool, so the owner's side needs no console and no wire.
 

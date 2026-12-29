@@ -217,6 +217,7 @@ impl Lab {
         let vdc = std::env::var("BAUD_VCD_VDC").unwrap_or_default();
         let os = match kind {
             PlatformKind::Vcd => "ubuntu64Guest",
+            PlatformKind::Proxmox => "l26",
             _ => "otherLinux64Guest",
         };
         // `BAUD_P3_REMOVE` first deletes one a killed run left.
@@ -622,7 +623,7 @@ pub(crate) async fn remove(p: &dyn Provider, vm: &ObjectRef, named: &str) -> bau
         ended(p, p.power(vm, PowerOp::Off).await?).await?;
     }
     let make = p.provisioning().ok_or_else(|| fail("no provisioning"))?;
-    ended(p, make.delete_vm(vm).await?).await?;
+    ended(p, make.delete_vm(vm, None).await?).await?;
     match p.get_vm(vm).await {
         Err(Error::NotFound { .. } | Error::NotFoundOrForbidden { .. }) => Ok(()),
         Ok(_) => Err(fail("it's still there")),

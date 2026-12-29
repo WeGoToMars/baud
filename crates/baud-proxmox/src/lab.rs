@@ -14,13 +14,13 @@ use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, OnceLock};
 
 use baud_core::lab::{self, fail, on, progress, settle, sh, var, wait, write_iso, write_raw_disk};
 use baud_core::{
-    Action, BootChange, ConnectionId, Error, Firmware, HardwareChange, NewVm, ObjectRef, Phase,
-    PowerOp, PowerState, Progress, Provider, Result, Upload, VmSource,
+    Action, BootChange, ConnectionId, Error, Firmware, HardwareChange, NewVm, ObjectKind,
+    ObjectRef, Phase, PowerOp, PowerState, Progress, Provider, Result, Upload, VmSource,
 };
 use futures::FutureExt;
 use reqwest::Method;
@@ -166,7 +166,12 @@ async fn remove(p: &ProxmoxProvider, vm: &ObjectRef, name: &str) -> Result<()> {
         wait(p, p.power(vm, PowerOp::Off).await?, "stop").await?;
     }
     let prov = p.provisioning().unwrap();
-    wait(p, prov.delete_vm(vm).await?, &format!("delete {}", vm.id)).await?;
+    wait(
+        p,
+        prov.delete_vm(vm, None).await?,
+        &format!("delete {}", vm.id),
+    )
+    .await?;
     match p.get_vm(vm).await {
         Err(Error::NotFound { .. }) => Ok(()),
         Ok(_) => Err(fail(format!("{} is still there", vm.id))),
@@ -333,7 +338,7 @@ async fn delete() {
             println!("verdict while off: {:?}", verdict().await?);
             wait(p, p.power(vm, PowerOp::On).await?, "power on").await?;
             println!("verdict while on: {:?}", verdict().await?);
-            let r = prov.delete_vm(vm).await.map(drop);
+            let r = prov.delete_vm(vm, None).await.map(drop);
             assert!(
                 matches!(r, Err(Error::InvalidState { .. })),
                 "delete while on: {r:?}"
@@ -343,14 +348,14 @@ async fn delete() {
             // The server refuses at once ("protection mode enabled"), not in the task.
             let config = config_path(p, vm).await?;
             call(p, Method::PUT, &config, &[("protection", "1")]).await?;
-            let r = prov.delete_vm(vm).await.map(drop);
+            let r = prov.delete_vm(vm, None).await.map(drop);
             call(p, Method::PUT, &config, &[("delete", "protection")]).await?;
             assert!(
                 matches!(r, Err(Error::InvalidState { .. })),
                 "delete while protected: {r:?}"
             );
 
-            wait(p, prov.delete_vm(vm).await?, "delete").await?;
+            wait(p, prov.delete_vm(vm, None).await?, "delete").await?;
             match p.get_vm(vm).await {
                 Err(Error::NotFound { .. }) => Ok(()),
                 other => Err(fail(format!(
@@ -723,7 +728,7 @@ async fn provisioning() {
                     }
                     Err(Error::Invalid { message, .. })
                         if (!takes_images && message.contains("8.4+ with an import storage"))
-                            || (!unpacks && message.contains("unpacks an OVA's disks")) =>
+                            || (!unpacks && message.contains("Add 'Disk image' content")) =>
                     {
                         println!("{label}: refused, {message}");
                     }
@@ -780,6 +785,113 @@ async fn provisioning() {
             false => Err(fail(format!("left behind: {left:?}"))),
         }));
         settle(outcome, cleanup)
+    })
+    .await;
+}
+
+/// What `create_vm` leaves when it fails after the VM exists. With more CPUs than the node
+/// has it doesn't start, and stays; so does one whose disk can't be grown. Canceled once it's
+/// made, it's removed, known by its UUID.
+#[tokio::test]
+#[ignore = "needs a Proxmox VE lab"]
+async fn failed_creates() {
+    lab::run(Some("BAUD_PVE_PROVISION"), connect(), async |p| {
+        let prov = p.provisioning().unwrap();
+        let o = prov.options().await?;
+        let place = o.places.first().ok_or_else(|| fail("no place"))?;
+        let stamp = std::time::SystemTime::UNIX_EPOCH
+            .elapsed()
+            .unwrap()
+            .as_secs();
+        let prefix = format!("baud-test-{stamp}");
+        let spec = |name: &str, source| NewVm {
+            name: format!("{prefix}-{name}"),
+            place: place.r#ref.clone(),
+            storage: None,
+            network: None,
+            cpus: Some(1),
+            memory_mib: Some(256),
+            guest_os: Some("l26".into()),
+            firmware: None,
+            nested_virtualization: false,
+            source,
+            power_on: false,
+            group: None,
+        };
+        let dir = baud_image::scratch_dir("baud-pve-lab-").unwrap();
+        let raw = dir.path().join("disk.raw");
+        write_raw_disk(&raw, 32 << 20, 1 << 20);
+
+        let blank = VmSource::Blank {
+            disk_gib: 1,
+            iso: None,
+        };
+        let stuck = NewVm {
+            cpus: Some(o.max_cpus + 1),
+            power_on: true,
+            ..spec("stuck", blank)
+        };
+        let disk = |grow_to_gib| VmSource::Disk {
+            image: baud_image::probe(&raw).unwrap(),
+            grow_to_gib,
+            store: None,
+        };
+        // `Creating` comes twice: before the VM is made, and once it is, removing the upload.
+        let me: Arc<OnceLock<Progress>> = Arc::default();
+        let (handle, creating) = (me.clone(), AtomicUsize::new(0));
+        let cancel = Progress::new(move |s| {
+            if s.phase == Phase::Creating && creating.fetch_add(1, SeqCst) == 1 {
+                handle.get().unwrap().cancel();
+            }
+        });
+        let _ = me.set(cancel.clone());
+        let mut outcome = Ok(());
+        for (new, progress, kept, says) in [
+            (
+                stuck,
+                Progress::ignore(),
+                true,
+                "was created but didn't power on",
+            ),
+            (
+                // 7 EiB: more than any storage takes.
+                spec("ungrown", disk(Some(7 << 30))),
+                Progress::ignore(),
+                true,
+                "was created, but its disk couldn't be grown",
+            ),
+            (spec("canceled", disk(None)), cancel, false, "ancel"),
+        ] {
+            let name = new.name.clone();
+            let made = prov.create_vm(new, progress).await;
+            // The node's own list: `cluster/resources` lags a new guest.
+            let list = format!("nodes/{}/qemu", place.name);
+            let guests = call(p, Method::GET, &list, &[]).await?;
+            let found = guests
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|g| g["name"].as_str() == Some(&name))
+                .and_then(|g| g["vmid"].as_u64())
+                .map(|id| ObjectRef::new(p.info().conn, ObjectKind::Vm, format!("qemu/{id}")));
+            println!(
+                "{name}: {:?}; there: {found:?}",
+                made.as_ref().map_err(Error::user_message)
+            );
+            let ok =
+                made.is_err_and(|e| e.user_message().contains(says)) && found.is_some() == kept;
+            if !ok {
+                outcome = Err(fail(format!("{name}: see above")));
+            }
+            if let Some(vm) = found {
+                remove(p, &vm, &name).await?;
+            }
+        }
+        let left = leftovers(p, &place.name, &prefix).await?;
+        if !left.is_empty() {
+            return Err(fail(format!("left behind: {left:?}")));
+        }
+        outcome
     })
     .await;
 }

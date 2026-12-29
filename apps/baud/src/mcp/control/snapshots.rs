@@ -121,8 +121,13 @@ pub async fn vm_snapshot(b: &Bridge, p: SnapshotParams) -> Result<Value, ToolErr
             }
         }
     };
+    let snapshot = match &op {
+        SnapshotOp::Revert(at) | SnapshotOp::Delete(at) => Some(at.clone()),
+        _ => None,
+    };
     let need = Need {
         also,
+        snapshot,
         ..Need::vm(key, vm.clone())
     };
     let answer = apply(b, need, Busy::Snapshot, &doing, |e, vm, seen, done| {

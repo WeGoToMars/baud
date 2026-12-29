@@ -28,7 +28,7 @@ pub const SCHEME: &str = "vmrc";
 
 /// baud's app id, as `main` sets it: the bundle identifier on macOS, the desktop file's name on
 /// Linux.
-const APP_ID: &str = "io.github.wegotomars.baud";
+pub const APP_ID: &str = "io.github.wegotomars.baud";
 
 /// Who opens vmrc:// links.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,16 +104,23 @@ impl System for Desktop {
     }
 }
 
-/// Whether `handler` is a copy of baud: by its app id, or by its program's file name.
+/// Whether `handler` is a copy of baud: by its app id, or on Windows, which has none, by its
+/// program's name.
 fn is_baud(handler: &UrlSchemeHandler) -> bool {
     let id = handler
         .id
         .as_deref()
         .map(|id| id.trim_end_matches(".desktop"));
-    let file = |p: &Path| p.file_name().map(|n| n.to_ascii_lowercase());
-    let exe = std::env::current_exe().ok();
-    let program = handler.path.as_deref().and_then(file);
-    id == Some(APP_ID) || program.is_some_and(|p| exe.as_deref().and_then(file) == Some(p))
+    id == Some(APP_ID) || handler.path.as_deref().is_some_and(named_baud)
+}
+
+/// Whether the program at `path` has baud's name, as "baud.exe" and "baud-0.3.0 (1).exe" do, and
+/// "baudline.exe" doesn't.
+fn named_baud(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = name.to_ascii_lowercase();
+    name.strip_prefix("baud")
+        .is_some_and(|rest| !rest.starts_with(char::is_alphabetic))
 }
 
 /// What to call the app `handler` names.
@@ -169,7 +176,10 @@ impl Default for Links {
 /// and takes them or asks.
 pub fn on_ready(s: &mut State, handle: AppHandle<State>) {
     s.ui.links.handle = Some(handle);
-    if s.ui.links.settings.vmrc.is_none() {
+    // A build made with `cargo build` leaves the links alone until they're switched on in About
+    // baud. CI and the Nix package set `BAUD_OFFICIAL_BUILD`.
+    let from_source = option_env!("BAUD_OFFICIAL_BUILD").is_none() && !cfg!(test);
+    if s.ui.links.settings.vmrc.is_none() && !from_source {
         read(s, true);
     }
 }
@@ -340,4 +350,26 @@ pub fn switch(s: &State, k: &Kit) -> El {
         })
         .build(k)
         .key("links-switch")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A renamed copy counts as baud while its name still starts with "baud".
+    #[test]
+    fn a_copy_of_baud_is_known_by_its_name() {
+        for name in [
+            "baud",
+            "baud.exe",
+            "Baud.EXE",
+            "baud-0.3.0 (1).exe",
+            "baud (2).exe",
+        ] {
+            assert!(named_baud(&Path::new("folder").join(name)), "{name}");
+        }
+        for name in ["vmrc.exe", "baudline.exe", "my-baud.exe"] {
+            assert!(!named_baud(&Path::new("baud").join(name)), "{name}");
+        }
+    }
 }

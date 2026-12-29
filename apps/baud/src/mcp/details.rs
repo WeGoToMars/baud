@@ -298,6 +298,7 @@ fn on_machine(key: Key) -> bool {
             | Key::EditLease
             | Key::ChangeOwner
             | Key::CreateVm
+            | Key::CancelTransfer
             | Key::UploadLocal
             | Key::Others
     )
@@ -343,7 +344,9 @@ pub(super) fn action(key: Key) -> Option<baud_core::Action> {
         Key::ChangeOwner => A::ChangeOwner,
         Key::Delete => A::Delete,
         Key::Console => A::OpenConsole,
-        Key::Network | Key::CreateVm | Key::UploadLocal | Key::Others => return None,
+        Key::Network | Key::CreateVm | Key::CancelTransfer | Key::UploadLocal | Key::Others => {
+            return None;
+        }
     })
 }
 

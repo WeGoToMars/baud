@@ -27,9 +27,9 @@ use std::time::SystemTime;
 
 use baud_core::tuning::VCD_PAGE;
 use baud_core::{
-    Action, ActionSet, DenyReason, Error, GroupChange, GroupDetail, Groups, GuestAgentState,
-    LeaseLimits, ObjectKind, ObjectRef, OrgUser, PowerOp, Principal, Result, TaskHandle, TaskInfo,
-    TaskRef, TaskState, Verdict,
+    Action, ActionSet, DenyReason, Error, GROUP_CHANGED, GroupChange, GroupDetail, Groups,
+    GuestAgentState, LeaseLimits, ObjectKind, ObjectRef, OrgUser, PowerOp, Principal, Result,
+    SNAPSHOT_REPLACED, TaskHandle, TaskInfo, TaskRef, TaskState, Verdict, same_machines,
 };
 use reqwest::Method;
 use serde::Deserialize;
@@ -294,7 +294,12 @@ impl Groups for VcdProvider {
 
     /// Refuses what the server would refuse or quietly change before asking anything, then
     /// what the vApp's verdicts deny, as read now.
-    async fn apply(&self, group: &ObjectRef, change: &GroupChange) -> Result<TaskHandle> {
+    async fn apply(
+        &self,
+        group: &ObjectRef,
+        change: &GroupChange,
+        was: Option<&[ObjectRef]>,
+    ) -> Result<TaskHandle> {
         const OP: &str = "change vapp";
         let refused = |message: String| {
             Err(Error::Invalid {
@@ -332,6 +337,9 @@ impl Groups for VcdProvider {
         }
         let app = self.read_vapp(group).await?;
         let detail = self.detail(group, &app).await;
+        if was.is_some_and(|was| !same_machines(was, &detail.machines)) {
+            return refused(GROUP_CHANGED.into());
+        }
         facet::refuse(
             detail.actions.verdict(change.action()),
             OP,
@@ -345,13 +353,13 @@ impl Groups for VcdProvider {
         };
         let urn = group.id.as_str();
         // The verdicts allow revert and remove only while there is one.
-        let snapshot = || {
-            let id = app
-                .snapshot
-                .as_ref()
-                .map(|s| s.id.as_str())
-                .unwrap_or_default();
-            snapshots::snapshot_path(urn, id)
+        let shown = snapshots::snapshots(app.snapshot.as_slice(), group).pop();
+        let snapshot = |at: &ObjectRef| match (&app.snapshot, &shown) {
+            (Some(s), Some(now)) if now.r#ref == *at => Ok(snapshots::snapshot_path(urn, &s.id)),
+            _ => Err(Error::Invalid {
+                message: SNAPSHOT_REPLACED.into(),
+                ctx: ctx(OP),
+            }),
         };
         let task = match change {
             GroupChange::Power(PowerOp::Off) => {
@@ -376,12 +384,13 @@ impl Groups for VcdProvider {
                 let body = Some(("application/json", body));
                 self.cloudapi(Method::POST, &at, body, OP).await?
             }
-            GroupChange::RevertSnapshot => {
-                let at = format!("{}/revert", snapshot());
+            GroupChange::RevertSnapshot(at) => {
+                let at = format!("{}/revert", snapshot(at)?);
                 self.cloudapi(Method::POST, &at, None, OP).await?
             }
-            GroupChange::RemoveSnapshot => {
-                self.cloudapi(Method::DELETE, &snapshot(), None, OP).await?
+            GroupChange::RemoveSnapshot(at) => {
+                self.cloudapi(Method::DELETE, &snapshot(at)?, None, OP)
+                    .await?
             }
             GroupChange::Owner(user) => {
                 let body = json!({ "user": { "href": user } }).to_string();

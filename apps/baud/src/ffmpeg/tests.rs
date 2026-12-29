@@ -1,8 +1,6 @@
-use std::sync::atomic::AtomicU32;
-use std::sync::mpsc;
-
 use super::*;
 use crate::testing::WAIT;
+use std::sync::atomic::AtomicU32;
 
 /// A one-pixel screen showing `n`.
 fn screen(n: u32) -> Capture {
@@ -143,6 +141,24 @@ fn pointer_moves_count_only_when_drawn_and_the_console_s_end_finishes() {
     }
 }
 
+/// A recording that never writes anything, for a console that must count as recording.
+pub fn idle(folder: &Path) -> Recorder {
+    let (_, changes) = watch::channel(Changes::default());
+    let job = Job {
+        ffmpeg: Ffmpeg {
+            path: folder.join("no-ffmpeg"),
+            encoders: Vec::new(),
+        },
+        size: (64, 48),
+        folder: folder.to_owned(),
+        stem: "idle".into(),
+        changes,
+        capture: Box::new(|| None),
+        pointer: false,
+    };
+    Recorder::start(job, |_| {}).0
+}
+
 /// A stand-in for ffmpeg in `dir`: lists libx264; with `h264_fails` it prints seven error
 /// lines and exits before writing anything; otherwise it copies its input into the file named
 /// last, and after its input closes takes 0.3 s more and ends the file with `END`.
@@ -162,8 +178,40 @@ printf END >> "$out"
     path
 }
 
+/// The check for ffmpeg times out if ffmpeg hangs, or leaves a program running that keeps its
+/// pipes open.
+#[test]
+fn checking_a_hanging_ffmpeg_times_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let limit = Duration::from_millis(300);
+    let scripts = if cfg!(windows) {
+        [
+            ("waits.cmd", "@ping -n 9 127.0.0.1\r\n"),
+            ("leaves.cmd", "@start /b ping -n 9 127.0.0.1\r\n@exit 0\r\n"),
+        ]
+    } else {
+        [
+            ("waits", "#!/bin/sh\nsleep 8\n"),
+            ("leaves", "#!/bin/sh\nsleep 8 &\nexit 0\n"),
+        ]
+    };
+    for (name, script) in scripts {
+        let path = dir.path().join(name);
+        std::fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let start = Instant::now();
+        assert_eq!(listing(&path, limit), None, "{name}");
+        assert!(!encodes(&path, "libx264", limit).unwrap_or(false), "{name}");
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(5), "{name} took {took:?}");
+    }
+}
+
 /// Records a screen that changes once with `ffmpeg` into `dir` until the file has something
 /// in it (or the recording ends), then stops: the file or why not, and the encoder it used.
+#[cfg(unix)]
 fn record_into(ffmpeg: Ffmpeg, dir: &Path) -> (Result<PathBuf, String>, &'static str) {
     let (changes, rx) = watch::channel(Changes::default());
     let (tx, done) = mpsc::channel();

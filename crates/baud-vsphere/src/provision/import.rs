@@ -3,12 +3,15 @@
 //! `HttpNfcLease`, the disks are sent to the lease's device URLs, and `HttpNfcLeaseComplete`
 //! finishes it. `HttpNfcLeaseProgress` every few seconds keeps the lease (and the session)
 //! alive during long uploads. On failure or cancel the lease is aborted and the VM, if one was
-//! left behind, destroyed.
+//! left behind, destroyed. When the server doesn't say whether the import finished, both are left
+//! alone.
 
 use std::time::Instant;
 
-use baud_core::tuning::{IMPORT_LEASE_PROGRESS, VSPHERE_LEASE_READY};
-use baud_core::{Error, Phase, Progress, Result};
+use baud_core::tuning::{
+    IMPORT_LEASE_PROGRESS, TASK_FAILURE_BUDGET, TASK_POLL, VSPHERE_LEASE_READY,
+};
+use baud_core::{Error, Outage, Phase, Progress, Result};
 use baud_image::{Meter, Package};
 use reqwest::Method;
 use secrecy::{ExposeSecret, SecretString};
@@ -196,9 +199,29 @@ pub async fn run(
         .ok_or_else(|| Error::Protocol("the import reply had no lease".into()))?;
 
     let mut vm = None;
-    match upload(inner, &lease, &is.files, pkg, progress, &mut vm).await {
-        Ok(v) => Ok(v),
-        Err(e) => {
+    let imported = async {
+        let v = upload(inner, &lease, &is.files, pkg, progress, &mut vm).await;
+        let v = v.map_err(Unfinished::Failed)?;
+        complete(inner, &lease, progress).await?;
+        Ok(v)
+    };
+    match imported.await {
+        Ok(v) => {
+            progress.report(Phase::Importing, 100, Some(100));
+            Ok(v)
+        }
+        Err(Unfinished::Unknown(e)) => {
+            let e = Error::InvalidState {
+                message: format!(
+                    "The VM was uploaded, but the server didn't confirm that the import finished. \
+                     Check it in vSphere before you use it. {}",
+                    e.user_message()
+                ),
+                ctx: ctx("finish import"),
+            };
+            Err(super::with_cleanup(e, Ok(()), name, &is.warnings))
+        }
+        Err(Unfinished::Failed(e)) => {
             progress.report(Phase::CleaningUp, 0, None);
             inner
                 .client
@@ -214,7 +237,7 @@ pub async fn run(
     }
 }
 
-/// Waits for the lease, sends every file, completes the lease. `vm` is set as soon as the
+/// Waits for the lease and sends every file. `vm` is set as soon as the
 /// server names it, so a failure can remove it.
 async fn upload(
     inner: &Inner,
@@ -304,16 +327,64 @@ async fn upload(
     }
     progress.check()?;
     progress.report(Phase::Importing, 99, Some(100));
-    inner
+    let shown = inner
         .client
         .call(&vim::lease_progress(lease, 100), "import progress")
-        .await?;
-    inner
-        .client
-        .call(&vim::simple("HttpNfcLeaseComplete", lease), "finish import")
-        .await?;
-    progress.report(Phase::Importing, 100, Some(100));
+        .await;
+    if shown.is_err() {
+        tracing::warn!("vSphere didn't take the import's last progress report");
+    }
     Ok(entity)
+}
+
+/// Why an import didn't finish.
+enum Unfinished {
+    /// It failed or was canceled: the VM is removed.
+    Failed(Error),
+    /// The server can't say. The VM may be whole, so it stays.
+    Unknown(Error),
+}
+
+/// Completes the lease. If the call fails, the lease's state says whether the import finished.
+/// If the lease is still waiting and only the reply was lost, the call is sent again.
+async fn complete(inner: &Inner, lease: &MoRef, progress: &Progress) -> Result<(), Unfinished> {
+    let spec = vim::filter_spec(
+        &[PropSpec {
+            kind: "HttpNfcLease",
+            paths: &["state"],
+        }],
+        &[ObjSpec::One(lease)],
+    );
+    let body = vim::simple("HttpNfcLeaseComplete", lease);
+    let started = Instant::now();
+    let mut outage = Outage::default();
+    loop {
+        let Err(refused) = inner.client.call(&body, "finish import").await else {
+            return Ok(());
+        };
+        let resp = loop {
+            if progress.is_canceled() {
+                return Err(Unfinished::Failed(Error::Canceled));
+            }
+            match outage.ride_out(inner.retrieve(&spec, None, "finish import").await) {
+                Ok(Some(resp)) => break resp,
+                Ok(None) => tokio::time::sleep(TASK_POLL).await,
+                Err(e) => return Err(Unfinished::Unknown(e)),
+            }
+        };
+        let state = crate::first_prop(&resp, "state").flatten();
+        match state.map(|s| s.text.trim()) {
+            Some("done") => return Ok(()),
+            Some("ready") if !refused.is_retryable() => {
+                return Err(Unfinished::Failed(refused));
+            }
+            Some("ready") if started.elapsed() < TASK_FAILURE_BUDGET => {
+                tokio::time::sleep(TASK_POLL).await;
+            }
+            Some("error") => return Err(Unfinished::Failed(refused)),
+            _ => return Err(Unfinished::Unknown(refused)),
+        }
+    }
 }
 
 async fn wait_ready(inner: &Inner, lease: &MoRef, progress: &Progress) -> Result<LeaseInfo> {
@@ -325,9 +396,15 @@ async fn wait_ready(inner: &Inner, lease: &MoRef, progress: &Progress) -> Result
         &[ObjSpec::One(lease)],
     );
     let started = Instant::now();
+    let mut outage = Outage::default();
     loop {
         progress.check()?;
-        match lease_state(&inner.retrieve(&spec, None, "import").await?) {
+        let read = inner.retrieve(&spec, None, "import").await;
+        let Some(resp) = outage.ride_out(read)? else {
+            tokio::time::sleep(baud_core::tuning::TASK_POLL).await;
+            continue;
+        };
+        match lease_state(&resp) {
             LeaseState::Ready(info) => return Ok(info),
             LeaseState::Failed(message) => {
                 return Err(Error::InvalidState {
@@ -374,7 +451,12 @@ async fn host_fingerprint(inner: &Inner, vm: &MoRef) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use baud_net::testing::Resp;
+
     use super::*;
+    use crate::session_tests::{soap, vcenter};
     use crate::xml::response;
 
     /// hostd takes OvfCreateImportSpecParams only in schema order: the size before the name,
@@ -453,6 +535,117 @@ mod tests {
         );
         let is = import_spec(&response(&ok)).unwrap();
         assert_eq!(is.warnings, ["The OVF package's checksum is not checked."]);
+    }
+
+    /// Imports a package without files where the reply to `HttpNfcLeaseComplete` is `reply`
+    /// and the lease then reads as `state` (`None`: it can't be read). Returns the calls that
+    /// complete the import or undo it.
+    async fn finish(
+        reply: fn(usize) -> Resp,
+        state: Option<&'static str>,
+    ) -> (Result<MoRef>, Vec<String>) {
+        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = calls.clone();
+        let vc = vcenter(move |method, req| {
+            let mut seen = seen.lock().unwrap();
+            let count = |m: &str| seen.iter().filter(|c| *c == m).count();
+            let completes = count("HttpNfcLeaseComplete");
+            match method {
+                "CreateImportSpec" => Some(soap(
+                    200,
+                    r#"<CreateImportSpecResponse xmlns="urn:vim25"><returnval><importSpec xsi:type="VirtualMachineImportSpec"><configSpec><name>web</name></configSpec></importSpec></returnval></CreateImportSpecResponse>"#,
+                )),
+                "RetrievePropertiesEx" if req.body.contains("HttpNfcLease") => {
+                    let ready = include_str!("../../fixtures/vc_lease_ready.xml");
+                    Some(match state {
+                        _ if completes == 0 => Resp::new(200, ready),
+                        Some(now) => {
+                            Resp::new(200, ready.replace(">ready</val>", &format!(">{now}</val>")))
+                        }
+                        None => soap(500, &fault("ManagedObjectNotFound")),
+                    })
+                }
+                // The last progress report never matters.
+                "HttpNfcLeaseProgress" => Some(soap(500, &fault("SystemError"))),
+                "HttpNfcLeaseComplete" | "HttpNfcLeaseAbort" | "Destroy_Task" => {
+                    seen.push(method.to_owned());
+                    match method {
+                        "HttpNfcLeaseComplete" => Some(reply(completes)),
+                        "HttpNfcLeaseAbort" => None,
+                        _ => Some(soap(500, &fault("ManagedObjectNotFound"))),
+                    }
+                }
+                _ => None,
+            }
+        })
+        .await;
+        let mo = |kind, value| MoRef::new(kind, value);
+        let place = Placement {
+            pool: mo("ResourcePool", "pool-1"),
+            folder: mo("Folder", "folder-1"),
+            host: None,
+            datastore: mo("Datastore", "ds-1"),
+            network: None,
+        };
+        let pkg = Package {
+            descriptor: "<Envelope/>".into(),
+            files: Vec::new(),
+        };
+        let progress = Progress::ignore();
+        let overrides = Overrides::default();
+        let made = run(&vc.p.inner, "web", &pkg, &place, &overrides, &progress).await;
+        let calls = calls.lock().unwrap().clone();
+        (made, calls)
+    }
+
+    fn fault(kind: &str) -> String {
+        format!(
+            "<soapenv:Fault><faultcode>ServerFaultCode</faultcode><faultstring>no</faultstring>\
+             <detail><{kind}Fault xmlns=\"urn:vim25\" xsi:type=\"{kind}\"/></detail></soapenv:Fault>"
+        )
+    }
+
+    const COMPLETE: &str = "HttpNfcLeaseComplete";
+
+    fn lost(_: usize) -> Resp {
+        soap(200, "").cut_short()
+    }
+
+    fn refused(_: usize) -> Resp {
+        soap(500, &fault("SystemError"))
+    }
+
+    /// When the reply to the last call of an import is lost, the lease says whether the import
+    /// finished. If the lease is still waiting, the call is sent again.
+    #[tokio::test]
+    async fn an_import_whose_last_reply_is_lost_is_finished() {
+        let vm = MoRef::new("VirtualMachine", "vm-76");
+        let (made, calls) = finish(lost, Some("done")).await;
+        assert_eq!(made.unwrap(), vm);
+        assert_eq!(calls, [COMPLETE]);
+        let (made, calls) = finish(
+            |nth| match nth {
+                0 => lost(nth),
+                _ => soap(200, "<HttpNfcLeaseCompleteResponse xmlns=\"urn:vim25\"/>"),
+            },
+            Some("ready"),
+        )
+        .await;
+        assert_eq!(made.unwrap(), vm);
+        assert_eq!(calls, [COMPLETE, COMPLETE]);
+    }
+
+    /// When nothing says whether the import finished, the VM stays. When the server refused to
+    /// finish it, the VM is removed.
+    #[tokio::test]
+    async fn an_import_is_undone_only_when_it_surely_failed() {
+        let (made, calls) = finish(lost, None).await;
+        let e = made.unwrap_err().user_message();
+        assert!(e.contains("didn't confirm that the import finished"), "{e}");
+        assert_eq!(calls, [COMPLETE]);
+        let (made, calls) = finish(refused, Some("ready")).await;
+        made.unwrap_err();
+        assert_eq!(calls, [COMPLETE, "HttpNfcLeaseAbort", "Destroy_Task"]);
     }
 
     #[test]

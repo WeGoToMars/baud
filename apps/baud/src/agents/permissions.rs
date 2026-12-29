@@ -1,10 +1,10 @@
-//! Permissions: what agents may do everywhere, on a connection or on one machine. The
-//! places are on the left, connections with the machines that have rules (or match the search).
-//! On the right is the mode, or a machine's console access, over one row per action key: what
-//! applies without a rule there, then Allow, Ask or Deny. What Default does is said once, above
-//! the rows it applies to. A row decided by a rule set further out (on the connection or
-//! Everywhere) names that rule. A change holds at once
-//! and is saved; while a save fails, what it didn't keep says "Not saved".
+//! Permissions: what agents may do everywhere, on a connection or on one machine.
+//!
+//! Places are on the left: connections, with the machines that have rules or match the search.
+//! The right shows the mode, or a machine's console access, over one row per action key: what
+//! applies without a rule there, then Allow, Ask or Deny. What Default does is explained once,
+//! above its rows. A row decided by a rule on the connection or Everywhere names that rule.
+//! Changes apply at once and are saved. Any that couldn't be saved show "Not saved".
 
 use std::time::Instant;
 
@@ -91,7 +91,7 @@ fn heading(key: Key) -> &'static str {
         }
         Key::InsertMedia | Key::EjectMedia | Key::InstallGuestTools => HEADINGS[3],
         Key::RenewLease | Key::EditLease | Key::ChangeOwner | Key::Delete => HEADINGS[4],
-        Key::CreateVm | Key::UploadLocal => HEADINGS[5],
+        Key::CreateVm | Key::CancelTransfer | Key::UploadLocal => HEADINGS[5],
         Key::Console => HEADINGS[6],
         Key::Others => HEADINGS[7],
     }
@@ -112,8 +112,9 @@ pub(super) fn rule_at<'a>(
 
 /// The value a save keeps for `key` at `scope`: timed access never is.
 fn lasting(p: &Policy, key: Key, scope: &Scope) -> Option<Value> {
-    let rule = p.rules.iter().find(|r| r.key == key && r.scope.is(scope));
-    rule.filter(|r| r.until.is_none()).map(|r| r.value)
+    let mut lasting = p.rules.iter().filter(|r| r.until.is_none());
+    let rule = lasting.find(|r| r.key == key && r.scope.is(scope));
+    rule.map(|r| r.value)
 }
 
 /// The left side: Everywhere, then each connection with its machines that have rules, the
@@ -193,7 +194,7 @@ fn places(s: &State, k: &Kit) -> El {
         for (vm, name) in machines {
             let scope = Shown::Machine(vm.clone()).scope();
             let here = (p.rules.iter())
-                .filter(|r| r.scope.is(&scope) && r.holds(app))
+                .filter(|r| r.scope.is(&scope) && r.until.is_none() && r.holds(app))
                 .count();
             let about = match grant_left(p, app, &vm, now) {
                 Some(left) => format!("Console · {left}"),
@@ -291,7 +292,7 @@ fn settings(s: &State, k: &Kit) -> El {
     for title in HEADINGS {
         let keys = Key::ALL.into_iter().filter(|&key| heading(key) == title);
         let keys: Vec<Key> = keys
-            .filter(|key| !s.mcp.window.set_here || here.contains(key))
+            .filter(|key| here.contains(key) || !s.mcp.window.set_here && applies(app, shown, *key))
             .collect();
         if keys.is_empty() {
             continue;
@@ -314,6 +315,16 @@ fn settings(s: &State, k: &Kit) -> El {
         }
     }
     out
+}
+
+/// Whether a rule for `key` can apply at `shown`. Canceling an upload or new machine is decided
+/// per connection. So is starting one, except that a group's rules apply to what goes into it.
+fn applies(app: &AppState, shown: &Shown, key: Key) -> bool {
+    match (shown, key) {
+        (Shown::Machine(_), Key::CancelTransfer) => false,
+        (Shown::Machine(vm), Key::CreateVm | Key::UploadLocal) => app.row(vm).is_none(),
+        _ => true,
+    }
 }
 
 fn connection(s: &State, conn: ConnectionId) -> String {
@@ -347,7 +358,7 @@ fn mode_everywhere(s: &State, k: &Kit) -> El {
         } else {
             ButtonVariant::Danger
         })
-        .help("Full access everywhere until baud quits, other people's machines included")
+        .help("Full access everywhere until baud quits, other people's machines included. Rules still apply.")
         .on_press(|s: &mut State| {
             s.mcp.settings.policy.yolo ^= true;
             crate::mcp::settle(s);

@@ -416,10 +416,15 @@ fn confirm_dialog(c: &Confirm, app: &AppState, k: &Kit, layer: &mut Vec<El>) {
             let task = task.clone();
             Box::new(move |s: &mut State| s.dispatch(Command::CancelTask(task.clone())))
         }
-        Confirm::Group { group, change, .. } => {
-            let (group, change) = (group.clone(), change.clone());
+        Confirm::Group {
+            group,
+            change,
+            seen,
+            ..
+        } => {
+            let (group, change, seen) = (group.clone(), change.clone(), *seen);
             Box::new(move |s: &mut State| {
-                s.dispatch(Command::ChangeGroup(group.clone(), change.clone()))
+                s.dispatch(Command::ChangeGroup(group.clone(), change.clone(), seen))
             })
         }
     };

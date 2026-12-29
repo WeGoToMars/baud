@@ -13,6 +13,7 @@ pub(crate) mod tests;
 
 use baud_console::{ConsoleStatus, MonitorView};
 use baud_core::ObjectRef;
+use baud_core::tuning::WINDOW_SLOTS;
 use baud_engine::Seen;
 use rune::{
     Align, Chrome, CloseResponse, Color, Cx, DisplayTarget, El, MacWindowOptions, OverlayPlacement,
@@ -183,6 +184,17 @@ pub fn to_main(s: &mut State, tx: &mut Tx, i: usize) {
     }
 }
 
+/// Moves the main pane's console to a free slot if it records, for another to take its place;
+/// [`reap`] opens its window. With no slot free it stays, and its machine's name is returned.
+pub fn keep_recording(s: &mut State) -> Option<String> {
+    let main = s.ui.console.as_ref().filter(|c| c.recording.is_some())?;
+    let Some(i) = free_slot(s) else {
+        return Some(main.name.clone());
+    };
+    s.ui.console_windows.slots[i] = take_main(s);
+    None
+}
+
 /// Closes the console in slot `i` and its connection. Its window closes with its last tab.
 pub fn close(s: &mut State, i: usize) {
     unhost(s, i);
@@ -191,7 +203,8 @@ pub fn close(s: &mut State, i: usize) {
     }
 }
 
-/// Puts the consoles of windows that couldn't open back where they came from, so none is lost
+/// Opens windows for the consoles [`keep_recording`] moved, and puts those of windows that
+/// couldn't open back where they came from, so none is lost
 /// or shown twice. Called from `on_open_failed`, and from the main window's `poll` for a window
 /// Rune refused before making it; Rune leaves the reason on the window's handle.
 pub fn reap(s: &mut State, tx: &mut Tx) {
@@ -208,14 +221,23 @@ pub fn reap(s: &mut State, tx: &mut Tx) {
             rehost(s, tx, i, host.from.clone(), &why);
         }
     }
+    for i in 0..WINDOW_SLOTS {
+        if console(s, i).is_some() && s.ui.console_windows.host_of(i).is_none() {
+            new_window(s, tx, Mode::PopOut, i, Some(Origin::Main));
+        }
+    }
 }
 
 /// Puts slot `i`'s console, which is in no window, back where it was (`from`): its old tab, with
 /// that window showing what it showed then, or the main pane if that's free. Otherwise it gets a
 /// new window of the mode it had (a pop-out if it was in the main pane) and nowhere to go back
-/// to, so if that window fails too, the console ends with a notice saying `why`.
+/// to, so if that window fails too, the console ends with a notice saying `why`. A console that's
+/// recording takes the main pane instead of a second new window or ending, and closes the console
+/// there. It can't if the console there is recording too, or if it came from a link itself.
 fn rehost(s: &mut State, tx: &mut Tx, i: usize, from: Option<Origin>, why: &str) {
     let rowless = console(s, i).is_some_and(|c| c.rowless);
+    let records = |c: Option<&Console>| c.is_some_and(|c| c.recording.is_some());
+    let keeps = records(console(s, i)) && !rowless && !records(s.ui.console.as_ref());
     match from {
         Some(Origin::Window {
             key, at, active, ..
@@ -227,6 +249,26 @@ fn rehost(s: &mut State, tx: &mut Tx, i: usize, from: Option<Origin>, why: &str)
         }
         Some(Origin::Main) if s.ui.console.is_none() && !rowless => {
             s.ui.console = s.ui.console_windows.slots[i].take();
+        }
+        Some(Origin::Main) | None if keeps => {
+            let other = take_main(s);
+            let Some(c) = s.ui.console_windows.slots[i].take() else {
+                return;
+            };
+            let mut text = format!("Couldn't open a window for {}'s console\n{why}", c.name);
+            if let Some(other) = other {
+                text = format!(
+                    "{text}\n{}'s console closed to keep the recording.",
+                    other.name
+                );
+                other.end();
+            }
+            s.select_vm(&c.vm);
+            s.ui.console = Some(c);
+            s.dispatch(baud_engine::Command::Notify(
+                baud_engine::NoticeKind::Error,
+                text,
+            ));
         }
         Some(Origin::Window { mode, .. }) => new_window(s, tx, mode, i, None),
         Some(Origin::Main) => new_window(s, tx, Mode::PopOut, i, None),

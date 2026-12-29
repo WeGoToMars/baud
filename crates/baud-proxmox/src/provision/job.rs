@@ -14,6 +14,7 @@ use baud_image::{FileBody, Meter, Staging};
 use futures::StreamExt;
 use reqwest::Method;
 use serde_json::Value;
+use uuid::Uuid;
 
 use super::invalid;
 use super::plan::{
@@ -29,12 +30,38 @@ use crate::multipart::{self, UploadBody};
 
 const GIB: u64 = 1 << 30;
 
+/// The VM a call makes. PVE frees the id when a create fails, and the next VM made gets it, so
+/// the id alone doesn't say whose VM it is: the UUID does.
+#[derive(Clone)]
+struct NewGuest {
+    vmid: u32,
+    uuid: String,
+}
+
+impl NewGuest {
+    /// Whether `config`, read under its id, is still its own. `None` when it has no UUID: PVE
+    /// writes the config's values, the UUID with them, once the disks are made.
+    fn owns(&self, config: &HashMap<String, Value>) -> Option<bool> {
+        let smbios = config.get("smbios1")?.as_str()?;
+        let uuid = smbios.split(',').find_map(|kv| kv.strip_prefix("uuid="))?;
+        Some(uuid.eq_ignore_ascii_case(&self.uuid))
+    }
+}
+
+fn not_ours(vmid: u32) -> Error {
+    invalid(format!(
+        "VM {vmid} isn't the one baud made: it was replaced or changed meanwhile"
+    ))
+}
+
 /// One long call: what it made on the server, so a failure can take it away again.
 pub(super) struct Job<'a> {
     inner: &'a Inner,
     pub(super) node: String,
     progress: Progress,
-    vm: Option<u32>,
+    vm: Option<NewGuest>,
+    /// The VM has its disks: a failure from here keeps it, and only a cancel removes it.
+    whole: bool,
     /// Volumes uploaded and not removed yet.
     staged: Vec<String>,
 }
@@ -46,6 +73,7 @@ impl<'a> Job<'a> {
             node,
             progress,
             vm: None,
+            whole: false,
             staged: Vec::new(),
         }
     }
@@ -415,6 +443,7 @@ impl<'a> Job<'a> {
         self.progress.check()?;
         self.progress.report(Phase::Creating, 0, None);
         let n = seg(&self.node);
+        let uuid = Uuid::new_v4().to_string();
         let mut attempt = 0;
         let (vmid, reply) = loop {
             let id: Value = self
@@ -427,6 +456,7 @@ impl<'a> Job<'a> {
                 .or(id.as_u64().and_then(|v| u32::try_from(v).ok()))
                 .ok_or_else(|| Error::Protocol("no free VM id".into()))?;
             let mut form = create_form(vmid, &name, &hw, &plan.disks, plan.cdrom.as_deref());
+            form.push(("smbios1".into(), format!("uuid={uuid}")));
             merge_package_args(&mut form, &plan.package_args);
             if let Some(s) = &plan.working_storage {
                 form.push(("import-working-storage".into(), s.clone()));
@@ -444,13 +474,15 @@ impl<'a> Job<'a> {
                 Err(e) => return Err(e),
             }
         };
-        self.vm = Some(vmid);
+        let made = NewGuest { vmid, uuid };
+        self.vm = Some(made.clone());
         let phase = if plan.importing {
             Phase::Importing
         } else {
             Phase::Creating
         };
         self.wait_reply(&reply, phase, true).await?;
+        self.whole = true;
         // Only an appliance's plan says its firmware, and PVE warns of this itself
         // (`efi-state-lost`). Said now, not when the plan is read: a create that fails has no VM.
         if plan.firmware == Some(Firmware::Efi) {
@@ -470,49 +502,87 @@ impl<'a> Job<'a> {
         }
 
         if let Some((key, bytes)) = &plan.grow {
-            let config: HashMap<String, Value> = self
-                .client()
-                .get(&format!("{path}/config"), "get VM config")
-                .await?;
-            let now = config
-                .get(key)
-                .and_then(Value::as_str)
-                .and_then(disk_size)
-                .unwrap_or(0);
-            if *bytes > now {
-                let form = [
-                    ("disk", key.clone()),
-                    ("size", format!("{}G", bytes.div_ceil(GIB))),
-                ];
-                let reply = self
-                    .client()
-                    .call(Method::PUT, &format!("{path}/resize"), &form, "grow disk")
-                    .await?;
-                self.wait_reply(&reply, Phase::Creating, true).await?;
-            }
-        }
-        if spec.power_on {
-            let reply = self
-                .client()
-                .call(
-                    Method::POST,
-                    &format!("{path}/status/start"),
-                    &[],
-                    "power on",
-                )
-                .await?;
-            self.wait_reply(&reply, Phase::Creating, true).await?;
+            self.grow(&path, &made, key, *bytes)
+                .await
+                .map_err(|e| Error::InvalidState {
+                    message: format!(
+                        "The VM was created, but its disk couldn't be grown. {}",
+                        e.user_message()
+                    ),
+                    ctx: convert::ctx("grow disk"),
+                })?;
         }
         self.progress.check()?;
+        // The VM is finished: from here it stays, and starting it isn't canceled.
+        (self.vm, self.whole) = (None, false);
+        let started = if spec.power_on {
+            self.power_on(&path, &made).await
+        } else {
+            Ok(())
+        };
         if self.inner.resources().await.is_err() {
             tracing::warn!("Proxmox resource refresh failed");
         }
-        self.vm = None;
+        started.map_err(|e| Error::InvalidState {
+            message: format!(
+                "{name} was created but didn't power on. {}",
+                e.user_message()
+            ),
+            ctx: convert::ctx("power on"),
+        })?;
         Ok(ObjectRef::new(
             self.inner.info.conn,
             ObjectKind::Vm,
             convert::guest_id(GuestType::Qemu, vmid),
         ))
+    }
+
+    /// Grows the new VM's disk `key` to `bytes` when it's smaller.
+    async fn grow(&self, path: &str, vm: &NewGuest, key: &str, bytes: u64) -> Result<()> {
+        let config: HashMap<String, Value> = self
+            .client()
+            .get(&format!("{path}/config"), "get VM config")
+            .await?;
+        if vm.owns(&config) != Some(true) {
+            return Err(not_ours(vm.vmid));
+        }
+        let now = config
+            .get(key)
+            .and_then(Value::as_str)
+            .and_then(disk_size)
+            .unwrap_or(0);
+        if bytes <= now {
+            return Ok(());
+        }
+        let form = [
+            ("disk", key.to_owned()),
+            ("size", format!("{}G", bytes.div_ceil(GIB))),
+        ];
+        let reply = self
+            .client()
+            .call(Method::PUT, &format!("{path}/resize"), &form, "grow disk")
+            .await?;
+        self.wait_reply(&reply, Phase::Creating, true).await
+    }
+
+    async fn power_on(&self, path: &str, vm: &NewGuest) -> Result<()> {
+        let config = self
+            .client()
+            .get(&format!("{path}/config"), "get VM config")
+            .await?;
+        if vm.owns(&config) != Some(true) {
+            return Err(not_ours(vm.vmid));
+        }
+        let reply = self
+            .client()
+            .call(
+                Method::POST,
+                &format!("{path}/status/start"),
+                &[],
+                "power on",
+            )
+            .await?;
+        self.wait_reply(&reply, Phase::Creating, false).await
     }
 
     /// Uploads the OVA to `import` storage and lets PVE read it.
@@ -538,9 +608,26 @@ impl<'a> Job<'a> {
         Ok(plan_from_metadata(&meta, storage, file))
     }
 
-    /// Stops (if running) and destroys a VM this call made, with its disks.
-    async fn destroy(&self, vmid: u32) -> Result<()> {
+    /// Stops (if running) and deletes the VM this call made, with its disks. A VM with another
+    /// UUID is someone else's and is left alone. If the UUID can't be read, the VM is left alone
+    /// too, and this returns an error, because it may be this call's.
+    async fn destroy(&self, vm: &NewGuest) -> Result<()> {
+        let vmid = vm.vmid;
         let path = guest_path(&self.node, GuestType::Qemu, vmid);
+        let ours = async || match self
+            .client()
+            .get::<HashMap<String, Value>>(&format!("{path}/config"), "get VM config")
+            .await
+        {
+            Ok(config) => vm
+                .owns(&config)
+                .ok_or_else(|| invalid("Proxmox VE is still making it")),
+            Err(Error::NotFound { .. }) => Ok(false),
+            Err(e) => Err(e),
+        };
+        if !ours().await? {
+            return Ok(());
+        }
         match self
             .client()
             .get::<GuestStatus>(&format!("{path}/status/current"), "get VM status")
@@ -560,6 +647,10 @@ impl<'a> Job<'a> {
                 self.wait_reply(&reply, Phase::CleaningUp, false).await?;
             }
             _ => {}
+        }
+        // The stop takes a while, and the id may have gone to another VM since.
+        if !ours().await? {
+            return Ok(());
         }
         match self
             .client()
@@ -597,17 +688,33 @@ impl<'a> Job<'a> {
         }
     }
 
-    /// Removes what this call made and returns `e`, noting anything that's left.
+    /// Removes what this call made and returns `e`, noting anything that's left. A whole VM is
+    /// removed only when the call was canceled.
     pub(super) async fn clean_up(&mut self, e: Error) -> Error {
+        let canceled = self.progress.is_canceled();
+        if self.whole && !canceled {
+            self.vm = None;
+        }
+        // The step a cancel stopped may say that it failed instead.
+        let e = if self.whole && canceled {
+            Error::Canceled
+        } else {
+            e
+        };
         if self.vm.is_none() && self.staged.is_empty() {
             return e;
         }
         self.progress.report(Phase::CleaningUp, 0, None);
         let mut left = Vec::new();
-        if let Some(vmid) = self.vm.take()
-            && let Err(err) = self.destroy(vmid).await
+        let mut e = e;
+        if let Some(vm) = self.vm.take()
+            && let Err(err) = self.destroy(&vm).await
         {
-            left.push(format!("VM {vmid} ({})", err.user_message()));
+            e = e.with_note(&format!(
+                ". VM {} may be left from this ({}). Check that it's yours before you delete it in Proxmox VE.",
+                vm.vmid,
+                err.user_message()
+            ));
         }
         for volid in std::mem::take(&mut self.staged) {
             if let Err(err) = self.delete_volume(&volid, Phase::CleaningUp).await {
