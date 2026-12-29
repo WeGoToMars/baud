@@ -438,7 +438,7 @@ fn chords_and_text_reach_the_guest_and_untypable_text_sends_nothing() {
     let owners = lab
         .session()
         .unwrap()
-        .type_text("the owner's long line of text")
+        .type_text_every("the owner's long line of text", Duration::from_secs(1))
         .unwrap();
     let actions = json!([{"action": "type", "text": "agent"}]);
     let (done, _) = acted(&lab.act("1024x768", actions));

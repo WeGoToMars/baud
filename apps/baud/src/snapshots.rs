@@ -588,7 +588,7 @@ pub fn confirm_dialog(c: &SnapConfirm, k: &Kit, layer: &mut Vec<El>) {
         (true, false) => "Changes since then are lost.",
         (true, true) => "Changes since then are lost, and the machine will be off.",
     };
-    let mut d = Dialog::new("snapshot-confirm", title)
+    let mut d = Dialog::alert("snapshot-confirm", title)
         .open(true)
         .fit()
         .width(400.0)

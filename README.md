@@ -33,10 +33,11 @@ Download a release for macOS, Windows or Linux, or install it with Nix: see [INS
 Requires Rust `1.99+` (edition 2024) and a C toolchain; `ffmpeg` is optional for video recording.
 
 ```sh
-cargo run -p baud               # run with saved connections
-cargo run -p baud -- demo       # run with built-in offline demo (debug builds)
-cargo build --release -p baud   # build release binary
-cargo test --workspace          # run tests
+cargo run -p baud                      # run with saved connections
+cargo run -p baud -- demo              # run with built-in offline demo (debug builds)
+cargo build --profile local -p baud    # close to a release, faster to build
+cargo build --release -p baud          # build release binary (slow)
+cargo test --workspace                 # run tests
 ```
 
 ## Configuration

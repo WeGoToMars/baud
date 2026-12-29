@@ -33,7 +33,7 @@ tokio-tungstenite.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 url.workspace = true
-# The fake console (tests and tooling) draws into an `image` buffer, which Rune already builds.
+# The fake console (tests and tooling) draws into an `image` buffer.
 image = { version = "0.25", default-features = false, optional = true }
 # Agents' screenshots and bearer token.
 base64.workspace = true
@@ -59,7 +59,7 @@ ring.workspace = true
 tokio-util = "0.7"
 
 # Gives vmrc:// links back to the app that baud 0.2.0 saved on macOS. Rune can't do this, so it
-# uses NSWorkspace through the objc2 crates Rune already builds.
+# uses NSWorkspace.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSWorkspace"] }

@@ -28,6 +28,8 @@ sudo zypper install --allow-unsigned-rpm ./baud-*-unknown-linux-gnu.rpm  # openS
 
 On other glibc-based distributions, unpack `baud-*-unknown-linux-gnu.tar.gz` and run `baud`.
 
+baud draws on the GPU through Vulkan. Without a Vulkan driver it draws on the CPU, which is slower. Choosing a folder for screenshots and recordings needs `xdg-desktop-portal` 1.8 or newer.
+
 ### Nix and NixOS
 
 The flake builds baud from source for x86_64 and aarch64 Linux. Pin a release by its tag:

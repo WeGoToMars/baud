@@ -10,7 +10,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 use baud_console::{Capture, Changes};
 use baud_core::tuning::{RECORDING_ERROR_LINES, RECORDING_FPS, RECORDING_SIZE_EVERY};
+// Without a console window, which Windows would open for ffmpeg.
+use rune::process::command;
 use tokio::sync::watch;
 
 /// The program's file name.
@@ -221,19 +223,6 @@ fn encoders(listing: &str, hardware: &[&'static str]) -> Vec<&'static str> {
     let names: Vec<&str> = rows.filter_map(|l| l.split_whitespace().nth(1)).collect();
     let wanted = hardware.iter().chain(SOFTWARE);
     wanted.copied().filter(|e| names.contains(e)).collect()
-}
-
-/// ffmpeg without a console window, which Windows would open for it.
-fn command(path: &Path) -> Command {
-    #[allow(unused_mut)]
-    let mut c = Command::new(path);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        c.creation_flags(CREATE_NO_WINDOW);
-    }
-    c
 }
 
 /// ffmpeg's arguments for a video of `size` with `encoder` into `out`: PAM frames on its input,

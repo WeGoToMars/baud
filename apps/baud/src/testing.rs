@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use baud_core::ConnectionId;
 use baud_core::mock::MockProvider;
 use baud_engine::Engine;
+use rune::rune_json::Value;
 use rune::{AppHandle, Env, Runtime};
 
 use crate::State;
@@ -140,8 +141,8 @@ pub fn demo(size: (f32, f32)) -> (Rt, Arc<MockProvider>) {
 
 /// The accessibility node keyed `key`: its name, description, states.
 #[track_caller]
-pub fn node(rt: &Runtime<State>, key: &str) -> serde_json::Value {
-    fn find(v: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
+pub fn node(rt: &Runtime<State>, key: &str) -> Value {
+    fn find(v: &Value, key: &str) -> Option<Value> {
         if v["key"] == key {
             return Some(v.clone());
         }
@@ -157,9 +158,10 @@ pub fn node(rt: &Runtime<State>, key: &str) -> serde_json::Value {
 /// The states of the node keyed `key`, such as "disabled" and "checked".
 #[track_caller]
 pub fn states(rt: &Runtime<State>, key: &str) -> Vec<String> {
-    let states = node(rt, key)["states"].as_array().cloned();
-    let states = states.unwrap_or_default().into_iter();
+    let node = node(rt, key);
+    let states = node["states"].as_array().unwrap_or_default();
     states
+        .iter()
         .filter_map(|s| s.as_str().map(str::to_owned))
         .collect()
 }

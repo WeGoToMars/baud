@@ -464,7 +464,7 @@ fn confirm_dialog(c: &Confirm, app: &AppState, k: &Kit, layer: &mut Vec<El>) {
                 .build(k)
                 .key("confirm-ok"),
         );
-    let mut dialog = Dialog::new(key, title);
+    let mut dialog = Dialog::alert(key, title);
     // Removing a vApp snapshot loses nothing to warn of.
     if !what.is_empty() {
         dialog = dialog.description(what.into_owned());
