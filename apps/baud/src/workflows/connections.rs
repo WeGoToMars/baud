@@ -9,8 +9,8 @@ use rune::{Ime, Key, KeyEvent, Mods, QuitCleanupStatus, QuitReason, QuitResponse
 use serde_json::json;
 
 use super::shows;
-use crate::State;
 use crate::testing::{Rt, launch};
+use crate::{Modal, State};
 
 #[test]
 fn trusts_reopens_and_removes_a_saved_proxmox_connection() {
@@ -121,6 +121,10 @@ fn trusts_reopens_and_removes_a_saved_proxmox_connection() {
     );
     rt.click("connect-trust-ok");
     rt.wait_for("the provider's VM in the table", vm_shown);
+    // The dialog closes once the connection is saved, which can be after the VM shows.
+    rt.pump_until("the connection to be saved", |s| {
+        matches!(s.ui.modal, Modal::None)
+    });
     let path = PathBuf::from(std::env::var_os("BAUD_CONFIG_FILE").unwrap());
     let saved = || std::fs::read_to_string(&path).unwrap();
     let file = saved();
