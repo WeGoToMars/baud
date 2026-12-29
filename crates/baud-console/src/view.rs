@@ -215,7 +215,7 @@ impl ConsoleView {
                     buttons::WHEEL_DOWN,
                 ),
                 (
-                    h + w.ticks_x.unwrap_or_else(|| match w.unrouted_dy {
+                    h + w.ticks_x.unwrap_or(match w.unrouted_dy {
                         Some(_) => 0.0,
                         None => w.dx / WHEEL_NOTCH,
                     }),
